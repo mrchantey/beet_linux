@@ -1,0 +1,57 @@
+[package]
+name = "beet_linux"
+version = "0.1.0"
+edition = "2024"
+description = "Linux image and board tooling for Beet"
+repository = "https://github.com/mrchantey/beet_linux"
+license = "MIT OR Apache-2.0"
+
+[features]
+default = []
+# This repo's own beet binary: `BeetPlugins` + `LinuxPlugin` + `LaunchPlugin`,
+# so `main.bsx` resolves the types defined here. Off by default so a library
+# consumer never links the runner; the `[[bin]]` below requires it, which is
+# what makes a flagless `cargo run` fail with cargo's own guidance. The CLI features
+# enable scene loading and help rendering.
+cli = [
+	"beet/scene",
+	"beet/serde_plain",
+	"beet/markdown",
+	"beet/style",
+	"beet/template",
+]
+
+[dependencies]
+# The local beet checkout, the facade rather than the individual crates so
+# `#[action]`/`#[template]` expansions (which emit `beet::` paths) resolve.
+beet = { path = "../beet", default-features = false, features = [
+	"std",
+	"serde",
+	"json",
+	"router",
+] }
+
+[dev-dependencies]
+beet = { path = "../beet", default-features = false, features = ["testing"] }
+
+# the beet harness main is `beet::test_main!()` in `lib.rs`
+[lib]
+harness = false
+
+# 💡 Binary
+
+[[bin]]
+name = "beet-linux"
+path = "src/main.rs"
+required-features = ["cli"]
+
+# profiles mirror beet's: fast test builds, lightly optimized dev, optimized deps
+[profile.test]
+opt-level = 0
+
+[profile.dev]
+opt-level = 1
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+opt-level = 3
