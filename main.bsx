@@ -5,10 +5,65 @@ router. A route naming a type defined in this crate resolves because the binary
 links `LinuxPlugin`; the stock `beet` cannot, hence the `<RequireCfg>`.
 The `CliServer` is strict: a flag no command takes is refused rather than ignored.
 
+Each board is a route, its verbs resolving the `<Board>` and its inputs by
+ancestry. Nothing here writes to a board: `inspect` and `usb-stage` only read,
+and `manifest` describes a build without fetching or building anything.
+
     just cli --help
+    just cli pidgeot/manifest        # the Pidgeot RAM boot build, dry run
+    just cli virt/manifest           # the QEMU virt build, dry run
+    just cli pidgeot/inspect         # read the frame's stock Android over USB ADB
+    just cli pidgeot/usb-stage --until=Maskrom --timeout=30
 -->
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
 	<RequireCfg cfg="feature:cli"/>
+	<!-- the userspace every board shares, built by Buildroot's long term
+	     support branch; its glibc matches the runtime's
+	     `aarch64-unknown-linux-gnu` target -->
+	<Userspace libc="glibc" init="systemd">
+		<ImageSource role="Userspace" url="https://gitlab.com/buildroot.org/buildroot" rev="2025.02.x" license="GPL-2.0-or-later"/>
+		<Route path="pidgeot">
+			<!-- a Frameo photo frame on a Rockchip RK3326S (PX30S) with raw
+			     NAND, booted from RAM through the BootROM's USB download so
+			     NAND is never opened: boards/pidgeot/README.md -->
+			<Board name="pidgeot" platform="linux-arm64" boot="RockchipMaskrom" ram_mib=1024 console="ttyGS0">
+				<ImageSource role="Kernel" url="https://github.com/rockchip-linux/kernel" rev="develop-6.1" license="GPL-2.0-only"/>
+				<ImageSource role="Bootloader" url="https://source.denx.de/u-boot/u-boot" rev="v2026.07" license="GPL-2.0-or-later"/>
+				<ImageSource role="DdrInit" url="https://github.com/rockchip-linux/rkbin" rev="master" path="bin/rk33/rk3326_ddr_333MHz_v2.12.bin" license="Rockchip binary, rkbin LICENSE"/>
+				<ImageSource role="Bl31" url="https://github.com/rockchip-linux/rkbin" rev="master" path="bin/rk33/rk3326_bl31_v1.37.elf" license="Rockchip binary, rkbin LICENSE"/>
+				<!-- the stock Android verified in the pidgeot plan's phase 1,
+				     kept offline and only ever read -->
+				<StockAndroid
+					fingerprint="IQUAL/10X1/10X1:11/RP1A.201105.002/hxl20220314:user/release-keys"
+					display_id="YJ_3326S_10X1-202606011146"
+					brand="IQUAL"
+					model="10X1"
+					manufacturer="incar"
+					platform="rk3326"
+					storagemedia="nand"
+					compatible="rockchip,rk3326-863-lp3-v10-rkisp1 rockchip,rk3326"
+					panel="aoly,sl008pa21y1285-b00 simple-panel-dsi"
+					touch="GSL,GSL3673_800X1280"
+					px30s=true
+					home="com.wesbos.homehq/.Home"
+					adb_usb="2207:0006"
+					photo_usb="2207:0007"
+					disabled_packages={["net.frameo.frame", "com.DeviceTest"]}
+					uninstalled_packages={["com.incar.update"]}>
+					<Manifest/>
+					<Inspect/>
+					<UsbStageCheck/>
+				</StockAndroid>
+			</Board>
+		</Route>
+		<Route path="virt">
+			<!-- an ARM64 QEMU virt guest, the shared userspace's test bed -->
+			<Board name="virt" platform="linux-arm64" boot="QemuDirect" ram_mib=1024 console="ttyAMA0">
+				<ImageSource role="Kernel" url="https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git" rev="linux-6.12.y" license="GPL-2.0-only"/>
+				<Manifest/>
+			</Board>
+		</Route>
+	</Userspace>
 </Router>
 </CliServer>

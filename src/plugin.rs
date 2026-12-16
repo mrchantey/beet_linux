@@ -1,5 +1,6 @@
 //! The plugin registering every route action and reflect type this crate
 //! defines, so `main.bsx` resolves them by tag.
+use crate::prelude::*;
 use beet::prelude::*;
 
 /// This crate's types, registered so an entry resolves them by tag.
@@ -7,5 +8,16 @@ use beet::prelude::*;
 pub struct LinuxPlugin;
 
 impl Plugin for LinuxPlugin {
-	fn build(&self, _app: &mut App) {}
+	fn build(&self, app: &mut App) {
+		app.register_type::<Board>()
+			.register_type::<Userspace>()
+			.register_type::<ImageSource>()
+			.register_type::<BootMethod>()
+			.register_type::<SourceRole>()
+			.register_type::<StockAndroid>()
+			.register_type::<UsbStage>()
+			.register_type::<Manifest>()
+			.register_type::<Inspect>()
+			.register_type::<UsbStageCheck>();
+	}
 }

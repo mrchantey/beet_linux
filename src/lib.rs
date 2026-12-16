@@ -4,9 +4,15 @@
 #[cfg(test)]
 beet::test_main!();
 
+mod android;
+mod board;
 mod plugin;
+mod usb;
 
 /// Exports the most commonly used items.
 pub mod prelude {
+	pub use crate::android::*;
+	pub use crate::board::*;
 	pub use crate::plugin::*;
+	pub use crate::usb::*;
 }

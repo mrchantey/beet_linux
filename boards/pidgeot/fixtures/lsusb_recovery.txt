@@ -1,0 +1,1 @@
+Bus 001 Device 013: ID 18d1:d001 Google Inc. Nexus 4 (fastboot)

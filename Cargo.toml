@@ -14,6 +14,8 @@ default = []
 # what makes a flagless `cargo run` fail with cargo's own guidance. The CLI features
 # enable scene loading and help rendering.
 cli = [
+	# a source entry compiles into its package record before it loads
+	"beet/compile",
 	"beet/scene",
 	"beet/serde_plain",
 	"beet/markdown",
@@ -29,6 +31,8 @@ beet = { path = "../beet", default-features = false, features = [
 	"serde",
 	"json",
 	"router",
+	# ChildProcess runs adb, lsusb and rkdeveloptool
+	"fs",
 ] }
 
 [dev-dependencies]

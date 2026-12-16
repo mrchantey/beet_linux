@@ -1,0 +1,1 @@
+Bus 001 Device 014: ID 2207:0010 Fuzhou Rockchip Electronics Company

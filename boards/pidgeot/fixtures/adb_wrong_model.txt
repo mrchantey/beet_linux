@@ -1,0 +1,3 @@
+List of devices attached
+FIXTURE0001            device usb:1-13 product:10X2 model:10X2 device:10X2 transport_id:2
+

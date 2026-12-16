@@ -1,0 +1,2 @@
+Bus 001 Device 009: ID 2207:0006 Fuzhou Rockchip Electronics Company 10X1
+Bus 001 Device 010: ID 2207:0006 Fuzhou Rockchip Electronics Company 10X1

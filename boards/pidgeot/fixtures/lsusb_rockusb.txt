@@ -1,0 +1,1 @@
+Bus 001 Device 012: ID 2207:330d Fuzhou Rockchip Electronics Company
