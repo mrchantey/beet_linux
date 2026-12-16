@@ -119,9 +119,32 @@ pub enum SourceRole {
 	Bl31,
 }
 
-/// An input a build fetches: a repository at a revision, one file of it, or
-/// a release tarball whose `rev` is the version its url names, pinned by a
-/// full commit or a digest.
+impl SourceRole {
+	/// The prefix of the variables passing this input to the image scripts,
+	/// each followed by `_URL`, `_VERSION`, `_SHA256` and `_LICENSE`.
+	pub fn env_prefix(&self) -> &'static str {
+		match self {
+			Self::Userspace => "BUILDROOT",
+			Self::Kernel => "BEET_KERNEL",
+			Self::Bootloader => "BEET_BOOTLOADER",
+			Self::DdrInit => "BEET_DDR_INIT",
+			Self::Bl31 => "BEET_BL31",
+		}
+	}
+}
+
+/// An input a build fetches: a file pinned by its sha256, whose url names its
+/// `rev` (a release tarball, a commit's archive, a blob at a commit), or a
+/// repository at a revision, pinned only by a full commit. The image scripts
+/// take only pinned files.
+///
+/// ```bsx
+/// <ImageSource role="Bl31"
+/// 	url="https://raw.githubusercontent.com/rockchip-linux/rkbin/0403f3de768c5913475edcc5befc273e2243db78/bin/rk33/rk3326_bl31_v1.37.elf"
+/// 	rev="0403f3de768c5913475edcc5befc273e2243db78"
+/// 	sha256="1174a89ad30b7e4fb21d3f3794f23946f659c45de8e0414c9dbf717199f43b7b"
+/// 	license="LicenseRef-rkbin: redistributable binary, no reverse engineering"/>
+/// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
 pub struct ImageSource {
@@ -129,11 +152,9 @@ pub struct ImageSource {
 	pub role: SourceRole,
 	/// The https url it is fetched from.
 	pub url: SmolStr,
-	/// The branch, tag or commit; anything but a full commit is unpinned.
+	/// The version, tag or commit a file's url names, or a repository's
+	/// branch, tag or commit.
 	pub rev: SmolStr,
-	/// The file within the repository, for a blob.
-	#[reflect(default)]
-	pub path: Option<SmolStr>,
 	/// The file's sha256, pinning it whatever the revision.
 	#[reflect(default)]
 	pub sha256: Option<SmolStr>,
@@ -172,12 +193,15 @@ impl BootMethod {
 				("rootfs.ext4", "the shared userspace, mounted read only"),
 			],
 			Self::RockchipMaskrom => &[
-				("usb471.bin", "DDR init, the BootROM's first download"),
-				("usb472.bin", "SPL, BL31 and U-Boot, the second download"),
+				(
+					"loader.bin",
+					"DDR init, then SPL, BL31 and U-Boot, sent by rkdeveloptool db",
+				),
 				(
 					"boot.img",
-					"kernel, device tree and initramfs, sent by fastboot boot",
+					"FIT of kernel, device tree and marker initramfs, sent by fastboot boot",
 				),
+				("beet-build", "the build marker both gadgets report"),
 				("rootfs.ext4", "the shared userspace, read only on SD"),
 			],
 		}
@@ -192,9 +216,10 @@ impl BootMethod {
 			],
 			Self::RockchipMaskrom => &[
 				"every input hash verified before the build",
-				"kernel config without RK_NAND, RK_FLASH or MTD_NAND_ROCKCHIP",
-				"device tree with the NAND controller disabled and no unique identifier",
-				"U-Boot with ENV_IS_NOWHERE and without CMD_SAVEENV, ums or fastboot flash",
+				"kernel config without MTD, RK_NAND, RK_FLASH, mass storage or DDR frequency scaling",
+				"device trees with the NAND controller disabled and no unique identifier",
+				"U-Boot with ENV_IS_NOWHERE and without MMC, NAND, SPI flash, USB host, CMD_SAVEENV, ums, rockusb or fastboot flash",
+				"nothing bootable written until the audit passes",
 			],
 		}
 	}
@@ -213,22 +238,15 @@ impl BootMethod {
 }
 
 impl ImageSource {
-	/// Whether the url is a release tarball, its `rev` the version it names.
-	pub fn is_tarball(&self) -> bool {
-		[".tar.xz", ".tar.gz", ".tar.bz2"]
-			.iter()
-			.any(|ext| self.url.ends_with(ext))
-	}
-
-	/// Whether a build fetches exactly this input every time: a full commit
-	/// or a digest.
+	/// Whether a build fetches exactly this input every time: a file pinned
+	/// by its digest, or a repository at a full commit.
 	pub fn is_pinned(&self) -> bool {
 		self.sha256.is_some() || is_hex(&self.rev, 40)
 	}
 
 	/// Refuses a malformed source: an insecure url, an empty revision, a
-	/// tarball whose url does not name its revision, or a digest that is not
-	/// sha256.
+	/// digest that is not sha256, or a pinned file whose url does not name
+	/// its revision.
 	pub fn validate(&self) -> Result<()> {
 		if !self.url.starts_with("https://") {
 			bevybail!(
@@ -244,14 +262,6 @@ impl ImageSource {
 				self.url
 			);
 		}
-		if self.is_tarball() && !self.url.contains(self.rev.as_str()) {
-			bevybail!(
-				"{:?} tarball `{}` does not name its version `{}`",
-				self.role,
-				self.url,
-				self.rev
-			);
-		}
 		if let Some(sha256) = &self.sha256
 			&& !is_hex(sha256, 64)
 		{
@@ -259,6 +269,14 @@ impl ImageSource {
 				"{:?} source `{}` has a malformed sha256",
 				self.role,
 				self.url
+			);
+		}
+		if self.sha256.is_some() && !self.url.contains(self.rev.as_str()) {
+			bevybail!(
+				"{:?} file `{}` does not name its revision `{}`",
+				self.role,
+				self.url,
+				self.rev
 			);
 		}
 		Ok(())

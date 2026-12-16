@@ -4,9 +4,8 @@
 set -euo pipefail
 target=$1
 board_dir=$2
-images_dir=$(dirname "$(readlink -f "$0")")
 # passed by build.sh from the board's declaration
-: "${BEET_BOARD:?}" "${BEET_DATA_DEVICE:?}"
+: "${BEET_BOARD:?}" "${BEET_DATA_DEVICE:?}" "${BEET_BUILD:?}"
 
 # board overlay, copied over the shared one
 if [ -d "$board_dir/overlay" ]; then
@@ -27,11 +26,5 @@ for unit in "$target"/usr/lib/systemd/system/beet-*.service; do
 	fi
 done
 
-# build marker, a content hash of the configuration and every image input
-build=$(
-	{
-		sha256sum "$BR2_CONFIG" | cut -d' ' -f1
-		cd "$images_dir/.." && find images "boards/$BEET_BOARD" -type f -print0 | sort -z | xargs -0 sha256sum
-	} | sha256sum | cut -c1-12
-)
-printf 'BEET_BOARD=%s\nBEET_BUILD=%s\n' "$BEET_BOARD" "$build" >"$target/etc/beet-build"
+# build marker, the content hash images/build.sh computed over the configuration and every image input
+printf 'BEET_BOARD=%s\nBEET_BUILD=%s\n' "$BEET_BOARD" "$BEET_BUILD" >"$target/etc/beet-build"

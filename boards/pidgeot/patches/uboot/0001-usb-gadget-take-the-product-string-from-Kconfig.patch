@@ -1,0 +1,33 @@
+From: Beet Linux
+Subject: [PATCH] usb: gadget: take the download gadget's product string from Kconfig
+
+A board can then name its fastboot gadget, ie with a build marker the host
+matches before sending anything. The default keeps the existing name.
+
+---
+--- a/drivers/usb/gadget/Kconfig
++++ b/drivers/usb/gadget/Kconfig
+@@ -56,6 +56,12 @@
+ 	  Vendor name of the USB device emulated, reported to the host device.
+ 	  This is usually either the manufacturer of the device or the SoC.
+ 
++config USB_GADGET_PRODUCT
++	string "Product name of the USB device"
++	default "USB download gadget"
++	help
++	  Product name of the USB device emulated, reported to the host device.
++
+ config USB_GADGET_VENDOR_NUM
+ 	hex "Vendor ID of the USB device"
+ 	default 0x0955 if ARCH_TEGRA
+--- a/drivers/usb/gadget/g_dnl.c
++++ b/drivers/usb/gadget/g_dnl.c
+@@ -43,7 +43,7 @@
+ 
+ #define DRIVER_VERSION		"usb_dnl 2.0"
+ 
+-static const char product[] = "USB download gadget";
++static const char product[] = CONFIG_USB_GADGET_PRODUCT;
+ static char g_dnl_serial[MAX_STRING_SERIAL];
+ static const char manufacturer[] = CONFIG_USB_GADGET_MANUFACTURER;
+ 

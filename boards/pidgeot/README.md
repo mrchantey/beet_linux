@@ -36,3 +36,49 @@ The frame announces each boot stage as a distinct USB identity, so a host can fo
 `pidgeot/ram-boot` walks these stages from Android ADB to our kernel and back, refusing any other identity and any mass-storage interface. It prints its walk unless given `--execute`.
 
 Every stage returns to Android with a DC power cycle. Never use `adb reboot bootloader`, `recovery` or `fastboot`, which write a boot instruction to internal storage, and never the `ums` boot mode, which exposes internal storage to the host.
+
+## RAM boot image
+
+`just cli pidgeot/build` builds everything the RAM boot sends, rootless in the pinned container, every input pinned in `board.bsx`. Nothing in it can reach the frame's NAND, keep state or name the unit.
+
+```mermaid
+flowchart TD
+    DDR[rkbin DDR init v2.12] --> Loader[loader.bin]
+    BL31[rkbin BL31 v1.37] --> UBoot[mainline U-Boot 2026.07: SPL, BL31, U-Boot]
+    UBoot --> Loader
+    Kernel[Rockchip develop-6.1 kernel] --> Boot[boot.img, a FIT]
+    DTS[dts/rk3326-pidgeot.dts] --> Boot
+    Init[initramfs/init.c] --> Boot
+    Loader -->|rkdeveloptool db| Fastboot[beet-uboot marker, fastboot]
+    Boot -->|fastboot boot| Acm[beet-linux marker, ACM console]
+```
+
+| File | What it is |
+| --- | --- |
+| `buildroot.config` | the board's Buildroot fragment over the shared `images/userspace.config` |
+| `linux.config` | the kernel fragment over `px30_linux_defconfig`: no MTD, vendor NAND or flash drivers, mass storage, radios or DDR frequency scaling |
+| `uboot.config` | U-Boot over `evb-px30`: the maskrom images, fastboot on `1209:0001` straight from boot, the environment nowhere, no MMC, NAND, SPI flash, USB host, ums, rockusb or fastboot flash |
+| `uboot/` | U-Boot's own device tree, only the SoC and the OTG port, without the OTP id cell |
+| `patches/uboot/` | the fastboot gadget's product string from Kconfig, so it can carry the marker, and `SPL_MMC` defaulting on only with `MMC` |
+| `dts/rk3326-pidgeot.dts` | the kernel's device tree, see below |
+| `initramfs/` | the init and its initramfs list: an ACM gadget repeating `BEET_MARKER <marker>` once a second |
+| `boot.its` | the FIT: kernel, device tree and initramfs, each hashed and checked by U-Boot before booting |
+| `rkloader.py` | merges U-Boot's `usb471` and `usb472` images into the loader `rkdeveloptool db` takes |
+| `post-image.sh` | audits, then assembles `loader.bin`, `boot.img` and `beet-build` |
+| `audit.sh` | the audit, and with `--self-test` proof that it refuses each forbidden variant |
+
+The outputs land in `out/buildroot/pidgeot/images/`, their hashes in `images.sha256` beside it and every input with its license in `inputs.txt`. The rkbin blobs stay in `out/dl/firmware`. Their license allows using, copying and redistributing them, but not reverse engineering them.
+
+```sh
+just cli pidgeot/build
+just cli pidgeot/test
+just cli pidgeot/ram-boot --loader=out/buildroot/pidgeot/images/loader.bin --image=out/buildroot/pidgeot/images/boot.img --marker=<BEET_BUILD from out/buildroot/pidgeot/images/beet-build>
+```
+
+`pidgeot/test` runs the audit's self-test, checks the outputs against their recorded hashes and the loader and FIT layouts, refuses bad pins, and rebuilds the kernel, U-Boot and RAM boot from scratch to prove their outputs reproduce byte for byte. The rootfs is not compared, since `mke2fs` gives each build a fresh UUID and hash seed.
+
+## Device tree
+
+`dts/rk3326-pidgeot.dts` describes the frame for Rockchip's `develop-6.1` kernel. Its values come from the stock tree after the vendor U-Boot's PX30S fixups, so it carries those fixups itself: SCMI CPU and GPU clocks, the px30s OPP tables and pin drive strengths. Both NAND controller bindings, eMMC and SPI flash stay disabled, DDR frequency scaling stays off until it is seen to work under the 333 MHz DDR blob, and the tree holds no serial number, unique id cell, MAC address or bootargs.
+
+The build compiles it with `cpp` and `dtc` against the pinned kernel and audits the result before it reaches the FIT. Besides the storage and identifier checks every tree gets, the audit requires the SD slot, USB OTG as a peripheral, the panel with its init sequence, backlight, PMIC regulators and touch, SCMI clocks and px30s OPP tables, and no dtc warning beyond those the vendor SoC tree raises alone.

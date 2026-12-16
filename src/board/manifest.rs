@@ -131,9 +131,11 @@ impl BoardManifest {
 	}
 
 	/// The environment `images/build.sh`, `vm.sh` and `test.sh` read, every
-	/// pin taken from the board's declaration. Refuses a board with an
-	/// unpinned input, no build container or no data device, since a build
-	/// that fetches whatever is current cannot be rebuilt.
+	/// pin taken from the board's declaration: the board, its boot method and
+	/// data device, the container, and each input's url, version, sha256 and
+	/// license under its role's [`SourceRole::env_prefix`]. Refuses a board
+	/// with an unpinned input, no build container or no data device, since a
+	/// build that fetches whatever is current cannot be rebuilt.
 	pub fn image_env(&self) -> Result<Vec<(SmolStr, SmolStr)>> {
 		let unpinned = self
 			.unpinned()
@@ -156,46 +158,29 @@ impl BoardManifest {
 			bevybail!("board `{}` declares no data device", self.board.name);
 		};
 		let mut env = vec![
-			("BEET_BOARD", self.board.name.clone()),
-			("BEET_DATA_DEVICE", data_device.clone()),
-			("CONTAINER_BASE", container.base().into()),
-			("DEBIAN_SNAPSHOT", container.snapshot.clone()),
+			("BEET_BOARD".into(), self.board.name.clone()),
+			("BEET_BOOT".into(), format!("{:?}", self.board.boot).into()),
+			("BEET_DATA_DEVICE".into(), data_device.clone()),
+			("CONTAINER_BASE".into(), container.base().into()),
+			("DEBIAN_SNAPSHOT".into(), container.snapshot.clone()),
 		];
 		for source in &self.sources {
-			// the Rockchip stages have no image script, so a board taking them
-			// is refused rather than half built
-			let [url, version, digest] = match source.role {
-				SourceRole::Userspace => {
-					["BUILDROOT_URL", "BUILDROOT_VERSION", "BUILDROOT_SHA256"]
-				}
-				SourceRole::Kernel => [
-					"BEET_KERNEL_URL",
-					"BEET_KERNEL_VERSION",
-					"BEET_KERNEL_SHA256",
-				],
-				role => bevybail!(
-					"board `{}` takes a {role:?} source, which the image scripts cannot build",
-					self.board.name
-				),
-			};
-			let (true, Some(sha256)) = (source.is_tarball(), &source.sha256)
-			else {
+			let Some(sha256) = &source.sha256 else {
 				bevybail!(
-					"{:?} source `{}` is not a release tarball pinned by sha256, the only form the image scripts take",
+					"{:?} source `{}` is not a file pinned by sha256, the only form the image scripts take",
 					source.role,
 					source.url
 				);
 			};
+			let prefix = source.role.env_prefix();
 			env.extend([
-				(url, source.url.clone()),
-				(version, source.rev.clone()),
-				(digest, sha256.clone()),
+				(format!("{prefix}_URL").into(), source.url.clone()),
+				(format!("{prefix}_VERSION").into(), source.rev.clone()),
+				(format!("{prefix}_SHA256").into(), sha256.clone()),
+				(format!("{prefix}_LICENSE").into(), source.license.clone()),
 			]);
 		}
-		env.into_iter()
-			.map(|(key, value)| (SmolStr::new(key), value))
-			.collect::<Vec<_>>()
-			.xok()
+		env.xok()
 	}
 
 	/// The inputs not pinned to a commit or digest.
@@ -221,18 +206,13 @@ impl BoardManifest {
 			boot.writes(),
 		);
 		for source in &self.sources {
-			let file = source
-				.path
-				.as_ref()
-				.map(|path| format!(" {path}"))
-				.unwrap_or_default();
 			let pin = if source.is_pinned() {
 				"pinned"
 			} else {
 				"unpinned"
 			};
 			out.push_str(&format!(
-				"  {:<11} {}{file} @ {} ({pin}, {})\n",
+				"  {:<11} {} @ {} ({pin}, {})\n",
 				format!("{:?}", source.role),
 				source.url,
 				source.rev,
@@ -299,7 +279,6 @@ pub(super) mod test {
 			role,
 			url: url.into(),
 			rev: "main".into(),
-			path: None,
 			sha256: None,
 			license: "GPL-2.0-only".into(),
 		}
@@ -389,11 +368,11 @@ pub(super) mod test {
 			.xpect_contains("Userspace")
 			.xpect_contains("images/rootfs.ext4")
 			.xnot()
-			.xpect_contains("usb471.bin");
+			.xpect_contains("loader.bin");
 		pidgeot
 			.xpect_contains("Userspace")
 			.xpect_contains("images/rootfs.ext4")
-			.xpect_contains("out/buildroot/pidgeot/images/usb471.bin")
+			.xpect_contains("out/buildroot/pidgeot/images/loader.bin")
 			.xpect_contains("NAND is never opened")
 			.xpect_contains("RK_NAND");
 	}
@@ -470,7 +449,7 @@ pub(super) mod test {
 		virt(misnamed)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("does not name its version `6.12.118`");
+			.xpect_contains("does not name its revision `6.12.118`");
 	}
 
 	#[beet::test]
@@ -536,6 +515,32 @@ pub(super) mod test {
 	}
 
 	#[beet::test]
+	fn image_env_carries_the_rockchip_stages() {
+		let boot = BootMethod::RockchipMaskrom;
+		let mut sources = pinned_sources();
+		sources.extend([
+			tarball(SourceRole::Bootloader, "u-boot", "2026.07"),
+			tarball(SourceRole::DdrInit, "rk3326_ddr", "v2.12"),
+			tarball(SourceRole::Bl31, "rk3326_bl31", "v1.37"),
+		]);
+		let env = BoardManifest::new(
+			board("pidgeot", boot),
+			userspace(),
+			vec![container()],
+			sources,
+		)
+		.unwrap()
+		.image_env()
+		.unwrap();
+		env_value(&env, "BEET_BOOT").xpect_eq("RockchipMaskrom");
+		env_value(&env, "BEET_BOOTLOADER_VERSION").xpect_eq("2026.07");
+		env_value(&env, "BEET_DDR_INIT_URL")
+			.xpect_eq("https://example.org/rk3326_ddr-v2.12.tar.xz");
+		env_value(&env, "BEET_BL31_SHA256").xpect_eq(DIGEST);
+		env_value(&env, "BEET_BL31_LICENSE").xpect_eq("GPL-2.0-only");
+	}
+
+	#[beet::test]
 	fn image_env_refuses_an_unbuildable_board() {
 		virt(sources(BootMethod::QemuDirect))
 			.unwrap()
@@ -575,7 +580,7 @@ pub(super) mod test {
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("no build container");
-		// pinned to a commit, but not a tarball the scripts can fetch
+		// pinned to a commit, but not a file the scripts can fetch
 		let mut commit = pinned_sources();
 		commit[1] = ImageSource {
 			rev: "0123456789abcdef0123456789abcdef01234567".into(),
@@ -586,6 +591,6 @@ pub(super) mod test {
 			.image_env()
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("not a release tarball pinned by sha256");
+			.xpect_contains("not a file pinned by sha256");
 	}
 }

@@ -9,7 +9,8 @@ pub enum ImageScript {
 	Build,
 	/// `images/vm.sh`, the image booted in QEMU with readiness markers.
 	Vm,
-	/// `images/test.sh`, the acceptance tests against a built image.
+	/// `images/test.sh`, the acceptance tests against a built image: its
+	/// pins and audits, and for a QEMU board its boot.
 	Test,
 }
 
@@ -23,10 +24,9 @@ impl ImageScript {
 		}
 	}
 
-	/// Refuses booting or testing an image the board's boot method cannot
-	/// run in QEMU.
+	/// Refuses booting an image the board's boot method cannot run in QEMU.
 	fn check(&self, board: &Board) -> Result<()> {
-		if *self != Self::Build && board.boot != BootMethod::QemuDirect {
+		if *self == Self::Vm && board.boot != BootMethod::QemuDirect {
 			bevybail!(
 				"board `{}` boots by {:?}, which `{}` cannot boot",
 				board.name,
@@ -181,8 +181,10 @@ pub async fn BootImage(
 	.await
 }
 
-/// Runs the acceptance tests against the board's built image: readiness, a
-/// broken service, a missing marker, an unchanged base and refused pins.
+/// Runs the acceptance tests against the board's built image: refused pins
+/// and inputs, then for a QEMU board readiness, a broken service, a missing
+/// marker and an unchanged base, and for a maskrom board the audit's
+/// refusals, the recorded output hashes and a reproducing rebuild.
 #[action(route = "test")]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
@@ -223,7 +225,7 @@ mod test {
 		// a maskrom board cannot boot in QEMU, whatever its pins
 		ImageRun::new(
 			&manifest(BootMethod::RockchipMaskrom).unwrap(),
-			ImageScript::Test,
+			ImageScript::Vm,
 			[],
 		)
 		.unwrap_err()

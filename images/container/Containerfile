@@ -7,7 +7,7 @@ RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuit
 		"$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list.d/debian.sources \
 	&& apt-get -o Acquire::Check-Valid-Until=false update \
 	&& DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-		bc bzip2 ca-certificates cpio file g++ gcc git gzip libssl-dev make patch \
+		bc bzip2 ca-certificates cpio device-tree-compiler file g++ gcc git gzip libssl-dev make patch \
 		perl python3 rsync unzip wget xz-utils \
 		qemu-system-arm qemu-utils \
 	&& rm -rf /var/lib/apt/lists/*

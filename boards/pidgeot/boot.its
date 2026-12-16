@@ -1,0 +1,63 @@
+/*
+ * The RAM boot's image, a FIT `fastboot boot` hands to our U-Boot's bootm,
+ * which checks each part's hash before booting. post-image.sh assembles it
+ * from the files beside it in the images directory.
+ */
+
+/dts-v1/;
+
+/ {
+	description = "Pidgeot RAM boot";
+	#address-cells = <1>;
+
+	images {
+		kernel {
+			description = "Rockchip develop-6.1";
+			data = /incbin/("Image.gz");
+			type = "kernel";
+			arch = "arm64";
+			os = "linux";
+			compression = "gzip";
+			/* 2 MiB aligned, below the fastboot buffer at 0x10000000 */
+			load = <0x02000000>;
+			entry = <0x02000000>;
+			hash {
+				algo = "sha256";
+			};
+		};
+
+		fdt {
+			description = "rk3326-pidgeot";
+			data = /incbin/("rk3326-pidgeot.dtb");
+			type = "flat_dt";
+			arch = "arm64";
+			compression = "none";
+			hash {
+				algo = "sha256";
+			};
+		};
+
+		ramdisk {
+			description = "the marker init";
+			data = /incbin/("initramfs.cpio.gz");
+			type = "ramdisk";
+			arch = "arm64";
+			os = "linux";
+			compression = "none";
+			hash {
+				algo = "sha256";
+			};
+		};
+	};
+
+	configurations {
+		default = "ram-boot";
+
+		ram-boot {
+			description = "Pidgeot RAM boot";
+			kernel = "kernel";
+			fdt = "fdt";
+			ramdisk = "ramdisk";
+		};
+	};
+};
