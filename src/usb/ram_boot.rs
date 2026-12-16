@@ -90,13 +90,25 @@ impl RamBootPlan {
 		let mut bus = UsbBus::default();
 		for step in WalkStep::ALL {
 			let command = step.command(self, Some(&transport))?;
+			info!("run `{command}`");
 			log.push_str(&format!("run `{command}`\n"));
-			command.into_process()?.run_async().await?;
+			for attempt in 1..=step.attempts() {
+				match command.clone().run_bounded(self.stage_timeout).await {
+					Ok(()) => break,
+					Err(err) if attempt < step.attempts() => {
+						warn!("attempt {attempt}: {err}");
+						log.push_str(&format!("attempt {attempt}: {err}\n"));
+						time_ext::sleep(Duration::from_secs(1)).await;
+					}
+					Err(err) => bevybail!("{log}{err}"),
+				}
+			}
 			let (wait_log, reached) = step
 				.wait(self.stage_timeout)
 				.run(stock)
 				.await
 				.map_err(|err| bevyhow!("{log}{err}"))?;
+			info!("{}", wait_log.trim_end());
 			log.push_str(&wait_log);
 			if matches!(step.to(), UsbStage::Fastboot | UsbStage::Kernel) {
 				self.check_gadget(&reached)

@@ -85,6 +85,32 @@ impl WalkCommand {
 		self.check()?;
 		ChildProcess::new(self.program).with_args(self.args).xok()
 	}
+
+	/// Runs the checked process, killing it if it has not exited within
+	/// `limit`, since `rkdeveloptool` waits on the board without a timeout.
+	pub async fn run_bounded(self, limit: Duration) -> Result<()> {
+		let display = self.to_string();
+		let mut command = self.into_process()?.into_command_async();
+		command.kill_on_drop(true);
+		let output = async_ext::timeout(limit, command.output())
+			.await
+			.map_err(|_| {
+				bevyhow!(
+					"`{display}` did not finish within {}s",
+					limit.as_secs()
+				)
+			})??;
+		if !output.status.success() {
+			// rkdeveloptool reports its failures on stdout
+			bevybail!(
+				"`{display}` failed with {}: {} {}",
+				output.status,
+				String::from_utf8_lossy(&output.stdout).trim(),
+				String::from_utf8_lossy(&output.stderr).trim()
+			);
+		}
+		Ok(())
+	}
 }
 
 impl core::fmt::Display for WalkCommand {
@@ -150,6 +176,16 @@ impl WalkStep {
 			Self::ResetToMaskrom => UsbStage::Maskrom,
 			Self::DownloadBoot => UsbStage::Fastboot,
 			Self::FastbootBoot => UsbStage::Kernel,
+		}
+	}
+
+	/// How many times the step's command may run before the walk fails. The
+	/// vendor loader enumerates a moment before it answers rockusb, so a
+	/// `rd 3` sent at once is refused, and refused harmlessly.
+	pub fn attempts(&self) -> usize {
+		match self {
+			Self::ResetToMaskrom => 3,
+			_ => 1,
 		}
 	}
 
