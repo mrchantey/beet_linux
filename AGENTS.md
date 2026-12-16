@@ -17,6 +17,7 @@ Downstream deltas from the inherited conventions:
 - Keep board inputs and quirks under `boards/<name>/`, image policy under `images/` and host workflows in BSX. A board selects an existing Beet runtime platform, never a new platform per board.
 - No implicit writes to hardware. Identify the target, preview the change and require explicit approval before writing media. Keep raw captures, images, identifiers, credentials and recovery material out of Git.
 - The manifest expects `../beet`. In a numbered worktree verify that sibling resolves to the integration Beet checkout before building.
+- Choosing or assessing a device for a new board: the `board-scout` skill.
 
 ## Commands
 
