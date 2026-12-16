@@ -1,0 +1,13 @@
+# Build and test environment for Buildroot images, run rootless with the
+# caller's uid. Every input is pinned: the base by digest, apt by snapshot.
+ARG CONTAINER_BASE
+FROM ${CONTAINER_BASE}
+ARG DEBIAN_SNAPSHOT
+RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuites: trixie trixie-updates\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\nTypes: deb\nURIs: http://snapshot.debian.org/archive/debian-security/%s\nSuites: trixie-security\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' \
+		"$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list.d/debian.sources \
+	&& apt-get -o Acquire::Check-Valid-Until=false update \
+	&& DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+		bc bzip2 ca-certificates cpio file g++ gcc git gzip libssl-dev make patch \
+		perl python3 rsync unzip wget xz-utils \
+		qemu-system-arm qemu-utils \
+	&& rm -rf /var/lib/apt/lists/*

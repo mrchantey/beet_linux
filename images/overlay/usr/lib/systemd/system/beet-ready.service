@@ -1,0 +1,18 @@
+[Unit]
+Description=Report boot readiness on the console
+After=multi-user.target
+
+[Service]
+# simple, so startup can finish while the script waits on it
+Type=simple
+ExecStart=/usr/libexec/beet/ready
+# straight to the console, so markers carry no journal prefix
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/console
+TTYReset=no
+TTYVHangup=no
+Environment=SYSTEMD_COLORS=0
+
+[Install]
+WantedBy=multi-user.target

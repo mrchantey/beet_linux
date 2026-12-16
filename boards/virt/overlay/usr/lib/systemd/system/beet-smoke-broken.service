@@ -1,0 +1,10 @@
+[Unit]
+Description=A deliberately failing unit, enabled by beet.smoke.break on the kernel command line
+ConditionKernelCommandLine=beet.smoke.break
+
+[Service]
+Type=oneshot
+ExecStart=/bin/false
+
+[Install]
+WantedBy=multi-user.target
