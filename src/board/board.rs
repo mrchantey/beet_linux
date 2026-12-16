@@ -5,12 +5,13 @@ use beet::prelude::*;
 /// varies from other boards only in how it boots and what it boots.
 ///
 /// Its [`ImageSource`] children are its board inputs, joined by those of
-/// the [`Userspace`] above it:
+/// the [`Userspace`] above it. Each board is authored once, in
+/// `boards/<name>/board.bsx`, its verbs slotted in by the entry:
 ///
 /// ```bsx
-/// <Board name="virt" platform="linux-arm64" boot="QemuDirect" ram_mib=1024 console="ttyAMA0">
-/// 	<ImageSource role="Kernel" url="https://gitlab.com/buildroot.org/buildroot" rev="2025.02.x" license="GPL-2.0-only"/>
-/// 	<Manifest/>
+/// <Board name="virt" platform="linux-arm64" boot="QemuDirect" ram_mib=1024 console="ttyAMA0" data_device="/dev/vdb">
+/// 	<ImageSource role="Kernel" url="https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.117.tar.xz" rev="6.12.117" sha256="74e99aa5e60e242e0a165fed8cb2ea0d054bf7a401f01861d403d75733456613" license="GPL-2.0-only"/>
+/// 	<slot/>
 /// </Board>
 /// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
@@ -26,6 +27,10 @@ pub struct Board {
 	pub ram_mib: u32,
 	/// The kernel console, ie `ttyAMA0`.
 	pub console: SmolStr,
+	/// The block device the writable `/data` partition is mounted from, ie
+	/// `/dev/vdb`. A board without one cannot be built.
+	#[reflect(default)]
+	pub data_device: Option<SmolStr>,
 }
 
 /// The userspace every board beneath shares, its [`ImageSource`] children
@@ -37,6 +42,56 @@ pub struct Userspace {
 	pub libc: SmolStr,
 	/// The init system, ie `systemd`.
 	pub init: SmolStr,
+}
+
+/// The container every image builds and boots in, pinned so a later build
+/// resolves the same tools: its base image by digest, its packages by a
+/// snapshot.debian.org timestamp.
+///
+/// ```bsx
+/// <BuildContainer image="docker.io/library/debian" digest="sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d" snapshot="20261215T000000Z"/>
+/// ```
+#[derive(Debug, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component)]
+pub struct BuildContainer {
+	/// The base image's repository, ie `docker.io/library/debian`.
+	pub image: SmolStr,
+	/// The base image's `sha256:` digest.
+	pub digest: SmolStr,
+	/// The snapshot.debian.org timestamp apt resolves against, ie
+	/// `20261215T000000Z`.
+	pub snapshot: SmolStr,
+}
+
+impl BuildContainer {
+	/// The base image pinned by digest, ie `docker.io/library/debian@sha256:..`.
+	pub fn base(&self) -> String { format!("{}@{}", self.image, self.digest) }
+
+	/// Refuses a base not pinned by a sha256 digest or a malformed snapshot.
+	pub fn validate(&self) -> Result<()> {
+		let digest = self.digest.strip_prefix("sha256:").unwrap_or_default();
+		if !is_hex(digest, 64) {
+			bevybail!(
+				"build container `{}` is not pinned by a sha256 digest",
+				self.image
+			);
+		}
+		let snapshot = self.snapshot.as_bytes();
+		let well_formed = snapshot.len() == 16
+			&& snapshot[8] == b'T'
+			&& snapshot[15] == b'Z'
+			&& snapshot[..8]
+				.iter()
+				.chain(&snapshot[9..15])
+				.all(u8::is_ascii_digit);
+		if !well_formed {
+			bevybail!(
+				"build container snapshot `{}` is not a timestamp like `20261215T000000Z`",
+				self.snapshot
+			);
+		}
+		Ok(())
+	}
 }
 
 /// How a board loads an image.
@@ -64,8 +119,9 @@ pub enum SourceRole {
 	Bl31,
 }
 
-/// An input a build fetches: a repository at a revision, or one file of it
-/// pinned by digest.
+/// An input a build fetches: a repository at a revision, one file of it, or
+/// a release tarball whose `rev` is the version its url names, pinned by a
+/// full commit or a digest.
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
 pub struct ImageSource {
@@ -107,12 +163,13 @@ impl BootMethod {
 		}
 	}
 
-	/// The files a build produces, each with what it is.
+	/// The files a build produces under `out/buildroot/<board>/images`, each
+	/// with what it is.
 	pub fn outputs(&self) -> &'static [(&'static str, &'static str)] {
 		match self {
 			Self::QemuDirect => &[
 				("Image", "the kernel QEMU loads directly"),
-				("rootfs.squashfs", "the shared userspace, read only"),
+				("rootfs.ext4", "the shared userspace, mounted read only"),
 			],
 			Self::RockchipMaskrom => &[
 				("usb471.bin", "DDR init, the BootROM's first download"),
@@ -121,7 +178,7 @@ impl BootMethod {
 					"boot.img",
 					"kernel, device tree and initramfs, sent by fastboot boot",
 				),
-				("rootfs.squashfs", "the shared userspace, read only on SD"),
+				("rootfs.ext4", "the shared userspace, read only on SD"),
 			],
 		}
 	}
@@ -156,14 +213,22 @@ impl BootMethod {
 }
 
 impl ImageSource {
+	/// Whether the url is a release tarball, its `rev` the version it names.
+	pub fn is_tarball(&self) -> bool {
+		[".tar.xz", ".tar.gz", ".tar.bz2"]
+			.iter()
+			.any(|ext| self.url.ends_with(ext))
+	}
+
 	/// Whether a build fetches exactly this input every time: a full commit
-	/// or a file digest.
+	/// or a digest.
 	pub fn is_pinned(&self) -> bool {
 		self.sha256.is_some() || is_hex(&self.rev, 40)
 	}
 
-	/// Refuses a malformed source: an insecure url, an empty revision or a
-	/// digest that is not sha256.
+	/// Refuses a malformed source: an insecure url, an empty revision, a
+	/// tarball whose url does not name its revision, or a digest that is not
+	/// sha256.
 	pub fn validate(&self) -> Result<()> {
 		if !self.url.starts_with("https://") {
 			bevybail!(
@@ -177,6 +242,14 @@ impl ImageSource {
 				"{:?} source `{}` names no revision",
 				self.role,
 				self.url
+			);
+		}
+		if self.is_tarball() && !self.url.contains(self.rev.as_str()) {
+			bevybail!(
+				"{:?} tarball `{}` does not name its version `{}`",
+				self.role,
+				self.url,
+				self.rev
 			);
 		}
 		if let Some(sha256) = &self.sha256

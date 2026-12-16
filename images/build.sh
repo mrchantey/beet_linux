@@ -1,16 +1,17 @@
 #!/bin/bash
-# Builds a board's image rootless in the pinned container. Phase 2's manifest route wraps this.
+# Builds a board's image rootless in the pinned container, run by `just cli <board>/build`, which
+# passes every pin from the board's declaration as the environment.
 #
 #   images/build.sh <board> [make targets]
 #
-# BEET_INPUTS names an alternative pins file, which the tests use to feed a bad hash.
-# exit 2: unknown board, 3: an input failed its hash, 4: a fragment symbol did not survive kconfig
+# exit 2: unknown board or a missing pin, 3: an input failed its pin, 4: a fragment symbol did not survive kconfig
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 board=${1:?usage: images/build.sh <board> [make targets]}
 shift
-inputs=${BEET_INPUTS:-$repo/images/inputs.env}
-. "$inputs"
+. "$repo/images/container.sh"
+require_pins BEET_BOARD BEET_DATA_DEVICE BUILDROOT_URL BUILDROOT_VERSION BUILDROOT_SHA256 BEET_KERNEL_VERSION BEET_KERNEL_SHA256
+[ "$BEET_BOARD" = "$board" ] || { echo "refused: pins are for $BEET_BOARD, not $board" >&2; exit 2; }
 [ -f "$repo/boards/$board/buildroot.config" ] || { echo "refused: unknown board $board" >&2; exit 2; }
 
 out=$repo/out
@@ -21,7 +22,7 @@ mkdir -p "$out/src" "$out/dl" "$objdir"
 
 # fetch Buildroot and verify its pinned hash before anything reads it
 if [ ! -f "$tarball" ]; then
-	curl -fsSL -o "$tarball.part" "https://buildroot.org/downloads/buildroot-$BUILDROOT_VERSION.tar.xz"
+	curl -fsSL -o "$tarball.part" "$BUILDROOT_URL"
 	mv "$tarball.part" "$tarball"
 fi
 if ! echo "$BUILDROOT_SHA256  $tarball" | sha256sum -c --quiet >/dev/null 2>&1; then
@@ -30,20 +31,25 @@ if ! echo "$BUILDROOT_SHA256  $tarball" | sha256sum -c --quiet >/dev/null 2>&1; 
 fi
 [ -d "$src" ] || tar -C "$out/src" -xf "$tarball"
 
-# the container, tagged by the hash of its definition and pins
-image=localhost/beet-linux-build:$(cat "$repo/images/container/Containerfile" "$inputs" | sha256sum | cut -c1-12)
-if ! podman image exists "$image"; then
-	podman build -q --build-arg "CONTAINER_BASE=$CONTAINER_BASE" --build-arg "DEBIAN_SNAPSHOT=$DEBIAN_SNAPSHOT" \
-		-t "$image" -f "$repo/images/container/Containerfile" "$repo/images/container" >/dev/null
+# the kernel pin must be the hash this Buildroot checks the download against
+if ! grep -Eq "^sha256 +$BEET_KERNEL_SHA256 +linux-$BEET_KERNEL_VERSION\.tar\.xz\$" "$src/linux/linux.hash"; then
+	echo "refused: linux-$BEET_KERNEL_VERSION with BEET_KERNEL_SHA256 is not in Buildroot $BUILDROOT_VERSION's linux.hash" >&2
+	exit 3
 fi
+
+ensure_container
+# the board pins reach post-build.sh through make's environment
 in_container() {
 	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$out/dl" \
-		-v "$repo:$repo" -w "$src" "$image" "$@"
+		-e BEET_BOARD -e BEET_DATA_DEVICE -v "$repo:$repo" -w "$src" "$container_image" "$@"
 }
 
-# merge the shared userspace with the board fragment
+# merge the shared userspace with the board fragment and the pinned kernel
 defconfig=$objdir/beet_defconfig
-cat "$repo/images/userspace.config" "$repo/boards/$board/buildroot.config" >"$defconfig"
+{
+	cat "$repo/images/userspace.config" "$repo/boards/$board/buildroot.config"
+	printf 'BR2_LINUX_KERNEL_CUSTOM_VERSION=y\nBR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="%s"\n' "$BEET_KERNEL_VERSION"
+} >"$defconfig"
 in_container make -s O="$objdir" BR2_EXTERNAL="$repo/images" BR2_DEFCONFIG="$defconfig" defconfig
 
 # kconfig drops symbols whose dependencies fail, so check every one survived

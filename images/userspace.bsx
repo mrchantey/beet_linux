@@ -1,0 +1,22 @@
+<!--
+The userspace every board shares, and the only place its pins live: the
+Buildroot release it is assembled with, and the container every image builds
+and boots in. Its glibc matches the runtime's `aarch64-unknown-linux-gnu`
+target. The entry slots each board beneath it.
+-->
+<Userspace libc="glibc" init="systemd">
+	<!-- Buildroot 2025.02 LTS, its hash from buildroot-2025.02.20.tar.xz.sign -->
+	<ImageSource role="Userspace"
+		url="https://buildroot.org/downloads/buildroot-2025.02.20.tar.xz"
+		rev="2025.02.20"
+		sha256="fa79fa606387b3d485a6cfd30eb2302b2cc30775ffb668f2a1269ff4c9674b6b"
+		license="GPL-2.0-or-later"/>
+	<!-- debian:trixie-slim as pulled on 2026-12-16; apt resolves against the
+	     snapshot over http, since the slim base has no CA certificates, with
+	     Release files verified by the base keyring -->
+	<BuildContainer
+		image="docker.io/library/debian"
+		digest="sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d"
+		snapshot="20261215T000000Z"/>
+	<slot/>
+</Userspace>

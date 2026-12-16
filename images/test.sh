@@ -1,10 +1,13 @@
 #!/bin/bash
-# Acceptance tests for a built QEMU board image, run after `images/build.sh virt`.
+# Acceptance tests for a built QEMU board image, run by `just cli <board>/test` after
+# `just cli <board>/build`, which pass every pin from the board's declaration.
 #
-#   images/test.sh [board]
+#   images/test.sh <board>
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-board=${1:-virt}
+board=${1:?usage: images/test.sh <board>}
+. "$repo/images/container.sh"
+require_pins BEET_BOARD BUILDROOT_VERSION BUILDROOT_SHA256 BEET_KERNEL_VERSION BEET_KERNEL_SHA256
 images=$repo/out/buildroot/$board/images
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -47,14 +50,21 @@ expect "a missing marker times out with the last serial lines" 4 \
 expect "repeated runs leave the base images unchanged" 0 -- \
 	test "$base_before" = "$(cd "$images" && sha256sum rootfs.ext4 Image)"
 
+zero=0000000000000000000000000000000000000000000000000000000000000000
+
 # a bad pin refuses before Buildroot is read or extracted
-sed 's/^BUILDROOT_SHA256=.*/BUILDROOT_SHA256=0000000000000000000000000000000000000000000000000000000000000000/' \
-	"$repo/images/inputs.env" >"$tmp/inputs.env"
 expect "a bad Buildroot hash fails before assembly" 3 'refused: .* does not match BUILDROOT_SHA256' -- \
-	env BEET_INPUTS="$tmp/inputs.env" "$repo/images/build.sh" "$board"
+	env BUILDROOT_SHA256=$zero "$repo/images/build.sh" "$board"
+
+# a kernel pin Buildroot would not check the download against refuses before assembly
+expect "a bad kernel hash fails before assembly" 3 'refused: linux-.* is not in Buildroot' -- \
+	env BEET_KERNEL_SHA256=$zero "$repo/images/build.sh" "$board"
+
+# the scripts hold no pins of their own, so a run without them is refused
+expect "a run without pins is refused" 2 'refused: missing pins BUILDROOT_URL' -- \
+	env -u BUILDROOT_URL "$repo/images/build.sh" "$board"
 
 # a corrupted package download fails Buildroot's own hash check
-. "$repo/images/inputs.env"
 src=$repo/out/src/buildroot-$BUILDROOT_VERSION
 download=$(ls "$repo"/out/dl/bash/bash-*.tar.* | head -1)
 cp "$download" "$tmp/"

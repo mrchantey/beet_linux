@@ -5,8 +5,8 @@ set -euo pipefail
 target=$1
 board_dir=$2
 images_dir=$(dirname "$(readlink -f "$0")")
-# shellcheck source=../boards/virt/board.env
-. "$board_dir/board.env"
+# passed by build.sh from the board's declaration
+: "${BEET_BOARD:?}" "${BEET_DATA_DEVICE:?}"
 
 # board overlay, copied over the shared one
 if [ -d "$board_dir/overlay" ]; then
