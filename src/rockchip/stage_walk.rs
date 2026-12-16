@@ -204,7 +204,9 @@ impl WalkStep {
 				),
 			},
 			Self::ResetToMaskrom => WalkCommand::rk_reset_maskrom(),
-			Self::DownloadBoot => WalkCommand::rk_download_boot(&plan.loader),
+			Self::DownloadBoot => {
+				WalkCommand::rk_download_boot(&plan.loader_path)
+			}
 			Self::FastbootBoot => WalkCommand::fastboot_boot(&plan.boot_image),
 		}
 		.xok()
@@ -332,8 +334,10 @@ impl StageWait {
 /// What one RAM boot sends and expects, with the bounds on each wait.
 #[derive(Debug, Clone)]
 pub struct RamBootPlan {
-	/// The merged `usb471` and `usb472` loader `rkdeveloptool db` sends.
-	pub loader: PathBuf,
+	/// U-Boot's `usb471` and `usb472` images, merged for the board's SoC.
+	pub loader: RkBootLoader,
+	/// Where the merged loader is written for `rkdeveloptool db` to read.
+	pub loader_path: PathBuf,
 	/// The boot image `fastboot boot` sends.
 	pub boot_image: PathBuf,
 	/// The build marker our U-Boot and kernel must both report.
@@ -351,6 +355,54 @@ impl RamBootPlan {
 	pub const MARKER_PREFIX: &str = "BEET_MARKER ";
 	/// The most console lines kept in the record.
 	const MAX_LOG_LINES: usize = 200;
+
+	/// The plan for `board`'s last build: its U-Boot images merged for its
+	/// SoC, its boot image and its build marker, with the default bounds.
+	/// Refuses a board without a SoC, or a build that is missing, for
+	/// another board or carries a malformed marker.
+	pub fn from_build(board: &Board) -> Result<Self> {
+		let Some(soc) = &board.soc else {
+			bevybail!("board `{}` declares no `soc`", board.name);
+		};
+		let images = board.images_dir()?.into_abs();
+		let read = |name: &str| -> Result<Vec<u8>> {
+			fs_ext::read(images.join(name)).map_err(|err| {
+				bevyhow!(
+					"{err}, build it first with `just cli {}/build`",
+					board.name
+				)
+			})
+		};
+		let build = String::from_utf8(read("beet-build")?)?;
+		let field = |key: &str| {
+			build.lines().find_map(|line| {
+				line.strip_prefix(key)?.strip_prefix('=').map(SmolStr::new)
+			})
+		};
+		if field("BEET_BOARD").as_deref() != Some(board.name.as_str()) {
+			bevybail!("the build in {images} is not for `{}`", board.name);
+		}
+		let marker = field("BEET_BUILD").unwrap_or_default();
+		Self::check_marker(&marker)?;
+		Self {
+			loader: RkBootLoader::merge_u_boot(
+				soc,
+				&read("u-boot-rockchip-usb471.bin")?,
+				&read("u-boot-rockchip-usb472.bin")?,
+			)?,
+			loader_path: board
+				.build_dir()?
+				.try_join("ram-boot/loader.bin")?
+				.into_abs()
+				.into(),
+			boot_image: images.join("boot.img").into(),
+			marker,
+			stage_timeout: Duration::from_secs(60),
+			marker_timeout: Duration::from_secs(30),
+			return_timeout: Duration::from_secs(900),
+		}
+		.xok()
+	}
 
 	/// Refuses a marker a product string or console line could not carry.
 	pub fn check_marker(marker: &str) -> Result<()> {
@@ -460,15 +512,22 @@ impl RamBootPlan {
 				self.stage_timeout.as_secs()
 			));
 		}
-		for (name, path) in
-			[("loader", &self.loader), ("boot image", &self.boot_image)]
-		{
-			out.push_str(&format!(
-				"send {name} {}: {}\n",
-				path.display(),
-				describe_file(path)
-			));
+		let loader = self.loader.to_bytes();
+		out.push_str(&format!(
+			"write loader {}: {} bytes for rk{}, sha256 {}\n",
+			self.loader_path.display(),
+			loader.len(),
+			self.loader.chip(),
+			digest_ext::hex::<sha2::Sha256>(&loader)
+		));
+		for entry in self.loader.to_string().lines() {
+			out.push_str(&format!("  {entry}\n"));
 		}
+		out.push_str(&format!(
+			"send boot image {}: {}\n",
+			self.boot_image.display(),
+			describe_file(&self.boot_image)
+		));
 		out.push_str(&format!(
 			"Kernel -> read the ACM console for {}s, expect `{}{}`\n",
 			self.marker_timeout.as_secs(),
@@ -530,7 +589,9 @@ mod test {
 
 	fn plan() -> RamBootPlan {
 		RamBootPlan {
-			loader: "out/pidgeot/loader.bin".into(),
+			loader: RkBootLoader::merge_u_boot("rk3326", &[1; 100], &[2; 100])
+				.unwrap(),
+			loader_path: "out/pidgeot/loader.bin".into(),
 			boot_image: "out/pidgeot/boot.img".into(),
 			marker: "f1x7ure0".into(),
 			stage_timeout: Duration::from_secs(30),
@@ -703,6 +764,7 @@ mod test {
 			.xpect_contains("adb -t <transport> reboot loader")
 			.xpect_contains("rkdeveloptool rd 3")
 			.xpect_contains("rkdeveloptool db out/pidgeot/loader.bin")
+			.xpect_contains("471 usb471 2048 bytes, 1 ms")
 			.xpect_contains("fastboot boot out/pidgeot/boot.img")
 			.xpect_contains("missing, the walk refuses to run without it")
 			.xpect_contains("BEET_MARKER f1x7ure0");

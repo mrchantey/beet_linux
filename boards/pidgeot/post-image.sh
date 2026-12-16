@@ -1,7 +1,8 @@
 #!/bin/bash
-# Buildroot post-image for Pidgeot: audits the build, then assembles the RAM boot from it, the
-# maskrom loader `rkdeveloptool db` sends and the FIT `fastboot boot` sends. Nothing bootable is
-# written until the audit passes. Arguments: the images directory, then the board directory.
+# Buildroot post-image for Pidgeot: audits the build, then assembles the FIT `fastboot boot` sends.
+# `pidgeot/ram-boot` merges U-Boot's maskrom images into the loader `rkdeveloptool db` sends.
+# Nothing bootable is written until the audit passes. Arguments: the images directory, then the
+# board directory.
 set -euo pipefail
 images=$1
 board_dir=$2
@@ -9,7 +10,7 @@ board_dir=$2
 : "${BEET_BOARD:?}" "${BEET_BUILD:?}"
 work=$BUILD_DIR/beet-ram-boot
 uboot=$BUILD_DIR/uboot-custom
-rm -rf "$work" "$images/loader.bin" "$images/boot.img"
+rm -rf "$work" "$images/boot.img"
 mkdir -p "$work"
 
 # 1. the configs and device trees, compiling the kernel's into $BASE_DIR/dts
@@ -37,6 +38,3 @@ gzip -9n <"$images/Image" >"$work/Image.gz"
 cp "$board_dir/boot.its" "$images/rk3326-pidgeot.dtb" "$images/initramfs.cpio.gz" "$work/"
 "$uboot/tools/mkimage" -f "$work/boot.its" "$images/boot.img" >"$work/mkimage.log"
 
-# 5. the maskrom loader: DDR init, then SPL with BL31 and U-Boot
-python3 -I "$board_dir/rkloader.py" "$images/u-boot-rockchip-usb471.bin" \
-	"$images/u-boot-rockchip-usb472.bin" "$images/loader.bin"

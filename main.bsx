@@ -12,12 +12,12 @@ so they resolve their `<Board>` and its inputs by ancestry. `inspect`,
 `usb-stage` and `manifest` only read; `build`, `vm` and `test` run the scripts
 under `images/` with every pin passed from the board, refusing a board with an
 unpinned input, and print the command instead with `--dry-run`. `ram-boot`
-runs the frame from RAM with the loader, boot image and marker `build` wrote,
-printing its walk unless given `--execute`.
+runs the frame from RAM with the last build's U-Boot images, boot image and
+marker, printing its walk unless given `--execute`.
 
     just cli --help
     just cli pidgeot/manifest        # the Pidgeot RAM boot build, dry run
-    just cli pidgeot/build           # its loader and boot image, rootless in the pinned container
+    just cli pidgeot/build           # its U-Boot and boot images, rootless in the pinned container
     just cli pidgeot/test            # its audits, refused inputs and a reproducing rebuild
     just cli virt/manifest           # the QEMU virt build, dry run
     just cli virt/build              # build the virt image, rootless in the pinned container
@@ -25,7 +25,7 @@ printing its walk unless given `--execute`.
     just cli virt/test               # its acceptance tests
     just cli pidgeot/inspect         # read the frame's stock Android over USB ADB
     just cli pidgeot/usb-stage --until=Maskrom --timeout=30
-    just cli pidgeot/ram-boot --loader=out/buildroot/pidgeot/images/loader.bin --image=out/buildroot/pidgeot/images/boot.img --marker=<BEET_BUILD from images/beet-build>
+    just cli pidgeot/ram-boot        # the RAM boot walk from the last build, dry run
 -->
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>

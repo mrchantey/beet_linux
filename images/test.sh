@@ -74,9 +74,6 @@ RockchipMaskrom)
 	expect "the outputs match the hashes the build recorded" 0 -- \
 		sh -c "cd '$images' && sha256sum --quiet -c '$objdir/images.sha256'"
 
-	expect "the loader holds DDR init, then SPL, BL31 and U-Boot" 0 '^471 usb471 ' '^472 usb472 ' -- \
-		python3 -I "$repo/boards/$board/rkloader.py" --list "$images/loader.bin"
-
 	expect "the boot image holds a hashed kernel, device tree and initramfs" 0 \
 		'Image 0 \(kernel\)' 'Image 1 \(fdt\)' 'Image 2 \(ramdisk\)' 'Hash algo: +sha256' -- \
 		in_container "$objdir/build/uboot-custom/tools/dumpimage" -l "$images/boot.img"

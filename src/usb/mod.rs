@@ -1,11 +1,7 @@
-//! A board's boot stage, followed by its USB identity, and the RAM boot that
-//! walks it.
-mod ram_boot;
-mod stage_walk;
+//! The host's USB bus, and the gadgets Beet's own bootloader and kernel
+//! enumerate as on any board.
+mod beet_gadget;
 mod usb_bus;
-mod usb_stage;
 
-pub use ram_boot::*;
-pub use stage_walk::*;
+pub use beet_gadget::*;
 pub use usb_bus::*;
-pub use usb_stage::*;

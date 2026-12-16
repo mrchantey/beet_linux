@@ -229,10 +229,13 @@ impl BoardManifest {
 			None => format!("  {:<11} undeclared\n", "Container"),
 		});
 		out.push_str("\noutputs\n");
+		let images = board
+			.images_dir()
+			.map_or_else(|err| err.to_string(), |dir| dir.to_string());
 		for (name, about) in boot.outputs() {
 			out.push_str(&format!(
 				"  {:<45}{about}\n",
-				format!("out/buildroot/{}/images/{name}", board.name)
+				format!("{images}/{name}")
 			));
 		}
 		out.push_str("\nchecks\n");
@@ -301,6 +304,7 @@ pub(super) mod test {
 			ram_mib: 1024,
 			console: "ttyAMA0".into(),
 			data_device: Some("/dev/vdb".into()),
+			soc: None,
 		}
 	}
 
@@ -368,11 +372,13 @@ pub(super) mod test {
 			.xpect_contains("Userspace")
 			.xpect_contains("images/rootfs.ext4")
 			.xnot()
-			.xpect_contains("loader.bin");
+			.xpect_contains("usb471");
 		pidgeot
 			.xpect_contains("Userspace")
 			.xpect_contains("images/rootfs.ext4")
-			.xpect_contains("out/buildroot/pidgeot/images/loader.bin")
+			.xpect_contains(
+				"out/buildroot/pidgeot/images/u-boot-rockchip-usb472.bin",
+			)
 			.xpect_contains("NAND is never opened")
 			.xpect_contains("RK_NAND");
 	}

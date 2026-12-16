@@ -31,6 +31,23 @@ pub struct Board {
 	/// `/dev/vdb`. A board without one cannot be built.
 	#[reflect(default)]
 	pub data_device: Option<SmolStr>,
+	/// The system on chip, ie `rk3326`, for the tools that address it by
+	/// name, ie the Rockchip boot loader. A virtual board has none.
+	#[reflect(default)]
+	pub soc: Option<SmolStr>,
+}
+
+impl Board {
+	/// The board's build directory, refusing a name that is not a path
+	/// below `out/buildroot`.
+	pub fn build_dir(&self) -> Result<WsPath> {
+		WsPath::new("out/buildroot")?.try_join(&self.name)
+	}
+
+	/// The directory a build's outputs land in.
+	pub fn images_dir(&self) -> Result<WsPath> {
+		self.build_dir()?.try_join("images")
+	}
 }
 
 /// The userspace every board beneath shares, its [`ImageSource`] children
@@ -194,8 +211,12 @@ impl BootMethod {
 			],
 			Self::RockchipMaskrom => &[
 				(
-					"loader.bin",
-					"DDR init, then SPL, BL31 and U-Boot, sent by rkdeveloptool db",
+					"u-boot-rockchip-usb471.bin",
+					"DDR init, the 471 entry of the loader ram-boot merges",
+				),
+				(
+					"u-boot-rockchip-usb472.bin",
+					"SPL, BL31 and U-Boot, the loader's 472 entry",
 				),
 				(
 					"boot.img",

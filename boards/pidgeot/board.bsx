@@ -4,7 +4,7 @@ RAM through the BootROM's USB download so NAND is never opened, and the only
 place its pins live. Its Buildroot fragment, kernel and U-Boot configs, device
 trees and RAM boot init are beside this file, described in README.md.
 -->
-<Board name="pidgeot" platform="linux-arm64" boot="RockchipMaskrom" ram_mib=1024 console="ttyGS0" data_device="/dev/disk/by-partlabel/beet-data">
+<Board name="pidgeot" soc="rk3326" platform="linux-arm64" boot="RockchipMaskrom" ram_mib=1024 console="ttyGS0" data_device="/dev/disk/by-partlabel/beet-data">
 	<!-- Rockchip's develop-6.1 as of 2026-07-29, the tree the device tree
 	     was authored against, as GitHub's archive of that commit -->
 	<ImageSource role="Kernel"

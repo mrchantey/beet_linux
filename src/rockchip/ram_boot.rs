@@ -1,10 +1,12 @@
 use crate::prelude::*;
 use beet::prelude::*;
 
-/// Boots the board once from RAM over USB, writing nothing to it: stock
-/// Android to the vendor loader, maskrom, our U-Boot and our kernel, each
-/// followed by its USB identity, then the kernel's console marker and the
-/// return to stock Android after the operator's power cycle.
+/// Boots the board's last build once from RAM over USB, writing nothing to
+/// it: stock Android to the vendor loader, maskrom, our U-Boot and our
+/// kernel, each followed by its USB identity, then the kernel's console
+/// marker and the return to stock Android after the operator's power cycle.
+/// The loader is merged from the build's U-Boot images, and both gadgets
+/// must report the build's marker.
 ///
 /// Without `--execute` it only prints what it would run and send. Each stage
 /// is bounded, and the walk stops at any identity off the way, naming the
@@ -13,15 +15,6 @@ use beet::prelude::*;
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn RamBoot(
-	/// The merged DDR init and U-Boot loader `rkdeveloptool db` sends.
-	#[param]
-	loader: String,
-	/// The boot image `fastboot boot` sends.
-	#[param]
-	image: String,
-	/// The build marker our U-Boot and kernel must both report.
-	#[param]
-	marker: String,
 	/// Run the walk. Without it the route only prints what it would run and
 	/// send.
 	#[param]
@@ -38,15 +31,12 @@ pub async fn RamBoot(
 	return_timeout: Option<u64>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	RamBootPlan::check_marker(&marker)?;
-	let plan = RamBootPlan {
-		loader: loader.into(),
-		boot_image: image.into(),
-		marker: marker.into(),
-		stage_timeout: Duration::from_secs(stage_timeout.unwrap_or(60)),
-		marker_timeout: Duration::from_secs(marker_timeout.unwrap_or(30)),
-		return_timeout: Duration::from_secs(return_timeout.unwrap_or(900)),
-	};
+	let mut plan =
+		RamBootPlan::from_build(BoardManifest::of(&cx.caller).await?.board())?;
+	let secs = Duration::from_secs;
+	plan.stage_timeout = stage_timeout.map_or(plan.stage_timeout, secs);
+	plan.marker_timeout = marker_timeout.map_or(plan.marker_timeout, secs);
+	plan.return_timeout = return_timeout.map_or(plan.return_timeout, secs);
 	let stock = StockAndroid::of(&cx.caller).await?;
 	if !execute {
 		let transport = AdbTransport::find(&stock).await.ok();
@@ -59,10 +49,8 @@ impl RamBootPlan {
 	/// Runs the walk: every check passes before the first command, and every
 	/// command passes the allowlist before it runs.
 	pub async fn execute(&self, stock: &StockAndroid) -> Result<String> {
-		for path in [&self.loader, &self.boot_image] {
-			if !fs_ext::exists(path)? {
-				bevybail!("refused: {} does not exist", path.display());
-			}
+		if !fs_ext::exists(&self.boot_image)? {
+			bevybail!("refused: {} does not exist", self.boot_image.display());
 		}
 		// 1. start from a matching stock Android, recording its boot count
 		let (stage, _) = UsbStage::current(stock).await?;
@@ -84,6 +72,7 @@ impl RamBootPlan {
 			.and_then(|count| count.parse::<u64>().ok())
 			.ok_or_else(|| bevyhow!("the capture has no boot count"))?;
 		let transport = AdbTransport::find(stock).await?;
+		fs_ext::write(&self.loader_path, self.loader.to_bytes())?;
 		let mut log = format!("AndroidAdb matched, boot count {before}\n");
 
 		// 2. each step's command, then a bounded wait for its stage
