@@ -36,6 +36,10 @@ pub struct StockAndroid {
 	pub px30s: bool,
 	/// The activity HOME resolves to.
 	pub home: SmolStr,
+	/// The kiosk activity that takes the page HOME shows as its `url`
+	/// string extra, ie `com.wesbos.homehq/.MainActivity`.
+	#[reflect(default)]
+	pub kiosk: Option<SmolStr>,
 	/// The USB `vendor:product` while ADB is enabled, ie `2207:0006`.
 	pub adb_usb: SmolStr,
 	/// The USB `vendor:product` in photo transfer mode, ie `2207:0007`.
@@ -73,6 +77,19 @@ impl StockAndroid {
 	/// The USB vendor id shared by every identity of the board, ie `2207`.
 	pub fn usb_vendor(&self) -> &str {
 		self.adb_usb.split(':').next().unwrap_or_default()
+	}
+
+	/// Refuses a name that is not an Android package name, so it can only
+	/// ever reach a device shell as one word.
+	pub fn check_package_name(name: &str) -> Result<()> {
+		if name.is_empty()
+			|| !name
+				.chars()
+				.all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '_')
+		{
+			bevybail!("`{name}` is not a package name");
+		}
+		Ok(())
 	}
 
 	/// Every vendor package named, disabled first.
@@ -197,6 +214,7 @@ impl StockAndroid {
 			touch: value("dt.touch"),
 			px30s: capture.get("dt.px30s_opp") == Some("yes"),
 			home: value("android.home"),
+			kiosk: None,
 			adb_usb: "2207:0006".into(),
 			photo_usb: "2207:0007".into(),
 			disabled_packages: packages_in("disabled"),

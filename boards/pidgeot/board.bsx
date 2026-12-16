@@ -46,6 +46,7 @@ trees and RAM boot init are beside this file, described in README.md.
 		touch="GSL,GSL3673_800X1280"
 		px30s=true
 		home="com.wesbos.homehq/.Home"
+		kiosk="com.wesbos.homehq/.MainActivity"
 		adb_usb="2207:0006"
 		photo_usb="2207:0007"
 		disabled_packages={["net.frameo.frame", "com.DeviceTest"]}

@@ -43,6 +43,7 @@ echo "net.global_addresses=$(ip -o addr | grep -c "scope global")"
 echo "net.active_default=$(dumpsys connectivity | grep -m1 "^Active default network" | cut -d: -f2 | tr -d " ")"
 echo "android.boot_count=$(settings get global boot_count)"
 echo "android.home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -1)"
+echo "android.webview=$(dumpsys webviewupdate | sed -n "s/^ *Current WebView package (name, version): (\(.*\))$/\1/p")"
 disabled=$(pm list packages -d --user 0)
 installed=$(pm list packages --user 0)
 for p in __PACKAGES__; do

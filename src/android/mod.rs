@@ -1,10 +1,13 @@
-//! A board's stock Android, read over USB ADB without changing it.
+//! A board's stock Android over USB ADB: read without changing it, and
+//! provisioned back to its declared profile only when asked.
 mod adb_transport;
 mod capture;
 mod inspect;
+mod provision;
 mod stock_android;
 
 pub use adb_transport::*;
 pub use capture::*;
 pub use inspect::*;
+pub use provision::*;
 pub use stock_android::*;

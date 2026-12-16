@@ -32,6 +32,7 @@ pub async fn Inspect(
 		"boot.storagemedia",
 		"android.boot_count",
 		"android.home",
+		"android.webview",
 		"net.wifi_on",
 	]
 	.iter()

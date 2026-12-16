@@ -75,12 +75,7 @@ impl Capture {
 	/// The script run on the device, with the vendor packages of `stock`.
 	fn device_script(stock: &StockAndroid) -> Result<String> {
 		for name in stock.packages() {
-			if name.is_empty()
-				|| !name.chars().all(|ch| {
-					ch.is_ascii_alphanumeric() || ch == '.' || ch == '_'
-				}) {
-				bevybail!("`{name}` is not a package name");
-			}
+			StockAndroid::check_package_name(name)?;
 		}
 		let packages =
 			stock.packages().map(SmolStr::as_str).collect::<Vec<_>>();

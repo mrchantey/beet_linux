@@ -9,7 +9,8 @@ Each board is a route over an instance of its own document,
 `boards/<name>/board.bsx`, the only place its pins live, within the shared
 userspace's, `images/userspace.bsx`. The verbs here fill each document's slot,
 so they resolve their `<Board>` and its inputs by ancestry. `inspect`,
-`usb-stage` and `manifest` only read; `build`, `vm` and `test` run the scripts
+`usb-stage` and `manifest` only read, and `provision` changes the board's
+Android only with `--execute`; `build`, `vm` and `test` run the scripts
 under `images/` with every pin passed from the board, refusing a board with an
 unpinned input, and print the command instead with `--dry-run`. `ram-boot`
 runs the frame from RAM with the last build's U-Boot images, boot image and
@@ -24,6 +25,7 @@ marker, printing its walk unless given `--execute`.
     just cli virt/vm                 # boot it offline in QEMU
     just cli virt/test               # its acceptance tests
     just cli pidgeot/inspect         # read the frame's stock Android over USB ADB
+    just cli pidgeot/provision --url=<page>   # restore its declared HOME and vendor packages, open a page, dry run
     just cli pidgeot/usb-stage --until=Maskrom --timeout=30
     just cli pidgeot/ram-boot        # the RAM boot walk from the last build, dry run
 -->
@@ -36,6 +38,7 @@ marker, printing its walk unless given `--execute`.
 				<Manifest/>
 				<BuildImage/>
 				<Inspect/>
+				<Provision/>
 				<UsbStageCheck/>
 				<TestImage/>
 				<RamBoot/>
