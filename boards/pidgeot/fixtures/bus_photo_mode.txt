@@ -1,0 +1,4 @@
+# id	product	interfaces
+1d6b:0002	xHCI Host Controller	09/00/00
+046d:c52b	USB Receiver	03/01/01,03/01/02
+2207:0007	10X1	06/01/01

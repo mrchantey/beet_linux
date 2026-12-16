@@ -11,7 +11,8 @@ userspace's, `images/userspace.bsx`. The verbs here fill each document's slot,
 so they resolve their `<Board>` and its inputs by ancestry. `inspect`,
 `usb-stage` and `manifest` only read; `build`, `vm` and `test` run the scripts
 under `images/` with every pin passed from the board, refusing a board with an
-unpinned input, and print the command instead with `--dry-run`.
+unpinned input, and print the command instead with `--dry-run`. `ram-boot`
+runs the frame from RAM, printing its walk unless given `--execute`.
 
     just cli --help
     just cli pidgeot/manifest        # the Pidgeot RAM boot build, dry run
@@ -21,6 +22,7 @@ unpinned input, and print the command instead with `--dry-run`.
     just cli virt/test               # its acceptance tests
     just cli pidgeot/inspect         # read the frame's stock Android over USB ADB
     just cli pidgeot/usb-stage --until=Maskrom --timeout=30
+    just cli pidgeot/ram-boot --loader=out/pidgeot/loader.bin --image=out/pidgeot/boot.img --marker=<marker>
 -->
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
@@ -32,6 +34,7 @@ unpinned input, and print the command instead with `--dry-run`.
 				<BuildImage/>
 				<Inspect/>
 				<UsbStageCheck/>
+				<RamBoot/>
 			</Instance>
 		</Route>
 		<Route path="virt">

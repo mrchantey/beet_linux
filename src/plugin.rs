@@ -22,6 +22,7 @@ impl Plugin for LinuxPlugin {
 			.register_type::<UsbStage>()
 			.register_type::<Manifest>()
 			.register_type::<Inspect>()
-			.register_type::<UsbStageCheck>();
+			.register_type::<UsbStageCheck>()
+			.register_type::<RamBoot>();
 	}
 }

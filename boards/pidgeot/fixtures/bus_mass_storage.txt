@@ -1,0 +1,4 @@
+# id	product	interfaces
+1d6b:0002	xHCI Host Controller	09/00/00
+046d:c52b	USB Receiver	03/01/01,03/01/02
+1209:0001	beet-linux f1x7ure0	02/02/01@ttyACM0,0a/00/00,08/06/50

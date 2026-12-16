@@ -31,9 +31,11 @@ beet = { path = "../beet", default-features = false, features = [
 	"serde",
 	"json",
 	"router",
-	# ChildProcess runs adb, lsusb and rkdeveloptool
+	# ChildProcess runs adb, rkdeveloptool and fastboot
 	"fs",
 ] }
+# the sha256 a ram boot's dry run prints for each file it would send, beet's version
+sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
 beet = { path = "../beet", default-features = false, features = ["testing"] }

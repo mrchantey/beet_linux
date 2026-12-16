@@ -1,0 +1,4 @@
+booting
+BEET_MARKER f1x7ure0
+wlan0 aa:bb:cc:dd:ee:ff
+androidboot.serialno=ABCDEF123456

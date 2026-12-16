@@ -1,2 +1,5 @@
 # Rockchip loader (rockusb) and maskrom on 2207:330d, for the seat user
 SUBSYSTEM=="usb", ATTR{idVendor}=="2207", ATTR{idProduct}=="330d", MODE="0660", TAG+="uaccess"
+# our U-Boot fastboot and kernel ACM gadgets on the pid.codes test id 1209:0001
+SUBSYSTEM=="usb", ATTR{idVendor}=="1209", ATTR{idProduct}=="0001", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", MODE="0660", TAG+="uaccess"

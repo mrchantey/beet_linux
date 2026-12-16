@@ -13,42 +13,77 @@ pub enum UsbStage {
 	Loader,
 	/// The BootROM's USB download, entered by `rkdeveloptool rd 3`.
 	Maskrom,
-	/// No device of the board's vendor on the bus.
+	/// Our U-Boot, run from RAM, waiting for `fastboot boot`.
+	Fastboot,
+	/// Our kernel, run from RAM, with its CDC ACM console.
+	Kernel,
+	/// No device of the board's vendor or ours on the bus.
 	Absent,
+}
+
+/// The USB identity of everything Beet boots on a board: our U-Boot's
+/// fastboot gadget and our kernel's CDC ACM gadget, told apart by product
+/// string and interface, each product string ending in the build marker.
+///
+/// A board's U-Boot and kernel configuration must match these values.
+pub struct BeetGadget;
+
+impl BeetGadget {
+	/// The pid.codes test id, for private use until Beet registers its own.
+	pub const USB_ID: &str = "1209:0001";
+	/// Our U-Boot's product string, before the build marker.
+	pub const UBOOT_PRODUCT: &str = "beet-uboot";
+	/// Our kernel's product string, before the build marker.
+	pub const LINUX_PRODUCT: &str = "beet-linux";
+	/// The fastboot interface class, subclass and protocol.
+	pub const FASTBOOT_INTERFACE: &str = "ff/42/03";
+	/// A CDC ACM control interface, any protocol.
+	pub const ACM_INTERFACE: &str = "02/02";
+
+	/// The build marker a gadget's product string carries, after its
+	/// product prefix.
+	pub fn marker(device: &UsbDevice) -> Option<&str> {
+		device.product.split_once(' ').map(|(_, marker)| marker)
+	}
 }
 
 impl UsbStage {
 	/// The USB id the Rockchip loader and maskrom share.
 	pub const ROCKUSB: &str = "2207:330d";
-	/// Google's vendor id, which Android recovery, fastbootd and U-Boot
-	/// fastboot enumerate under, every one of them a stage to stop at.
+	/// Google's vendor id, which Android recovery, fastbootd and the vendor
+	/// U-Boot's fastboot enumerate under, every one of them a stage to stop
+	/// at.
 	const GOOGLE: &str = "18d1";
 
-	/// The stage `lsusb` and `rkdeveloptool ld` show, an error naming any
-	/// identity outside the expected stages.
+	/// The stage `bus` and `rkdeveloptool ld` show, an error naming any
+	/// identity outside the expected stages or any mass storage interface.
 	pub fn classify(
 		stock: &StockAndroid,
-		lsusb: &str,
+		bus: &UsbBus,
 		rk_ld: &str,
 	) -> Result<Self> {
-		let ids = lsusb
-			.lines()
-			.filter_map(|line| {
-				line.split_once(" ID ")?.1.split_whitespace().next()
-			})
-			.filter(|id| {
-				id.starts_with(&format!("{}:", stock.usb_vendor()))
-					|| id.starts_with(&format!("{}:", Self::GOOGLE))
-			})
-			.collect::<Vec<_>>();
-		match ids.as_slice() {
+		let watched = [stock.usb_vendor(), Self::GOOGLE, BeetGadget::USB_ID];
+		let devices = bus.matching(&watched);
+		if let Some(device) =
+			devices.iter().find(|device| device.has_mass_storage())
+		{
+			bevybail!(
+				"refused: {} exposes a mass storage interface",
+				device.id
+			);
+		}
+		match devices.as_slice() {
 			[] => Self::Absent.xok(),
-			[id] if *id == stock.adb_usb => Self::AndroidAdb.xok(),
-			[id] if *id == stock.photo_usb => Self::AndroidPhoto.xok(),
-			[id] if *id == Self::ROCKUSB => Self::rockusb_mode(rk_ld),
-			[id] => bevybail!("unexpected USB identity {id}"),
-			ids => bevybail!(
-				"unexpected USB identities {ids:?}, expected at most one"
+			[device] if device.id == stock.adb_usb => Self::AndroidAdb.xok(),
+			[device] if device.id == stock.photo_usb => {
+				Self::AndroidPhoto.xok()
+			}
+			[device] if device.id == Self::ROCKUSB => Self::rockusb_mode(rk_ld),
+			[device] if device.id == BeetGadget::USB_ID => Self::gadget(device),
+			[device] => bevybail!("unexpected USB identity {}", device.id),
+			devices => bevybail!(
+				"unexpected USB identities {:?}, expected at most one",
+				devices.iter().map(|device| &device.id).collect::<Vec<_>>()
 			),
 		}
 	}
@@ -67,13 +102,36 @@ impl UsbStage {
 		}
 	}
 
-	/// The board's stage on this host now. `rkdeveloptool ld` only lists
-	/// devices, and runs only when a rockusb device is present.
-	pub async fn current(stock: &StockAndroid) -> Result<Self> {
-		let lsusb = ChildProcess::new("lsusb").run_async_stdout().await?;
-		let rk_ld = if lsusb.contains(Self::ROCKUSB) {
-			ChildProcess::new("rkdeveloptool")
-				.with_args(["ld"])
+	/// Our U-Boot or kernel, by product string and interface.
+	fn gadget(device: &UsbDevice) -> Result<Self> {
+		let prefix = device.product.split(' ').next().unwrap_or_default();
+		match prefix {
+			BeetGadget::UBOOT_PRODUCT
+				if device.has_interface(BeetGadget::FASTBOOT_INTERFACE) =>
+			{
+				Self::Fastboot.xok()
+			}
+			BeetGadget::LINUX_PRODUCT
+				if device.has_interface(BeetGadget::ACM_INTERFACE) =>
+			{
+				Self::Kernel.xok()
+			}
+			_ => bevybail!(
+				"unexpected {} gadget `{}`",
+				BeetGadget::USB_ID,
+				device.product
+			),
+		}
+	}
+
+	/// The board's stage on this host now, with the bus it was read from.
+	/// `rkdeveloptool ld` only lists devices, and runs only when a rockusb
+	/// device is present.
+	pub async fn current(stock: &StockAndroid) -> Result<(Self, UsbBus)> {
+		let bus = UsbBus::read()?;
+		let rk_ld = if !bus.matching(&[Self::ROCKUSB]).is_empty() {
+			WalkCommand::rk_list()
+				.into_process()?
 				.run_async_unchecked()
 				.await?
 				.stdout
@@ -81,7 +139,8 @@ impl UsbStage {
 		} else {
 			String::new()
 		};
-		Self::classify(stock, &lsusb, &rk_ld)
+		let stage = Self::classify(stock, &bus, &rk_ld)?;
+		(stage, bus).xok()
 	}
 }
 
@@ -104,32 +163,12 @@ pub async fn UsbStageCheck(
 ) -> Result<String> {
 	let stock = StockAndroid::of(&cx.caller).await?;
 	let Some(target) = until else {
-		return format!("{:?}\n", UsbStage::current(&stock).await?).xok();
+		return format!("{:?}\n", UsbStage::current(&stock).await?.0).xok();
 	};
-	let timeout = Duration::from_secs(timeout.unwrap_or(60));
-	let start = Instant::now();
-	let mut log = String::new();
-	let mut last = None;
-	loop {
-		let stage = UsbStage::current(&stock).await?;
-		if last != Some(stage) {
-			log.push_str(&format!(
-				"{:>5.1}s {stage:?}\n",
-				start.elapsed().as_secs_f32()
-			));
-			last = Some(stage);
-		}
-		if stage == target {
-			return log.xok();
-		}
-		if start.elapsed() > timeout {
-			bevybail!(
-				"{log}timeout after {}s, last stage {stage:?}",
-				timeout.as_secs()
-			);
-		}
-		time_ext::sleep(Duration::from_secs(1)).await;
-	}
+	StageWait::new(target, Duration::from_secs(timeout.unwrap_or(60)))
+		.run(&stock)
+		.await
+		.map(|(log, _)| log)
 }
 
 #[cfg(test)]
@@ -143,41 +182,48 @@ mod test {
 		};
 	}
 
-	fn classify(lsusb: &str, rk_ld: &str) -> Result<UsbStage, String> {
+	fn classify(bus: &str, rk_ld: &str) -> Result<UsbStage, String> {
 		let (stock, _) = StockAndroid::pidgeot_fixture();
-		UsbStage::classify(&stock, lsusb, rk_ld).map_err(|err| err.to_string())
+		UsbStage::classify(&stock, &UsbBus::parse(bus).unwrap(), rk_ld)
+			.map_err(|err| err.to_string())
 	}
 
 	#[beet::test]
 	fn classifies_each_stage() {
 		let none = fixture!("rk_ld_none.txt");
-		classify(fixture!("lsusb_one.txt"), none)
-			.unwrap()
-			.xpect_eq(UsbStage::AndroidAdb);
-		classify(fixture!("lsusb_photo_mode.txt"), none)
-			.unwrap()
-			.xpect_eq(UsbStage::AndroidPhoto);
-		classify(fixture!("lsusb_rockusb.txt"), fixture!("rk_ld_loader.txt"))
-			.unwrap()
-			.xpect_eq(UsbStage::Loader);
-		classify(fixture!("lsusb_rockusb.txt"), fixture!("rk_ld_maskrom.txt"))
-			.unwrap()
-			.xpect_eq(UsbStage::Maskrom);
-		classify(fixture!("lsusb_empty.txt"), none)
-			.unwrap()
-			.xpect_eq(UsbStage::Absent);
+		for (bus, rk_ld, stage) in [
+			(fixture!("bus_adb.txt"), none, UsbStage::AndroidAdb),
+			(fixture!("bus_photo_mode.txt"), none, UsbStage::AndroidPhoto),
+			(
+				fixture!("bus_rockusb.txt"),
+				fixture!("rk_ld_loader.txt"),
+				UsbStage::Loader,
+			),
+			(
+				fixture!("bus_rockusb.txt"),
+				fixture!("rk_ld_maskrom.txt"),
+				UsbStage::Maskrom,
+			),
+			(fixture!("bus_fastboot.txt"), none, UsbStage::Fastboot),
+			(fixture!("bus_kernel.txt"), none, UsbStage::Kernel),
+			(fixture!("bus_empty.txt"), none, UsbStage::Absent),
+		] {
+			classify(bus, rk_ld).unwrap().xpect_eq(stage);
+		}
 	}
 
 	#[beet::test]
 	fn refuses_unexpected_identities() {
 		let none = fixture!("rk_ld_none.txt");
-		for (lsusb, rk_ld, reason) in [
-			(fixture!("lsusb_rockusb.txt"), none, "unexpected rockusb"),
-			(fixture!("lsusb_recovery.txt"), none, "18d1:d001"),
-			(fixture!("lsusb_unknown_rockchip.txt"), none, "2207:0010"),
-			(fixture!("lsusb_two.txt"), none, "at most one"),
+		for (bus, reason) in [
+			(fixture!("bus_rockusb.txt"), "unexpected rockusb"),
+			(fixture!("bus_recovery.txt"), "18d1:d001"),
+			(fixture!("bus_unknown_rockchip.txt"), "2207:0010"),
+			(fixture!("bus_two.txt"), "at most one"),
+			(fixture!("bus_gadget_unknown.txt"), "something-else"),
+			(fixture!("bus_mass_storage.txt"), "mass storage"),
 		] {
-			classify(lsusb, rk_ld).unwrap_err().xpect_contains(reason);
+			classify(bus, none).unwrap_err().xpect_contains(reason);
 		}
 	}
 }

@@ -778,6 +778,7 @@ name = "beet_linux"
 version = "0.1.0"
 dependencies = [
  "beet",
+ "sha2 0.11.3",
 ]
 
 [[package]]

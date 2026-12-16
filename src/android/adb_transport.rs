@@ -10,14 +10,14 @@ pub struct AdbTransport {
 }
 
 impl AdbTransport {
-	/// The transport matching `stock` among `adb devices -l` and `lsusb`
-	/// output, refusing anything ambiguous: no device or several, an
-	/// unauthorized or network transport, another model, or a bus without
-	/// exactly one device of the board's vendor, in ADB mode.
+	/// The transport matching `stock` among `adb devices -l` and the bus,
+	/// refusing anything ambiguous: no device or several, an unauthorized or
+	/// network transport, another model, or a bus without exactly one device
+	/// of the board's vendor, in ADB mode.
 	pub fn select(
 		stock: &StockAndroid,
 		adb_devices: &str,
-		lsusb: &str,
+		bus: &UsbBus,
 	) -> Result<Self> {
 		let rows = adb_devices
 			.lines()
@@ -56,13 +56,8 @@ impl AdbTransport {
 				);
 			}
 		}
-		let vendor = format!("ID {}:", stock.usb_vendor());
-		let on_bus = lsusb
-			.lines()
-			.filter(|line| line.contains(&vendor))
-			.collect::<Vec<_>>();
-		let adb = format!("ID {}", stock.adb_usb);
-		if on_bus.len() != 1 || !on_bus[0].contains(&adb) {
+		let on_bus = bus.matching(&[stock.usb_vendor()]);
+		if on_bus.len() != 1 || on_bus[0].id != stock.adb_usb {
 			bevybail!(
 				"expected one {} USB device, found {} of vendor {}",
 				stock.adb_usb,
@@ -82,8 +77,7 @@ impl AdbTransport {
 			.with_args(["devices", "-l"])
 			.run_async_stdout()
 			.await?;
-		let lsusb = ChildProcess::new("lsusb").run_async_stdout().await?;
-		Self::select(stock, &devices, &lsusb)
+		Self::select(stock, &devices, &UsbBus::read()?)
 	}
 
 	/// `adb -t <id> <args>`, addressing the device by transport, never by
@@ -110,23 +104,23 @@ mod test {
 	}
 
 	/// Selection's answer for the fixtures, the refusal as its message.
-	fn select(adb_devices: &str, lsusb: &str) -> Result<SmolStr, String> {
+	fn select(adb_devices: &str, bus: &str) -> Result<SmolStr, String> {
 		let (stock, _) = StockAndroid::pidgeot_fixture();
-		AdbTransport::select(&stock, adb_devices, lsusb)
+		AdbTransport::select(&stock, adb_devices, &UsbBus::parse(bus).unwrap())
 			.map(|transport| transport.id().clone())
 			.map_err(|err| err.to_string())
 	}
 
 	#[beet::test]
 	fn selects_the_one_transport() {
-		select(fixture!("adb_one.txt"), fixture!("lsusb_one.txt"))
+		select(fixture!("adb_one.txt"), fixture!("bus_adb.txt"))
 			.unwrap()
 			.xpect_eq("2");
 	}
 
 	#[beet::test]
 	fn refuses_ambiguous_transports() {
-		let lsusb = fixture!("lsusb_one.txt");
+		let bus = fixture!("bus_adb.txt");
 		for (adb, reason) in [
 			(fixture!("adb_none.txt"), "no adb device"),
 			(fixture!("adb_two.txt"), "2 adb devices"),
@@ -134,17 +128,17 @@ mod test {
 			(fixture!("adb_wrong_model.txt"), "expected `10X1`"),
 			(fixture!("adb_tcp.txt"), "not USB"),
 		] {
-			select(adb, lsusb).unwrap_err().xpect_contains(reason);
+			select(adb, bus).unwrap_err().xpect_contains(reason);
 		}
 	}
 
 	#[beet::test]
 	fn refuses_an_ambiguous_bus() {
 		let adb = fixture!("adb_one.txt");
-		select(adb, fixture!("lsusb_two.txt"))
+		select(adb, fixture!("bus_two.txt"))
 			.unwrap_err()
 			.xpect_contains("found 2");
-		select(adb, fixture!("lsusb_photo_mode.txt"))
+		select(adb, fixture!("bus_photo_mode.txt"))
 			.unwrap_err()
 			.xpect_contains("expected one 2207:0006");
 	}

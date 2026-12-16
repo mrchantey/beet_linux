@@ -66,7 +66,7 @@ impl Capture {
 					|| key.split(['.', '_']).any(|part| part == "mac")
 					|| value
 						.split(|ch: char| !ch.is_ascii_hexdigit() && ch != ':')
-						.any(is_mac)
+						.any(Self::is_mac)
 			})
 			.map(|(key, _)| key)
 			.collect()
@@ -87,6 +87,16 @@ impl Capture {
 		DEVICE_SCRIPT
 			.replace("__PACKAGES__", &packages.join(" "))
 			.xok()
+	}
+
+	/// Whether `text` is six colon separated hex octets, a MAC address.
+	pub fn is_mac(text: &str) -> bool {
+		let octets = text.split(':').collect::<Vec<_>>();
+		octets.len() == 6
+			&& octets.iter().all(|octet| {
+				octet.len() == 2
+					&& octet.chars().all(|ch| ch.is_ascii_hexdigit())
+			})
 	}
 
 	/// Reads `stock`'s board over its one USB ADB transport.
@@ -117,14 +127,6 @@ impl Capture {
 	}
 }
 
-/// Whether `text` is six colon separated hex octets.
-fn is_mac(text: &str) -> bool {
-	let octets = text.split(':').collect::<Vec<_>>();
-	octets.len() == 6
-		&& octets.iter().all(|octet| {
-			octet.len() == 2 && octet.chars().all(|ch| ch.is_ascii_hexdigit())
-		})
-}
 
 #[cfg(test)]
 mod test {
