@@ -1,0 +1,6 @@
+# The VideoCore firmware's configuration, served over TFTP by rpi3/serve.
+# 64-bit kernel, the mini UART on GPIO 14 and 15 for the console, and the
+# firmware's own boot log on it from the second stage.
+arm_64bit=1
+enable_uart=1
+uart_2ndstage=1

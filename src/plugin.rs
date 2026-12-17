@@ -24,6 +24,11 @@ impl Plugin for LinuxPlugin {
 			.register_type::<Inspect>()
 			.register_type::<Provision>()
 			.register_type::<UsbStageCheck>()
-			.register_type::<RamBoot>();
+			.register_type::<RamBoot>()
+			.register_type::<NetbootHost>()
+			.register_type::<NetbootInspect>()
+			.register_type::<NetbootCard>()
+			.register_type::<NetbootSetup>()
+			.register_type::<NetbootServe>();
 	}
 }

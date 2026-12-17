@@ -4,7 +4,11 @@ Linux image and board tooling for [Beet](https://github.com/mrchantey/beet), an 
 
 A board profile describes what boots on the hardware. An image combines that profile with a Linux userspace and a Beet runtime. The runtime runs BSX scenes independently of the board.
 
-**Status**: CLI scaffold only. The first target is a Rockchip RK3326S photo frame, [Pidgeot](boards/pidgeot/README.md), running a minimal Buildroot system with systemd and Beet’s character-cell UI, booted from RAM over USB. There is no bootable image yet.
+**Status**: no board runs a Beet runtime yet. The boards:
+
+- `virt`, a QEMU guest, the shared userspace's test bed.
+- [Pidgeot](boards/pidgeot/README.md), a Rockchip RK3326S photo frame booted from RAM over USB, which reaches maskrom but whose BootROM runs no downloaded loader.
+- [rpi3](boards/rpi3/README.md), a Raspberry Pi 3 Model B booted over Ethernet from the host, its card holding `bootcode.bin` alone.
 
 ## Development
 

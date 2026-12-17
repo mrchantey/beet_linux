@@ -1,0 +1,30 @@
+<!--
+A Raspberry Pi 3 Model B on a BCM2837, booted over Ethernet from the host:
+its card holds bootcode.bin alone, and the firmware and everything after it
+come from the host's DHCP and TFTP on a USB Ethernet adapter cabled to the
+Pi alone. The only place its pins live; its config.txt, root setup and
+netboot unit are beside this file, described in README.md.
+-->
+<Board name="rpi3" soc="bcm2837" platform="linux-arm64" boot="RpiNetboot" ram_mib=1024 console="ttyS1">
+	<!-- Raspberry Pi's firmware, the `stable` branch as of 2026-12-17, each
+	     file a blob at that commit -->
+	<ImageSource role="BootCode"
+		url="https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/bootcode.bin"
+		rev="12eeaa12865869b07db760f4bbb7507ec6f1976c"
+		sha256="e8b59fe10a4daa3cd2b127479f40b9856cfe3677154e8f24ae2aa70e3bb7c8eb"
+		license="LicenseRef-raspberrypi-firmware: Broadcom's redistributable binary, for Raspberry Pi devices only"/>
+	<ImageSource role="GpuFirmware"
+		url="https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/start.elf"
+		rev="12eeaa12865869b07db760f4bbb7507ec6f1976c"
+		sha256="55049e2e35d6ddff3e5b93d6cface5cdc6df4e7ab1474af78d1af6ce8db4c9df"
+		license="LicenseRef-raspberrypi-firmware: Broadcom's redistributable binary, for Raspberry Pi devices only"/>
+	<ImageSource role="GpuFixup"
+		url="https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/fixup.dat"
+		rev="12eeaa12865869b07db760f4bbb7507ec6f1976c"
+		sha256="b2d19b8c300b5a4ddbd0fcff3a0f7de61a171046269d8724e74f616058417d4b"
+		license="LicenseRef-raspberrypi-firmware: Broadcom's redistributable binary, for Raspberry Pi devices only"/>
+	<!-- the host on the adapter, a private /24 leasing the Pi .100 to .199 -->
+	<NetbootHost tftp_root="/srv/tftp/rpi3" address="10.53.14.1">
+		<slot/>
+	</NetbootHost>
+</Board>

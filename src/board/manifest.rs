@@ -232,6 +232,9 @@ impl BoardManifest {
 		let images = board
 			.images_dir()
 			.map_or_else(|err| err.to_string(), |dir| dir.to_string());
+		if boot.outputs().is_empty() {
+			out.push_str("  none, the board boots its pinned inputs alone\n");
+		}
 		for (name, about) in boot.outputs() {
 			out.push_str(&format!(
 				"  {:<45}{about}\n",
@@ -456,6 +459,25 @@ pub(super) mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("does not name its revision `6.12.118`");
+	}
+
+	#[beet::test]
+	fn refuses_bytes_off_their_pin() {
+		let pinned = tarball(SourceRole::Kernel, "linux", "6.12.117");
+		pinned
+			.verify(b"not the kernel")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(&format!("pinned {DIGEST}"));
+		source(SourceRole::Kernel, "https://example.org/repo")
+			.verify(b"")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("not pinned by sha256");
+		pinned
+			.file_name()
+			.unwrap()
+			.xpect_eq("linux-6.12.117.tar.xz");
 	}
 
 	#[beet::test]

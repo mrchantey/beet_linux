@@ -6,7 +6,9 @@ beet::test_main!();
 
 mod android;
 mod board;
+mod host;
 mod plugin;
+mod raspberry_pi;
 mod rockchip;
 mod usb;
 
@@ -14,7 +16,9 @@ mod usb;
 pub mod prelude {
 	pub use crate::android::*;
 	pub use crate::board::*;
+	pub use crate::host::*;
 	pub use crate::plugin::*;
+	pub use crate::raspberry_pi::*;
 	pub use crate::rockchip::*;
 	pub use crate::usb::*;
 }

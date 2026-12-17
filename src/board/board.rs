@@ -119,6 +119,10 @@ pub enum BootMethod {
 	/// The Rockchip BootROM's USB download: DDR init, then SPL, BL31 and
 	/// U-Boot, every stage into RAM, the kernel sent by `fastboot boot`.
 	RockchipMaskrom,
+	/// The Raspberry Pi BootROM's SD boot of `bootcode.bin` alone, which
+	/// loads the VideoCore firmware and everything after it from the host
+	/// over DHCP and TFTP, every stage into RAM, so the card is written once.
+	RpiNetboot,
 }
 
 /// What an [`ImageSource`] provides to a build.
@@ -134,6 +138,15 @@ pub enum SourceRole {
 	DdrInit,
 	/// The secure monitor, ARM trusted firmware's BL31.
 	Bl31,
+	/// The Raspberry Pi's second stage, `bootcode.bin`, which the BootROM
+	/// loads from the card.
+	BootCode,
+	/// The VideoCore firmware, ie `start.elf`, which reads `config.txt` and
+	/// loads the kernel.
+	GpuFirmware,
+	/// The linker fixup matching [`SourceRole::GpuFirmware`], ie
+	/// `fixup.dat`.
+	GpuFixup,
 }
 
 impl SourceRole {
@@ -146,6 +159,9 @@ impl SourceRole {
 			Self::Bootloader => "BEET_BOOTLOADER",
 			Self::DdrInit => "BEET_DDR_INIT",
 			Self::Bl31 => "BEET_BL31",
+			Self::BootCode => "BEET_BOOTCODE",
+			Self::GpuFirmware => "BEET_GPU_FIRMWARE",
+			Self::GpuFixup => "BEET_GPU_FIXUP",
 		}
 	}
 }
@@ -183,7 +199,9 @@ impl BootMethod {
 	/// The platforms this boot method supports.
 	pub fn platforms(&self) -> &'static [Platform] {
 		match self {
-			Self::QemuDirect | Self::RockchipMaskrom => &[Platform::LinuxArm64],
+			Self::QemuDirect | Self::RockchipMaskrom | Self::RpiNetboot => {
+				&[Platform::LinuxArm64]
+			}
 		}
 	}
 
@@ -197,6 +215,12 @@ impl BootMethod {
 				SourceRole::Bootloader,
 				SourceRole::DdrInit,
 				SourceRole::Bl31,
+			],
+			Self::RpiNetboot => &[
+				SourceRole::Userspace,
+				SourceRole::BootCode,
+				SourceRole::GpuFirmware,
+				SourceRole::GpuFixup,
 			],
 		}
 	}
@@ -225,6 +249,8 @@ impl BootMethod {
 				("beet-build", "the build marker both gadgets report"),
 				("rootfs.ext4", "the shared userspace, read only on SD"),
 			],
+			// served beside the pinned firmware and the board's config.txt
+			Self::RpiNetboot => &[],
 		}
 	}
 
@@ -242,6 +268,11 @@ impl BootMethod {
 				"U-Boot with ENV_IS_NOWHERE and without MMC, NAND, SPI flash, USB host, CMD_SAVEENV, ums, rockusb or fastboot flash",
 				"nothing bootable written until the audit passes",
 			],
+			Self::RpiNetboot => &[
+				"every input hash verified before it is written or served",
+				"the card takes bootcode.bin alone, refused on a fixed disk, several partitions or any other file",
+				"DHCP and TFTP on the adapter alone, with no router, DNS or forwarding",
+			],
 		}
 	}
 
@@ -253,6 +284,9 @@ impl BootMethod {
 			}
 			Self::RockchipMaskrom => {
 				"nothing: every stage runs from RAM, NAND is never opened, and a DC power cycle returns to stock"
+			}
+			Self::RpiNetboot => {
+				"bootcode.bin once to the card's FAT partition, by `netboot-card --execute`; every boot after runs from RAM"
 			}
 		}
 	}
@@ -301,6 +335,70 @@ impl ImageSource {
 			);
 		}
 		Ok(())
+	}
+
+	/// The file's name, the last segment of its url, ie `bootcode.bin`.
+	pub fn file_name(&self) -> Result<&str> {
+		self.url
+			.rsplit('/')
+			.next()
+			.filter(|name| {
+				!name.is_empty() && !name.contains(['?', '#']) && *name != ".."
+			})
+			.ok_or_else(|| {
+				bevyhow!("{:?} source `{}` names no file", self.role, self.url)
+			})
+	}
+
+	/// Refuses `bytes` unless they hash to the pinned sha256.
+	pub fn verify(&self, bytes: &[u8]) -> Result<()> {
+		let Some(pinned) = &self.sha256 else {
+			bevybail!(
+				"{:?} source `{}` is not pinned by sha256",
+				self.role,
+				self.url
+			);
+		};
+		let actual = digest_ext::hex::<sha2::Sha256>(bytes);
+		if actual != pinned.as_str() {
+			bevybail!(
+				"{:?} source `{}` hashes to {actual}, pinned {pinned}",
+				self.role,
+				self.url
+			);
+		}
+		Ok(())
+	}
+
+	/// The file on this host, fetched once into `out/sources/<sha256>/` and
+	/// verified against its pin on every call, refusing an unpinned source.
+	pub async fn fetch(&self) -> Result<AbsPath> {
+		self.validate()?;
+		let Some(sha256) = &self.sha256 else {
+			bevybail!(
+				"{:?} source `{}` is not pinned by sha256, the only form fetched",
+				self.role,
+				self.url
+			);
+		};
+		let path = WsPath::new("out/sources")?
+			.try_join(sha256)?
+			.try_join(self.file_name()?)?
+			.into_abs();
+		if fs_ext::exists(&path)? {
+			self.verify(&fs_ext::read(&path)?)?;
+			return path.xok();
+		}
+		let bytes = Request::get(self.url.as_str())
+			.send()
+			.await?
+			.into_result()
+			.await?
+			.bytes()
+			.await?;
+		self.verify(&bytes)?;
+		fs_ext::write(&path, &bytes)?;
+		path.xok()
 	}
 }
 
