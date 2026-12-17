@@ -42,6 +42,19 @@ impl NetbootHost {
 		format!("beet-{}-netboot.service", board.name)
 	}
 
+	/// The name the board's setup gives its adapter on every USB port,
+	/// ie `beet-rpi3`, since a USB interface's own name is its port path.
+	pub fn interface(board: &Board) -> Result<String> {
+		let name = format!("beet-{}", board.name);
+		// the kernel's IFNAMSIZ less its terminator
+		if name.len() > 15 {
+			bevybail!(
+				"interface `{name}` is over 15 bytes, shorten the board's name"
+			);
+		}
+		name.xok()
+	}
+
 	/// The board's reviewed root setup script.
 	pub fn setup_script(board: &Board) -> Result<WsPath> {
 		WsPath::new("boards")?
@@ -110,7 +123,8 @@ impl NetbootHost {
 			bevybail!("board `{}` has no {script}", board.name);
 		}
 		let (first, last) = self.dhcp_range()?;
-		let interface = &adapter.interface;
+		let adapter = &adapter.interface;
+		let interface = Self::interface(board)?;
 		let unit = Self::unit(board);
 		let root = &self.tftp_root;
 		let address = &self.address;
@@ -121,7 +135,9 @@ impl NetbootHost {
 		};
 		format!(
 			"the one-time root setup, reviewed in {script}:
-  - a NetworkManager connection giving {interface} {address}/24 alone: no gateway, DNS, sharing or IPv6
+  - {adapter} named {interface} on every USB port, by a systemd .link matching its hardware address, kept in /etc
+  - a NetworkManager connection giving {interface} {address}/24 alone: no gateway, DNS, sharing or IPv6,
+    kept through a lost carrier while the board resets its Ethernet between boot stages
   - dnsmasq as {unit}, only while {interface} is plugged in, sandboxed as its own user:
     DHCP {first} to {last} with no router or DNS, and TFTP from {root}, on {interface} alone
   - ufw allowing DHCP and TFTP in on {interface} alone, when ufw is active
@@ -129,10 +145,10 @@ impl NetbootHost {
   - IPv4 forwarding checked off, never changed
 
 run:
-{dnsmasq}  sudo {script} install {interface} {address} {root}
+{dnsmasq}  sudo {script} install {adapter} {address} {root}
 
 undo:
-  sudo {script} remove {interface} {root}
+  sudo {script} remove
 "
 		)
 		.xok()
@@ -192,7 +208,7 @@ mod test {
 	}
 
 	#[beet::test]
-	fn the_setup_script_installs_the_unit_serve_follows() {
+	fn the_setup_script_installs_what_the_routes_read() {
 		let board = Board {
 			name: "rpi3".into(),
 			platform: Platform::LinuxArm64,
@@ -205,6 +221,24 @@ mod test {
 		let script = NetbootHost::setup_script(&board).unwrap();
 		fs_ext::read_to_string(AbsPath::workspace_root().join(script.as_str()))
 			.unwrap()
-			.xpect_contains(&NetbootHost::unit(&board));
+			.xpect_contains(&NetbootHost::unit(&board))
+			.xpect_contains(&format!(
+				"name={}\n",
+				NetbootHost::interface(&board).unwrap()
+			))
+			.xpect_contains("systemd-escape --path --suffix=device");
+		// a device unit's name escapes the interface's dashes, so the unit
+		// binds to the name the script escapes, never the interface
+		let unit = script
+			.parent()
+			.unwrap()
+			.try_join(&NetbootHost::unit(&board))
+			.unwrap();
+		fs_ext::read_to_string(AbsPath::workspace_root().join(unit.as_str()))
+			.unwrap()
+			.xpect_contains("BindsTo=@DEVICE@\n")
+			.xpect_contains("WantedBy=@DEVICE@\n")
+			.xnot()
+			.xpect_contains("net-devices-@INTERFACE@");
 	}
 }

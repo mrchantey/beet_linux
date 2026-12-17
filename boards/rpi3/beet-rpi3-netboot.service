@@ -1,11 +1,12 @@
 # The rpi3 netboot's DHCP and TFTP, installed by netboot-setup.sh beside this
-# file, which fills each @NAME@. It runs only while the adapter is plugged in,
+# file, which fills each placeholder, the device's with the adapter's device
+# unit as systemd-escape names it. It runs only while the adapter is plugged in,
 # answers on it alone, offers the Pi no router and no DNS, and serves the
 # TFTP root read only.
 [Unit]
 Description=Beet rpi3 netboot, DHCP and TFTP on @INTERFACE@ alone
-BindsTo=sys-subsystem-net-devices-@INTERFACE@.device
-After=sys-subsystem-net-devices-@INTERFACE@.device
+BindsTo=@DEVICE@
+After=@DEVICE@
 
 [Service]
 # dnsmasq binds as root, then runs as its own user keeping only what DHCP
@@ -32,4 +33,4 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_ADMIN CAP_SETUID CAP_SETGID CAP_CHOWN
 
 [Install]
-WantedBy=sys-subsystem-net-devices-@INTERFACE@.device
+WantedBy=@DEVICE@

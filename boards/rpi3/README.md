@@ -35,13 +35,14 @@ just cli rpi3/serve                   # fill the TFTP root, then print each file
 
 The root setup takes the least the loop needs, and nothing after it runs as root:
 
-- **The address.** A NetworkManager connection gives the adapter a private `/24` with no gateway, DNS or IPv6. NetworkManager's shared mode is never used, since it adds NAT.
+- **The name.** A USB interface's own name is its port path, so a systemd `.link` names the adapter `beet-rpi3` on every port, matching its hardware address, which stays in `/etc` on the host.
+- **The address.** A NetworkManager connection gives `beet-rpi3` a private `/24` with no gateway, DNS or IPv6, kept through a lost carrier, since the Pi resets its Ethernet between boot stages. NetworkManager's shared mode is never used, since it adds NAT.
 - **DHCP and TFTP.** dnsmasq runs as its own user under a systemd sandbox, enabled to start only while the adapter is plugged in. It answers on the adapter alone, with DNS off and no router or DNS server offered, and reads the TFTP root without writing it.
 - **The firewall.** When ufw is active, DHCP and TFTP are allowed in on the adapter alone.
 - **The TFTP root.** Owned by the operator and outside their home, which the sandboxed dnsmasq cannot read. `serve` writes it as the operator, and follows dnsmasq through the journal, which `wheel` reads.
 - **Forwarding.** The setup refuses to run while IPv4 forwarding is on and never turns it on, so the Pi reaches the host and nothing else.
 
-`sudo boards/rpi3/netboot-setup.sh remove <interface> <tftp root>` undoes everything but the TFTP root.
+`sudo boards/rpi3/netboot-setup.sh remove` undoes everything but the TFTP root, the adapter taking its port's name when next plugged in.
 
 ## Never
 
