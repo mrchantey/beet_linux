@@ -49,8 +49,8 @@ trees and RAM boot init are beside this file, described in README.md.
 		kiosk="com.wesbos.homehq/.MainActivity"
 		adb_usb="2207:0006"
 		photo_usb="2207:0007"
-		disabled_packages={["net.frameo.frame", "com.DeviceTest"]}
-		uninstalled_packages={["com.incar.update"]}>
+		disabled_packages=["net.frameo.frame", "com.DeviceTest"]
+		uninstalled_packages=["com.incar.update"]>
 		<slot/>
 	</StockAndroid>
 </Board>
