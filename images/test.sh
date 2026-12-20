@@ -3,7 +3,7 @@
 # `just cli <board>/build`, which pass every pin from the board's declaration. Every board refuses
 # wrong pins and inputs before assembly. A QEMU board's image boots to readiness; a maskrom
 # board's audit refuses each forbidden variant, its outputs match the hashes the build recorded,
-# and a rebuild of its kernel, U-Boot and RAM boot reproduces them.
+# and a rebuild of its kernel, U-Boot and boot image reproduces them.
 #
 #   images/test.sh <board>
 set -uo pipefail
@@ -108,17 +108,17 @@ expect "a corrupted download fails its package hash" 2 'ERROR: .*has wrong sha25
 
 # a rebuild of everything the board boots from scratch reproduces the recorded hashes; the
 # rootfs is left out, since mke2fs gives every build a fresh UUID and hash seed
-ram_boot_hashes() {
+boot_hashes() {
 	grep -v ' rootfs\.' "$objdir/images.sha256"
 }
 if [ "$BEET_BOOT" = RockchipMaskrom ]; then
-	recorded=$(ram_boot_hashes)
+	recorded=$(boot_hashes)
 	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$repo/out/dl" \
 		-v "$repo:$repo" -w "$objdir" "$container_image" make -s linux-dirclean uboot-dirclean >/dev/null
-	expect "a rebuild of the kernel, U-Boot and RAM boot from scratch succeeds" 0 "built $board" -- \
+	expect "a rebuild of the kernel, U-Boot and boot image from scratch succeeds" 0 "built $board" -- \
 		"$repo/images/build.sh" "$board"
-	expect "the rebuilt RAM boot outputs match the first build's hashes" 0 -- \
-		test "$recorded" = "$(ram_boot_hashes)"
+	expect "the rebuilt boot outputs match the first build's hashes" 0 -- \
+		test "$recorded" = "$(boot_hashes)"
 fi
 
 echo "$failed failed"

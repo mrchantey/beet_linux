@@ -15,7 +15,6 @@ flowchart TD
     Config[boards/board: buildroot.config, overlay, post-image.sh] --> Build
     Build --> Images[out/buildroot/board/images]
     Images --> VM[images/vm.sh: QEMU boot with readiness markers]
-    Images --> RamBoot[pidgeot/ram-boot: a maskrom board from RAM over USB]
 ```
 
 ## Commands
@@ -26,7 +25,7 @@ just cli virt/build --dry-run # print the script and pins the build would run wi
 just cli virt/build           # build out/buildroot/virt, rootless in the pinned container
 just cli virt/vm              # boot it in QEMU with no network, exit 0 on BEET_READY and power off
 just cli virt/test            # acceptance tests against the built image
-just cli pidgeot/build        # a maskrom board's RAM boot loader and image
+just cli pidgeot/build        # a maskrom board's U-Boot images and boot image
 just cli pidgeot/test         # its audit's refusals, recorded hashes and a reproducing rebuild
 ```
 

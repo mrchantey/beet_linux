@@ -42,8 +42,8 @@ beet = { path = "../beet", default-features = false, features = [
 	"proxy",
 	"byte_stream",
 ] }
-# the sha256 a ram boot's dry run prints for each file it would send, and
-# every fetched source is verified by, beet's version
+# sha256 of pinned sources, netboot files and the box network's SSID, beet's
+# version
 sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]

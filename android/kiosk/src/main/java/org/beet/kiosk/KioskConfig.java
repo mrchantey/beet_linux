@@ -94,15 +94,10 @@ final class KioskConfig {
 			+ "  network.captive-portal-service.enabled: false\n"
 			+ "  network.dns.disablePrefetch: true\n"
 			+ "  network.prefetch-next: false\n"
-			+ "  browser.safebrowsing.malware.enabled: false\n"
-			+ "  browser.safebrowsing.phishing.enabled: false\n"
+			// Google's lookups and lists are off in `KioskActivity`'s runtime
+			// settings, which set them over any pref here
 			+ "  browser.safebrowsing.downloads.enabled: false\n"
 			+ "  browser.safebrowsing.blockedURIs.enabled: false\n"
-			// with lookups off, the lists they fetch are only traffic
-			+ "  browser.safebrowsing.provider.google4.updateURL: \"\"\n"
-			+ "  browser.safebrowsing.provider.google4.gethashURL: \"\"\n"
-			+ "  browser.safebrowsing.provider.google.updateURL: \"\"\n"
-			+ "  browser.safebrowsing.provider.google.gethashURL: \"\"\n"
 			+ "  browser.safebrowsing.provider.mozilla.updateURL: \"\"\n"
 			+ "  browser.safebrowsing.provider.mozilla.gethashURL: \"\"\n"
 			+ "  media.peerconnection.enabled: false\n"

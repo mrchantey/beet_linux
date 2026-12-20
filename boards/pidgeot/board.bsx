@@ -51,6 +51,9 @@ trees and RAM boot init are beside this file, described in README.md.
 		photo_usb="2207:0007"
 		disabled_packages=["net.frameo.frame", "com.DeviceTest"]
 		uninstalled_packages=["com.incar.update", "com.wesbos.homehq"]>
+		<!-- the one network the frame joins, the proxy box's, its SSID and
+		     passphrase records of `secrets.toml` -->
+		<BoxNetwork ssid="BOX_AP_SSID" password="BOX_AP_PASSWORD" host="192.168.4.1"/>
 		<slot/>
 	</StockAndroid>
 </Board>

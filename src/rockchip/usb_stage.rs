@@ -104,8 +104,8 @@ impl UsbStage {
 	pub async fn current(stock: &StockAndroid) -> Result<(Self, UsbBus)> {
 		let bus = UsbBus::read()?;
 		let rk_ld = if !bus.matching(&[Self::ROCKUSB]).is_empty() {
-			WalkCommand::rk_list()
-				.into_process()?
+			ChildProcess::new("rkdeveloptool")
+				.with_args(["ld"])
 				.run_async_unchecked()
 				.await?
 				.stdout
@@ -142,7 +142,112 @@ pub async fn UsbStageCheck(
 	StageWait::new(target, Duration::from_secs(timeout.unwrap_or(60)))
 		.run(&stock)
 		.await
-		.map(|(log, _)| log)
+}
+
+/// Follows a board toward one stage, logging each new stage it shows.
+#[derive(Debug, Clone)]
+pub struct StageWait {
+	target: UsbStage,
+	/// Stages allowed on the way, `None` allowing every known stage.
+	allowed: Option<Vec<UsbStage>>,
+	timeout: Duration,
+	last: Option<UsbStage>,
+	log: String,
+}
+
+/// Whether a [`StageWait`] is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitState {
+	/// Still on the way.
+	Waiting,
+	/// The target stage showed.
+	Reached,
+}
+
+impl StageWait {
+	/// A wait for `target` that allows every known stage on the way.
+	pub fn new(target: UsbStage, timeout: Duration) -> Self {
+		Self {
+			target,
+			allowed: None,
+			timeout,
+			last: None,
+			log: String::new(),
+		}
+	}
+
+	/// Only `allowed` may show on the way, any other known stage failing the
+	/// wait at once.
+	pub fn with_allowed(
+		mut self,
+		allowed: impl IntoIterator<Item = UsbStage>,
+	) -> Self {
+		self.allowed = Some(allowed.into_iter().collect());
+		self
+	}
+
+	/// Each new stage with the seconds it showed at.
+	pub fn log(&self) -> &str { &self.log }
+
+	/// Takes one observation `elapsed` into the wait, failing on an
+	/// unexpected identity, a stage off the way or the timeout, each naming
+	/// the last stage seen.
+	pub fn observe(
+		&mut self,
+		observed: Result<UsbStage>,
+		elapsed: Duration,
+	) -> Result<WaitState> {
+		let stage = match observed {
+			Ok(stage) => stage,
+			Err(err) => bevybail!(
+				"{}stopped at an unexpected identity after {:.1}s: {err}",
+				self.log,
+				elapsed.as_secs_f32()
+			),
+		};
+		if self.last != Some(stage) {
+			self.log.push_str(&format!(
+				"{:>6.1}s {stage:?}\n",
+				elapsed.as_secs_f32()
+			));
+			self.last = Some(stage);
+		}
+		if stage == self.target {
+			return WaitState::Reached.xok();
+		}
+		if let Some(allowed) = &self.allowed
+			&& !allowed.contains(&stage)
+		{
+			bevybail!(
+				"{}left the way at {stage:?} while waiting for {:?}",
+				self.log,
+				self.target
+			);
+		}
+		if elapsed > self.timeout {
+			bevybail!(
+				"{}timeout after {}s waiting for {:?}, last stage {stage:?}",
+				self.log,
+				self.timeout.as_secs(),
+				self.target
+			);
+		}
+		WaitState::Waiting.xok()
+	}
+
+	/// Polls the board each second until the wait ends, answering its log.
+	pub async fn run(mut self, stock: &StockAndroid) -> Result<String> {
+		let start = Instant::now();
+		loop {
+			let observed = UsbStage::current(stock).await;
+			let state = self
+				.observe(observed.map(|(stage, _)| stage), start.elapsed())?;
+			if state == WaitState::Reached {
+				return self.log.xok();
+			}
+			time_ext::sleep(Duration::from_secs(1)).await;
+		}
+	}
 }
 
 #[cfg(test)]
@@ -199,5 +304,54 @@ mod test {
 		] {
 			classify(bus, none).unwrap_err().xpect_contains(reason);
 		}
+	}
+
+	fn secs(secs: u64) -> Duration { Duration::from_secs(secs) }
+
+	#[beet::test]
+	fn a_stalled_stage_times_out_naming_it() {
+		let mut wait = StageWait::new(UsbStage::Fastboot, secs(30))
+			.with_allowed([UsbStage::Maskrom, UsbStage::Absent]);
+		wait.observe(Ok(UsbStage::Maskrom), secs(0)).unwrap();
+		wait.observe(Ok(UsbStage::Absent), secs(2)).unwrap();
+		wait.observe(Ok(UsbStage::Absent), secs(31))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"timeout after 30s waiting for Fastboot, last stage Absent",
+			);
+		wait.log()
+			.xpect_contains("Maskrom")
+			.xpect_contains("Absent");
+	}
+
+	#[beet::test]
+	fn stops_off_the_way() {
+		let (stock, _) = StockAndroid::pidgeot_fixture();
+		let mut wait = StageWait::new(UsbStage::Fastboot, secs(30))
+			.with_allowed([UsbStage::Maskrom, UsbStage::Absent]);
+		wait.observe(Ok(UsbStage::Maskrom), secs(0)).unwrap();
+		// the board fell back to Android
+		wait.observe(Ok(UsbStage::AndroidAdb), secs(9))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("left the way at AndroidAdb");
+		let recovery = UsbBus::parse(fixture!("bus_recovery.txt")).unwrap();
+		let mut wait = StageWait::new(UsbStage::Kernel, secs(30));
+		wait.observe(UsbStage::classify(&stock, &recovery, ""), secs(1))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("unexpected identity");
+	}
+
+	#[beet::test]
+	fn reaches_its_stage() {
+		let mut wait = StageWait::new(UsbStage::Maskrom, secs(30));
+		wait.observe(Ok(UsbStage::Loader), secs(0))
+			.unwrap()
+			.xpect_eq(WaitState::Waiting);
+		wait.observe(Ok(UsbStage::Maskrom), secs(4))
+			.unwrap()
+			.xpect_eq(WaitState::Reached);
 	}
 }

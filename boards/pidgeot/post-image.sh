@@ -1,6 +1,5 @@
 #!/bin/bash
 # Buildroot post-image for Pidgeot: audits the build, then assembles the FIT `fastboot boot` sends.
-# `pidgeot/ram-boot` merges U-Boot's maskrom images into the loader `rkdeveloptool db` sends.
 # Nothing bootable is written until the audit passes. Arguments: the images directory, then the
 # board directory.
 set -euo pipefail
@@ -8,7 +7,7 @@ images=$1
 board_dir=$2
 # passed by build.sh from the board's declaration and its marker
 : "${BEET_BOARD:?}" "${BEET_BUILD:?}"
-work=$BUILD_DIR/beet-ram-boot
+work=$BUILD_DIR/beet-boot
 uboot=$BUILD_DIR/uboot-custom
 rm -rf "$work" "$images/boot.img"
 mkdir -p "$work"
@@ -16,7 +15,7 @@ mkdir -p "$work"
 # 1. the configs and device trees, compiling the kernel's into $BASE_DIR/dts
 "$board_dir/audit.sh" "$BASE_DIR"
 
-# 2. the build marker, read by the init and by whoever runs `pidgeot/ram-boot`
+# 2. the build marker, read by the init
 printf 'BEET_BOARD=%s\nBEET_BUILD=%s\n' "$BEET_BOARD" "$BEET_BUILD" >"$images/beet-build"
 
 # 3. the marker init, static against the image's glibc, and its initramfs

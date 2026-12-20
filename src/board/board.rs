@@ -245,7 +245,7 @@ impl BootMethod {
 			Self::RockchipMaskrom => &[
 				(
 					"u-boot-rockchip-usb471.bin",
-					"DDR init, the 471 entry of the loader ram-boot merges",
+					"DDR init, the loader's 471 entry",
 				),
 				(
 					"u-boot-rockchip-usb472.bin",

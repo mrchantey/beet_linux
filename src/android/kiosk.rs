@@ -48,25 +48,6 @@ impl KioskApk {
 			})
 			.await?
 	}
-
-	/// The record `label` in the nearest secrets store above `entity`,
-	/// required, its absence naming the record to set.
-	pub async fn secret(
-		entity: &AsyncEntity,
-		label: &str,
-	) -> Result<SecretValue> {
-		let id = entity.id();
-		let owned = label.to_string();
-		let secret = entity
-			.world()
-			.with(move |world| StoredSecret::nearest(world, id, &owned))
-			.await
-			.required(format!("set it with `just cli secrets/set {label}`"));
-		secret
-			.get()
-			.await?
-			.ok_or_else(|| bevyhow!("no `{label}` in {}", secret.describe()))
-	}
 }
 
 /// How the kiosk reaches its page: the proxy, by an IPv4 address since the
@@ -133,7 +114,7 @@ impl KioskLogin {
 	/// [`KioskApk`] above `entity`.
 	pub async fn of(entity: &AsyncEntity, proxy: &str) -> Result<Self> {
 		let kiosk = KioskApk::of(entity).await?;
-		let password = KioskApk::secret(entity, &kiosk.proxy_password).await?;
+		let password = required_secret(entity, &kiosk.proxy_password).await?;
 		Self::new(proxy, kiosk.proxy_username, password)
 	}
 
@@ -295,7 +276,7 @@ pub async fn KioskBuild(
 		)
 		.xok();
 	}
-	let key = KioskApk::secret(&cx.caller, &kiosk.signing_key).await?;
+	let key = required_secret(&cx.caller, &kiosk.signing_key).await?;
 	run.with_input(key).dispatch(false).await
 }
 
@@ -347,7 +328,7 @@ pub async fn KioskProxy(
 		.xmap(|out| format!("{out}\n"))
 		.xok();
 	}
-	let password = KioskApk::secret(&cx.caller, &kiosk.proxy_password).await?;
+	let password = required_secret(&cx.caller, &kiosk.proxy_password).await?;
 	let proxy = ForwardProxy::new(DigestCredential::new(
 		&kiosk.proxy_username,
 		&kiosk.proxy_realm,

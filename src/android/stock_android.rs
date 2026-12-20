@@ -50,18 +50,34 @@ pub struct StockAndroid {
 	pub uninstalled_packages: Vec<SmolStr>,
 }
 
-/// Network and host state every capture must show: Wi-Fi off, nothing
-/// saved, no route out and no ADB port mapping.
-const OFFLINE_INVARIANTS: &[(&str, &str)] = &[
-	("net.wifi_on", "0"),
-	("net.wifi_status", "Wifi is disabled"),
-	("net.saved_networks", "0"),
+/// Network and host state every capture must show: no route out, no way
+/// onto a network but the declared one, no wireless ADB and no ADB port
+/// mapping.
+const SEALED: &[(&str, &str)] = &[
 	("net.gateway_routes", "0"),
-	("net.global_addresses", "0"),
-	("net.active_default", "none"),
+	("net.other_networks", ""),
+	("net.suggestions", "0"),
+	("net.passpoint", "0"),
+	("net.tether_upstream", "null"),
+	("net.tethered", "0"),
+	("net.adb_tcp_port", "/"),
+	("setting.adb_wifi_enabled", "0"),
 	("host.adb_reverse", ""),
 	("host.adb_forward", ""),
 ];
+
+/// A board held offline: Wi-Fi off, nothing saved and no address.
+const OFFLINE: &[(&str, &str)] = &[
+	("net.wifi_on", "0"),
+	("net.wifi_status", "Wifi is disabled"),
+	("net.saved_networks", "0"),
+	("net.global_addresses", "0"),
+	("net.active_default", "none"),
+];
+
+/// How far a networked board's clock may be from this machine's, in
+/// seconds.
+const CLOCK_TOLERANCE: u64 = 60;
 
 impl StockAndroid {
 	/// The nearest [`StockAndroid`] above `entity`, ie the board a route
@@ -99,8 +115,12 @@ impl StockAndroid {
 			.chain(self.uninstalled_packages.iter())
 	}
 
-	/// Each capture key and the value this board must show for it.
-	fn expected(&self) -> Vec<(SmolStr, SmolStr)> {
+	/// Each capture key and the value this board must show for it, joined
+	/// to `network` or held offline.
+	fn expected(
+		&self,
+		network: Option<&NetworkLogin>,
+	) -> Vec<(SmolStr, SmolStr)> {
 		let identity = [
 			("prop.ro.build.fingerprint", &self.fingerprint),
 			("prop.ro.build.display.id", &self.display_id),
@@ -120,9 +140,32 @@ impl StockAndroid {
 			SmolStr::new("dt.px30s_opp"),
 			SmolStr::new(if self.px30s { "yes" } else { "no" }),
 		);
-		let offline = OFFLINE_INVARIANTS
-			.iter()
-			.map(|(key, value)| (SmolStr::new(key), SmolStr::new(value)));
+		let pairs = |pairs: &[(&str, &str)]| {
+			pairs
+				.iter()
+				.map(|(key, value)| (SmolStr::new(key), SmolStr::new(value)))
+				.collect::<Vec<_>>()
+		};
+		let connectivity = match network {
+			None => pairs(OFFLINE),
+			Some(network) => {
+				let host = network.host.to_string();
+				let subnet = network.subnet();
+				pairs(&[
+					("net.wifi_on", "1"),
+					("net.wifi_status", "Wifi is enabled"),
+					("net.saved_networks", "1"),
+					("net.box_network", "match"),
+					("net.global_addresses", "1"),
+					("net.wlan_subnet", &subnet),
+					("setting.captive_portal_mode", "0"),
+					("setting.wifi_wakeup_enabled", "0"),
+					("setting.wifi_networks_available_notification_on", "0"),
+					("setting.ntp_server", &host),
+					("setting.auto_time", "1"),
+				])
+			}
+		};
 		let package_states = self
 			.disabled_packages
 			.iter()
@@ -140,17 +183,23 @@ impl StockAndroid {
 			});
 		identity
 			.chain([opp])
-			.chain(offline)
+			.chain(pairs(SEALED))
+			.chain(connectivity)
 			.chain(package_states)
 			.collect()
 	}
 
-	/// Every way `capture` differs from this board and the offline
-	/// invariants, empty for an intact offline board.
+	/// Every way `capture` differs from this board joined to `network`, or
+	/// held offline without one, empty for an intact board.
 	///
 	/// An eMMC lookalike is named first, and any capture holding a unique
-	/// identifier is refused whatever else it shows.
-	pub fn evaluate(&self, capture: &Capture) -> Vec<SmolStr> {
+	/// identifier is refused whatever else it shows. A networked board's
+	/// clock must read within [`CLOCK_TOLERANCE`] of this machine's.
+	pub fn evaluate(
+		&self,
+		capture: &Capture,
+		network: Option<&NetworkLogin>,
+	) -> Vec<SmolStr> {
 		let mut mismatches = Vec::new();
 		if self.storagemedia == "nand"
 			&& (capture.get("storage.mmcblk").unwrap_or("none") != "none"
@@ -166,13 +215,33 @@ impl StockAndroid {
 		{
 			mismatches.push("storage.rknand0: expected `yes`".into());
 		}
-		for (key, expected) in self.expected() {
+		for (key, expected) in self.expected(network) {
 			let actual = capture.get(&key);
 			if actual != Some(expected.as_str()) {
 				mismatches.push(
 					format!("{key}: expected `{expected}`, found {actual:?}")
 						.into(),
 				);
+			}
+		}
+		if network.is_some() {
+			let epoch = |key: &str| {
+				capture.get(key).and_then(|value| value.parse::<u64>().ok())
+			};
+			match (epoch("android.epoch"), epoch("host.epoch")) {
+				(Some(board), Some(host))
+					if board.abs_diff(host) <= CLOCK_TOLERANCE => {}
+				(Some(board), Some(host)) => mismatches.push(
+					format!(
+						"android.epoch: {} s from this machine's clock, expected within {CLOCK_TOLERANCE} s",
+						board as i64 - host as i64
+					)
+					.into(),
+				),
+				_ => mismatches.push(
+					"android.epoch: the board's or this machine's clock is unread"
+						.into(),
+				),
 			}
 		}
 		for key in capture.identifier_keys() {
@@ -229,6 +298,33 @@ impl StockAndroid {
 		));
 		(Self::from_capture(&capture), capture)
 	}
+
+	/// The fixture as provisioning leaves it joined to
+	/// [`NetworkLogin::fixture`]'s network, its clock this machine's.
+	pub(crate) fn pidgeot_networked_fixture() -> (Self, Capture, NetworkLogin) {
+		let (stock, mut capture) = Self::pidgeot_fixture();
+		let login = NetworkLogin::fixture();
+		let host = login.host.to_string();
+		let epoch = capture.get("host.epoch").unwrap_or_default().to_string();
+		for (key, value) in [
+			("net.wifi_on", "1"),
+			("net.wifi_status", "Wifi is enabled"),
+			("net.saved_networks", "1"),
+			("net.box_network", "match"),
+			("net.global_addresses", "1"),
+			("net.wlan_subnet", "192.168.4"),
+			("net.active_default", "100"),
+			("setting.captive_portal_mode", "0"),
+			("setting.wifi_wakeup_enabled", "0"),
+			("setting.wifi_networks_available_notification_on", "0"),
+			("setting.ntp_server", &host),
+			("setting.auto_time", "1"),
+			("android.epoch", &epoch),
+		] {
+			capture.insert(key, value);
+		}
+		(stock, capture, login)
+	}
 }
 
 #[cfg(test)]
@@ -242,7 +338,7 @@ mod test {
 		for (key, value) in patch {
 			capture.insert(*key, *value);
 		}
-		stock.evaluate(&capture).into_iter().next()
+		stock.evaluate(&capture, None).into_iter().next()
 	}
 
 	#[beet::test]
@@ -277,6 +373,60 @@ mod test {
 		first_mismatch(&[("host.adb_reverse", "UsbFfs tcp:4173 tcp:4173")])
 			.unwrap()
 			.xpect_contains("host.adb_reverse");
+	}
+
+	/// Every mismatch of the networked fixture with `patch` applied.
+	fn networked_mismatches(patch: &[(&str, &str)]) -> Vec<SmolStr> {
+		let (stock, mut capture, login) =
+			StockAndroid::pidgeot_networked_fixture();
+		for (key, value) in patch {
+			capture.insert(*key, *value);
+		}
+		stock.evaluate(&capture, Some(&login))
+	}
+
+	#[beet::test]
+	fn a_board_on_its_network_matches() {
+		networked_mismatches(&[]).xpect_empty();
+		let (stock, capture, _) = StockAndroid::pidgeot_networked_fixture();
+		stock
+			.evaluate(&capture, None)
+			.join("\n")
+			.xpect_contains("net.wifi_on");
+	}
+
+	#[beet::test]
+	fn refuses_every_other_way_onto_a_network() {
+		for (key, value) in [
+			("net.box_network", "absent"),
+			("net.other_networks", "3"),
+			("net.suggestions", "1"),
+			("net.passpoint", "1"),
+			("net.tethered", "1"),
+			("net.tether_upstream", "wlan0"),
+			("net.adb_tcp_port", "5555/"),
+			("setting.adb_wifi_enabled", "1"),
+			("net.gateway_routes", "1"),
+			("net.wlan_subnet", "10.0.0"),
+		] {
+			networked_mismatches(&[(key, value)])
+				.join("\n")
+				.xpect_contains(key);
+		}
+	}
+
+	#[beet::test]
+	fn reads_the_clock_against_this_machines() {
+		let (_, capture, _) = StockAndroid::pidgeot_networked_fixture();
+		let host = capture.get("host.epoch").unwrap().parse::<u64>().unwrap();
+		networked_mismatches(&[("android.epoch", &(host + 30).to_string())])
+			.xpect_empty();
+		networked_mismatches(&[("android.epoch", &(host - 3600).to_string())])
+			.join("\n")
+			.xpect_contains("android.epoch: -3600 s");
+		networked_mismatches(&[("android.epoch", "")])
+			.join("\n")
+			.xpect_contains("unread");
 	}
 
 	#[beet::test]

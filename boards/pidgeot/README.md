@@ -1,6 +1,6 @@
 # Pidgeot
 
-A Frameo photo frame on a Rockchip RK3326S (PX30S) with 1 GiB LPDDR3, raw NAND, an SD slot and an 800×1280 MIPI DSI panel with Silead touch. Its stock Android stays offline and untouched. The RAM boot over USB reaches maskrom, but this unit's BootROM runs no downloaded loader, most likely because secure boot is fused, so Beet does not run on it below Android.
+A Frameo photo frame on a Rockchip RK3326S (PX30S) with 1 GiB LPDDR3, raw NAND, an SD slot and an 800×1280 MIPI DSI panel with Silead touch. Its stock Android stays untouched but for its declared profile: the kiosk as HOME, the vendor's packages disabled or uninstalled, and the proxy box's Wi-Fi network as its only network, which also sets its clock. The RAM boot over USB reaches maskrom, but this unit's BootROM runs no downloaded loader, most likely because secure boot is fused, so Beet does not run on it below Android.
 
 ## Host setup
 
@@ -33,23 +33,22 @@ The frame announces each boot stage as a distinct USB identity, so a host can fo
 | Our U-Boot, fastboot | `1209:0001` | interface `ff/42/03`, product `beet-uboot <marker>` | `rkdeveloptool db <loader>` from maskrom |
 | Our kernel, CDC ACM | `1209:0001` | interface `02/02/*`, product `beet-linux <marker>`, console line `BEET_MARKER <marker>` | `fastboot boot <image>` from our U-Boot |
 
-`pidgeot/ram-boot` walks these stages from Android ADB to our kernel and back, refusing any other identity and any mass-storage interface. It prints its walk unless given `--execute`.
+`pidgeot/usb-stage` reports the stage the frame shows, or with `--until` follows it to one, refusing any other identity and any mass-storage interface. It only reads the bus.
 
 Every stage returns to Android with a DC power cycle. Never use `adb reboot bootloader`, `recovery` or `fastboot`, which write a boot instruction to internal storage, and never the `ums` boot mode, which exposes internal storage to the host.
 
 ## RAM boot image
 
-`just cli pidgeot/build` builds everything the RAM boot sends, rootless in the pinned container, every input pinned in `board.bsx`. Nothing in it can reach the frame's NAND, keep state or name the unit.
+`just cli pidgeot/build` builds everything a RAM boot would send, rootless in the pinned container, every input pinned in `board.bsx`. Nothing in it can reach the frame's NAND, keep state or name the unit.
 
 ```mermaid
 flowchart TD
     DDR[rkbin DDR init v2.12] --> UBoot[mainline U-Boot 2026.07: usb471 DDR init, usb472 SPL, BL31, U-Boot]
     BL31[rkbin BL31 v1.37] --> UBoot
-    UBoot -->|merged by ram-boot| Loader[loader.bin]
     Kernel[Rockchip develop-6.1 kernel] --> Boot[boot.img, a FIT]
     DTS[dts/rk3326-pidgeot.dts] --> Boot
     Init[initramfs/init.c] --> Boot
-    Loader -->|rkdeveloptool db| Fastboot[beet-uboot marker, fastboot]
+    UBoot -->|maskrom USB download| Fastboot[beet-uboot marker, fastboot]
     Boot -->|fastboot boot| Acm[beet-linux marker, ACM console]
 ```
 
@@ -71,12 +70,9 @@ The outputs land in `out/buildroot/pidgeot/images/`, their hashes in `images.sha
 ```sh
 just cli pidgeot/build
 just cli pidgeot/test
-just cli pidgeot/ram-boot
 ```
 
-`pidgeot/ram-boot` reads the last build: it merges U-Boot's `usb471` and `usb472` images into the Rockchip boot loader `rkdeveloptool db` takes, written to `out/buildroot/pidgeot/ram-boot/loader.bin`, sends `boot.img`, and expects the marker in `beet-build` from both gadgets.
-
-`pidgeot/test` runs the audit's self-test, checks the outputs against their recorded hashes and the FIT layout, refuses bad pins, and rebuilds the kernel, U-Boot and RAM boot from scratch to prove their outputs reproduce byte for byte. The rootfs is not compared, since `mke2fs` gives each build a fresh UUID and hash seed.
+`pidgeot/test` runs the audit's self-test, checks the outputs against their recorded hashes and the FIT layout, refuses bad pins, and rebuilds the kernel, U-Boot and boot image from scratch to prove their outputs reproduce byte for byte. The rootfs is not compared, since `mke2fs` gives each build a fresh UUID and hash seed.
 
 ## Device tree
 

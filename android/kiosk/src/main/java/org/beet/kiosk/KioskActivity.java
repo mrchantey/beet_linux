@@ -9,6 +9,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import java.io.File;
 import java.io.IOException;
+import org.mozilla.geckoview.ContentBlocking;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoRuntimeSettings;
@@ -83,6 +84,13 @@ public final class KioskActivity extends Activity {
 				.trustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_DISABLED)
 				.fissionEnabled(false)
 				.extensionsProcessEnabled(false)
+				// no Safe Browsing lookups and no provider, so no list is
+				// fetched from Google: GeckoView's own defaults name both its
+				// v4 and v5 providers, over the config file's prefs
+				.contentBlocking(new ContentBlocking.Settings.Builder()
+					.safeBrowsing(ContentBlocking.SafeBrowsing.NONE)
+					.safeBrowsingProviders()
+					.build())
 				.build());
 		}
 		runtimeConfig = config;
