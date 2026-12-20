@@ -32,6 +32,11 @@ impl Plugin for LinuxPlugin {
 			.register_type::<NetbootInspect>()
 			.register_type::<NetbootCard>()
 			.register_type::<NetbootSetup>()
-			.register_type::<NetbootServe>();
+			.register_type::<NetbootServe>()
+			.register_type::<TizenTv>()
+			.register_type::<TvInfo>()
+			.register_type::<TvPair>()
+			.register_type::<TvPowerOn>()
+			.register_type::<TvPowerOff>();
 	}
 }

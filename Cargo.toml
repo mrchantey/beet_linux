@@ -21,7 +21,8 @@ cli = [
 	"beet/markdown",
 	"beet/style",
 	"beet/template",
-	# `<Secrets/>`: the kiosk's signing key and proxy password
+	# `<Secrets/>` and `secrets/..`: an entry's sealed records, ie the kiosk's
+	# signing key or a device's token
 	"beet/vault",
 ]
 

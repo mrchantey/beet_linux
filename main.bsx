@@ -40,6 +40,14 @@ sealed `secrets.toml`, which `<Secrets/>` loads and `secrets/..` manages.
     just cli rpi3/setup              # print the one-time root setup for the adapter
     just cli rpi3/serve              # fill the TFTP root and follow the boot
 -->
+<!-- the package an operator's own entry depends on, by path while checked out
+     beside it (`<Dependency path="../beet_linux"/>`), to declare their units
+     over these documents, their credentials sealed beside that entry -->
+<Package name="beet-linux" version="0.1.0">
+	<Export path="boards/"/>
+	<Export path="images/"/>
+	<Export path="android/"/>
+</Package>
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
 	<RequireCfg cfg="feature:cli"/>

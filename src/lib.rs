@@ -10,6 +10,7 @@ mod host;
 mod plugin;
 mod raspberry_pi;
 mod rockchip;
+mod samsung;
 mod usb;
 
 /// Exports the most commonly used items.
@@ -20,5 +21,6 @@ pub mod prelude {
 	pub use crate::plugin::*;
 	pub use crate::raspberry_pi::*;
 	pub use crate::rockchip::*;
+	pub use crate::samsung::*;
 	pub use crate::usb::*;
 }
