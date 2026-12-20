@@ -31,10 +31,6 @@ pub struct Board {
 	/// `/dev/vdb`. A board without one cannot be built.
 	#[reflect(default)]
 	pub data_device: Option<SmolStr>,
-	/// The system on chip, ie `rk3326`, for the tools that address it by
-	/// name, ie the Rockchip boot loader. A virtual board has none.
-	#[reflect(default)]
-	pub soc: Option<SmolStr>,
 }
 
 impl Board {
@@ -116,9 +112,6 @@ impl BuildContainer {
 pub enum BootMethod {
 	/// QEMU `virt`'s direct kernel boot over a disposable overlay.
 	QemuDirect,
-	/// The Rockchip BootROM's USB download: DDR init, then SPL, BL31 and
-	/// U-Boot, every stage into RAM, the kernel sent by `fastboot boot`.
-	RockchipMaskrom,
 	/// The Raspberry Pi BootROM's SD boot of `bootcode.bin` alone, which
 	/// loads the VideoCore firmware and everything after it from the host
 	/// over DHCP and TFTP, every stage into RAM, so the card is written once.
@@ -132,12 +125,6 @@ pub enum SourceRole {
 	Userspace,
 	/// The Linux kernel.
 	Kernel,
-	/// The bootloader, ie U-Boot.
-	Bootloader,
-	/// The vendor DDR initialization blob the BootROM runs first.
-	DdrInit,
-	/// The secure monitor, ARM trusted firmware's BL31.
-	Bl31,
 	/// The Raspberry Pi's second stage, `bootcode.bin`, which the BootROM
 	/// loads from the card.
 	BootCode,
@@ -162,9 +149,6 @@ impl SourceRole {
 		match self {
 			Self::Userspace => "BUILDROOT",
 			Self::Kernel => "BEET_KERNEL",
-			Self::Bootloader => "BEET_BOOTLOADER",
-			Self::DdrInit => "BEET_DDR_INIT",
-			Self::Bl31 => "BEET_BL31",
 			Self::BootCode => "BEET_BOOTCODE",
 			Self::GpuFirmware => "BEET_GPU_FIRMWARE",
 			Self::GpuFixup => "BEET_GPU_FIXUP",
@@ -181,11 +165,11 @@ impl SourceRole {
 /// take only pinned files.
 ///
 /// ```bsx
-/// <ImageSource role="Bl31"
-/// 	url="https://raw.githubusercontent.com/rockchip-linux/rkbin/0403f3de768c5913475edcc5befc273e2243db78/bin/rk33/rk3326_bl31_v1.37.elf"
-/// 	rev="0403f3de768c5913475edcc5befc273e2243db78"
-/// 	sha256="1174a89ad30b7e4fb21d3f3794f23946f659c45de8e0414c9dbf717199f43b7b"
-/// 	license="LicenseRef-rkbin: redistributable binary, no reverse engineering"/>
+/// <ImageSource role="BootCode"
+/// 	url="https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/bootcode.bin"
+/// 	rev="12eeaa12865869b07db760f4bbb7507ec6f1976c"
+/// 	sha256="e8b59fe10a4daa3cd2b127479f40b9856cfe3677154e8f24ae2aa70e3bb7c8eb"
+/// 	license="LicenseRef-raspberrypi-firmware: Broadcom's redistributable binary, for Raspberry Pi devices only"/>
 /// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
@@ -208,9 +192,7 @@ impl BootMethod {
 	/// The platforms this boot method supports.
 	pub fn platforms(&self) -> &'static [Platform] {
 		match self {
-			Self::QemuDirect | Self::RockchipMaskrom | Self::RpiNetboot => {
-				&[Platform::LinuxArm64]
-			}
+			Self::QemuDirect | Self::RpiNetboot => &[Platform::LinuxArm64],
 		}
 	}
 
@@ -218,13 +200,6 @@ impl BootMethod {
 	pub fn roles(&self) -> &'static [SourceRole] {
 		match self {
 			Self::QemuDirect => &[SourceRole::Userspace, SourceRole::Kernel],
-			Self::RockchipMaskrom => &[
-				SourceRole::Userspace,
-				SourceRole::Kernel,
-				SourceRole::Bootloader,
-				SourceRole::DdrInit,
-				SourceRole::Bl31,
-			],
 			Self::RpiNetboot => &[
 				SourceRole::Userspace,
 				SourceRole::BootCode,
@@ -242,22 +217,6 @@ impl BootMethod {
 				("Image", "the kernel QEMU loads directly"),
 				("rootfs.ext4", "the shared userspace, mounted read only"),
 			],
-			Self::RockchipMaskrom => &[
-				(
-					"u-boot-rockchip-usb471.bin",
-					"DDR init, the loader's 471 entry",
-				),
-				(
-					"u-boot-rockchip-usb472.bin",
-					"SPL, BL31 and U-Boot, the loader's 472 entry",
-				),
-				(
-					"boot.img",
-					"FIT of kernel, device tree and marker initramfs, sent by fastboot boot",
-				),
-				("beet-build", "the build marker both gadgets report"),
-				("rootfs.ext4", "the shared userspace, read only on SD"),
-			],
 			// served beside the pinned firmware and the board's config.txt
 			Self::RpiNetboot => &[],
 		}
@@ -269,13 +228,6 @@ impl BootMethod {
 			Self::QemuDirect => &[
 				"every input hash verified before the build",
 				"the guest has no network device",
-			],
-			Self::RockchipMaskrom => &[
-				"every input hash verified before the build",
-				"kernel config without MTD, RK_NAND, RK_FLASH, mass storage or DDR frequency scaling",
-				"device trees with the NAND controller disabled and no unique identifier",
-				"U-Boot with ENV_IS_NOWHERE and without MMC, NAND, SPI flash, USB host, CMD_SAVEENV, ums, rockusb or fastboot flash",
-				"nothing bootable written until the audit passes",
 			],
 			Self::RpiNetboot => &[
 				"every input hash verified before it is written or served",
@@ -290,9 +242,6 @@ impl BootMethod {
 		match self {
 			Self::QemuDirect => {
 				"nothing: the guest runs over a disposable overlay"
-			}
-			Self::RockchipMaskrom => {
-				"nothing: every stage runs from RAM, NAND is never opened, and a DC power cycle returns to stock"
 			}
 			Self::RpiNetboot => {
 				"bootcode.bin once to the card's FAT partition, by `netboot-card --execute`; every boot after runs from RAM"

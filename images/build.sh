@@ -37,20 +37,12 @@ fetch() {
 }
 
 # every pinned input, verified before Buildroot is read: a source tarball where Buildroot looks for
-# its download, falling back to Buildroot's own mirror as Buildroot does, and each firmware blob
+# its download, falling back to Buildroot's own mirror as Buildroot does
 mirror=https://sources.buildroot.net
 fetch "$BUILDROOT_URL" BUILDROOT_SHA256 "$out/src/buildroot-$BUILDROOT_VERSION.tar.xz"
 [ -d "$src" ] || tar -C "$out/src" -xf "$out/src/buildroot-$BUILDROOT_VERSION.tar.xz"
 kernel=$(basename "$BEET_KERNEL_URL")
 fetch "$BEET_KERNEL_URL" BEET_KERNEL_SHA256 "$out/dl/linux/$kernel" "$mirror/linux/$kernel"
-if [ -n "${BEET_BOOTLOADER_URL:-}" ]; then
-	uboot=$(basename "$BEET_BOOTLOADER_URL")
-	fetch "$BEET_BOOTLOADER_URL" BEET_BOOTLOADER_SHA256 "$out/dl/uboot/$uboot" "$mirror/uboot/$uboot"
-fi
-for role in DDR_INIT BL31; do
-	url=BEET_${role}_URL
-	[ -z "${!url:-}" ] || fetch "${!url}" "BEET_${role}_SHA256" "$out/dl/firmware/$(basename "${!url}")"
-done
 
 # a kernel Buildroot itself pins must carry Buildroot's hash, so the two never disagree
 if grep -Eq " $kernel\$" "$src/linux/linux.hash" &&
@@ -64,13 +56,9 @@ pins=$objdir/pins
 rm -rf "$pins"
 mkdir -p "$pins/linux"
 printf 'sha256  %s  %s\n' "$BEET_KERNEL_SHA256" "$kernel" >"$pins/linux/linux.hash"
-if [ -n "${BEET_BOOTLOADER_URL:-}" ]; then
-	mkdir -p "$pins/uboot"
-	printf 'sha256  %s  %s\n' "$BEET_BOOTLOADER_SHA256" "$uboot" >"$pins/uboot/uboot.hash"
-fi
 
 ensure_container
-# the board pins and marker reach the post-build and post-image scripts through make's environment
+# the board pins and marker reach the post-build script through make's environment
 in_container() {
 	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$out/dl" \
 		-e BEET_BOARD -e BEET_DATA_DEVICE -e BEET_BUILD -v "$repo:$repo" -w "$src" "$container_image" "$@"
@@ -81,18 +69,8 @@ in_container() {
 defconfig=$objdir/beet_defconfig
 {
 	cat "$repo/images/userspace.config" "$repo/boards/$board/buildroot.config"
-	patches='$(BASE_DIR)/pins'
-	[ ! -d "$repo/boards/$board/patches" ] || patches+=" \$(BR2_EXTERNAL_BEET_LINUX_PATH)/../boards/$board/patches"
-	printf 'BR2_GLOBAL_PATCH_DIR="%s"\n' "$patches"
+	printf 'BR2_GLOBAL_PATCH_DIR="%s"\n' '$(BASE_DIR)/pins'
 	printf 'BR2_LINUX_KERNEL_CUSTOM_TARBALL=y\nBR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="%s"\n' "$BEET_KERNEL_URL"
-	if [ -n "${BEET_BOOTLOADER_URL:-}" ]; then
-		printf 'BR2_TARGET_UBOOT_CUSTOM_TARBALL=y\nBR2_TARGET_UBOOT_CUSTOM_TARBALL_LOCATION="%s"\n' "$BEET_BOOTLOADER_URL"
-		# the Rockchip firmware U-Boot's binman packs: DDR init as the TPL, and BL31
-		opts=
-		[ -z "${BEET_DDR_INIT_URL:-}" ] || opts+="ROCKCHIP_TPL=\$(DL_DIR)/firmware/$(basename "$BEET_DDR_INIT_URL") "
-		[ -z "${BEET_BL31_URL:-}" ] || opts+="BL31=\$(DL_DIR)/firmware/$(basename "$BEET_BL31_URL")"
-		[ -z "$opts" ] || printf 'BR2_TARGET_UBOOT_CUSTOM_MAKEOPTS="%s"\n' "${opts% }"
-	fi
 } >"$defconfig"
 in_container make -s O="$objdir" BR2_EXTERNAL="$repo/images" BR2_DEFCONFIG="$defconfig" defconfig
 
@@ -117,13 +95,6 @@ BEET_BUILD=$(
 	} | sha256sum | cut -c1-12
 )
 export BEET_BUILD
-# a bootloader's gadget carries the marker, so it is rebuilt when the marker changes
-marker_config=$objdir/uboot-marker.config
-marker_line="CONFIG_USB_GADGET_PRODUCT=\"beet-uboot $BEET_BUILD\""
-if [ "$(cat "$marker_config" 2>/dev/null)" != "$marker_line" ]; then
-	echo "$marker_line" >"$marker_config"
-	[ -z "${BEET_BOOTLOADER_URL:-}" ] || in_container make -s O="$objdir" uboot-dirclean
-fi
 
 # every download checked against its hash before anything builds
 in_container make -s O="$objdir" source
@@ -132,7 +103,7 @@ in_container make O="$objdir" "$@"
 # record what was resolved, fetched and produced
 in_container make -s O="$objdir" show-info >"$objdir/show-info.json"
 {
-	for role in BUILDROOT BEET_KERNEL BEET_BOOTLOADER BEET_DDR_INIT BEET_BL31; do
+	for role in BUILDROOT BEET_KERNEL; do
 		url=${role}_URL sha=${role}_SHA256 license=${role}_LICENSE
 		[ -z "${!url:-}" ] || printf '%s %s %s\n' "${!sha}" "${!url}" "${!license:-}"
 	done

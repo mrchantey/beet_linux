@@ -13,11 +13,7 @@ pub enum UsbStage {
 	Loader,
 	/// The BootROM's USB download, entered by `rkdeveloptool rd 3`.
 	Maskrom,
-	/// Our U-Boot, run from RAM, waiting for `fastboot boot`.
-	Fastboot,
-	/// Our kernel, run from RAM, with its CDC ACM console.
-	Kernel,
-	/// No device of the board's vendor or ours on the bus.
+	/// No device of the board's vendor on the bus.
 	Absent,
 }
 
@@ -36,7 +32,7 @@ impl UsbStage {
 		bus: &UsbBus,
 		rk_ld: &str,
 	) -> Result<Self> {
-		let watched = [stock.usb_vendor(), Self::GOOGLE, BeetGadget::USB_ID];
+		let watched = [stock.usb_vendor(), Self::GOOGLE];
 		let devices = bus.matching(&watched);
 		if let Some(device) =
 			devices.iter().find(|device| device.has_mass_storage())
@@ -53,7 +49,6 @@ impl UsbStage {
 				Self::AndroidPhoto.xok()
 			}
 			[device] if device.id == Self::ROCKUSB => Self::rockusb_mode(rk_ld),
-			[device] if device.id == BeetGadget::USB_ID => Self::gadget(device),
 			[device] => bevybail!("unexpected USB identity {}", device.id),
 			devices => bevybail!(
 				"unexpected USB identities {:?}, expected at most one",
@@ -73,28 +68,6 @@ impl UsbStage {
 			["Loader"] => Self::Loader.xok(),
 			["Maskrom"] => Self::Maskrom.xok(),
 			modes => bevybail!("unexpected rockusb devices {modes:?}"),
-		}
-	}
-
-	/// Our U-Boot or kernel, by product string and interface.
-	fn gadget(device: &UsbDevice) -> Result<Self> {
-		let prefix = device.product.split(' ').next().unwrap_or_default();
-		match prefix {
-			BeetGadget::UBOOT_PRODUCT
-				if device.has_interface(BeetGadget::FASTBOOT_INTERFACE) =>
-			{
-				Self::Fastboot.xok()
-			}
-			BeetGadget::LINUX_PRODUCT
-				if device.has_interface(BeetGadget::ACM_INTERFACE) =>
-			{
-				Self::Kernel.xok()
-			}
-			_ => bevybail!(
-				"unexpected {} gadget `{}`",
-				BeetGadget::USB_ID,
-				device.product
-			),
 		}
 	}
 
@@ -283,8 +256,6 @@ mod test {
 				fixture!("rk_ld_maskrom.txt"),
 				UsbStage::Maskrom,
 			),
-			(fixture!("bus_fastboot.txt"), none, UsbStage::Fastboot),
-			(fixture!("bus_kernel.txt"), none, UsbStage::Kernel),
 			(fixture!("bus_empty.txt"), none, UsbStage::Absent),
 		] {
 			classify(bus, rk_ld).unwrap().xpect_eq(stage);
@@ -299,7 +270,6 @@ mod test {
 			(fixture!("bus_recovery.txt"), "18d1:d001"),
 			(fixture!("bus_unknown_rockchip.txt"), "2207:0010"),
 			(fixture!("bus_two.txt"), "at most one"),
-			(fixture!("bus_gadget_unknown.txt"), "something-else"),
 			(fixture!("bus_mass_storage.txt"), "mass storage"),
 		] {
 			classify(bus, none).unwrap_err().xpect_contains(reason);
@@ -310,34 +280,32 @@ mod test {
 
 	#[beet::test]
 	fn a_stalled_stage_times_out_naming_it() {
-		let mut wait = StageWait::new(UsbStage::Fastboot, secs(30))
-			.with_allowed([UsbStage::Maskrom, UsbStage::Absent]);
-		wait.observe(Ok(UsbStage::Maskrom), secs(0)).unwrap();
+		let mut wait = StageWait::new(UsbStage::Maskrom, secs(30))
+			.with_allowed([UsbStage::Loader, UsbStage::Absent]);
+		wait.observe(Ok(UsbStage::Loader), secs(0)).unwrap();
 		wait.observe(Ok(UsbStage::Absent), secs(2)).unwrap();
 		wait.observe(Ok(UsbStage::Absent), secs(31))
 			.unwrap_err()
 			.to_string()
 			.xpect_contains(
-				"timeout after 30s waiting for Fastboot, last stage Absent",
+				"timeout after 30s waiting for Maskrom, last stage Absent",
 			);
-		wait.log()
-			.xpect_contains("Maskrom")
-			.xpect_contains("Absent");
+		wait.log().xpect_contains("Loader").xpect_contains("Absent");
 	}
 
 	#[beet::test]
 	fn stops_off_the_way() {
 		let (stock, _) = StockAndroid::pidgeot_fixture();
-		let mut wait = StageWait::new(UsbStage::Fastboot, secs(30))
-			.with_allowed([UsbStage::Maskrom, UsbStage::Absent]);
-		wait.observe(Ok(UsbStage::Maskrom), secs(0)).unwrap();
+		let mut wait = StageWait::new(UsbStage::Maskrom, secs(30))
+			.with_allowed([UsbStage::Loader, UsbStage::Absent]);
+		wait.observe(Ok(UsbStage::Loader), secs(0)).unwrap();
 		// the board fell back to Android
 		wait.observe(Ok(UsbStage::AndroidAdb), secs(9))
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("left the way at AndroidAdb");
 		let recovery = UsbBus::parse(fixture!("bus_recovery.txt")).unwrap();
-		let mut wait = StageWait::new(UsbStage::Kernel, secs(30));
+		let mut wait = StageWait::new(UsbStage::Maskrom, secs(30));
 		wait.observe(UsbStage::classify(&stock, &recovery, ""), secs(1))
 			.unwrap_err()
 			.to_string()

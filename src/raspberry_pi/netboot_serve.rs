@@ -301,7 +301,6 @@ mod test {
 				ram_mib: 1024,
 				console: "ttyS1".into(),
 				data_device: None,
-				soc: Some("bcm2837".into()),
 			},
 			Userspace {
 				libc: "glibc".into(),

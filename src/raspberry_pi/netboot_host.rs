@@ -216,7 +216,6 @@ mod test {
 			ram_mib: 1024,
 			console: "ttyS1".into(),
 			data_device: None,
-			soc: Some("bcm2837".into()),
 		};
 		let script = NetbootHost::setup_script(&board).unwrap();
 		fs_ext::read_to_string(AbsPath::workspace_root().join(script.as_str()))

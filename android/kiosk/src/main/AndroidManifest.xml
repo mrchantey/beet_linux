@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-The kiosk: one activity, HOME when provisioning declares it, showing the page
-its last provisioning named through the proxy that named with it.
+The kiosk: one activity, HOME through its alias when provisioning declares it,
+showing the page its last provisioning named through the proxy that named with
+it.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 	<uses-permission android:name="android.permission.INTERNET"/>
@@ -14,13 +15,23 @@ its last provisioning named through the proxy that named with it.
 			android:exported="true"
 			android:launchMode="singleTask"
 			android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
-			android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+			android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"/>
+		<!--
+		HOME under a `com.android.launcher3` name: Pidgeot's framework ends its
+		boot animation only once an activity whose component name holds one of
+		its listed names draws, and this is the one listed name no app of the
+		vendor's owns.
+		-->
+		<activity-alias
+			android:name="com.android.launcher3.Home"
+			android:targetActivity=".KioskActivity"
+			android:exported="true">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN"/>
 				<category android:name="android.intent.category.HOME"/>
 				<category android:name="android.intent.category.DEFAULT"/>
 				<category android:name="android.intent.category.LAUNCHER"/>
 			</intent-filter>
-		</activity>
+		</activity-alias>
 	</application>
 </manifest>

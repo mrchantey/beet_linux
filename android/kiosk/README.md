@@ -12,6 +12,8 @@ just cli pidgeot/kiosk-proxy --execute   # serve it a proxy from this machine ov
 
 Nothing is built in. Provisioning starts `KioskActivity` with the page, the proxy (an IPv4 literal, since the board resolves no names) and the credential as `am start` extras, `url`, `proxy_host`, `proxy_port`, `proxy_username` and `proxy_password`, and the app keeps the last complete set in its private preferences, so a launch as HOME shows the same page. A new proxy restarts the app, since Gecko reads its proxy once, from the prefs file the app writes before the runtime starts (`GeckoRuntimeSettings.Builder.configFilePath`, read in release builds). The app answers the proxy's `407` in `PromptDelegate.onAuthPrompt` when the challenge is the proxy's and has not already failed, so a wrong credential never loops, and dismisses every other prompt.
 
+HOME is the alias `com.android.launcher3.Home`, not `KioskActivity` itself. Pidgeot's framework keeps the boot animation on screen until an activity whose component name holds `net.frameo.frame`, `com.housebrain.album`, `com.android.launcher3` or `com.zeasn.frame` draws, so a HOME under any other name stays hidden behind it. When it draws, the same framework code also turns on auto-rotation.
+
 The credential is the `kiosk` user's in the `proxy` realm, the password the secrets record `KIOSK_PROXY_PASSWORD`, the same value as the box's `BOX_PROXY_PASSWORD` in beet_esp.
 
 ## The build

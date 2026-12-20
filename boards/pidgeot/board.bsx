@@ -1,59 +1,30 @@
 <!--
-A Frameo photo frame on a Rockchip RK3326S (PX30S) with raw NAND, booted from
-RAM through the BootROM's USB download so NAND is never opened, and the only
-place its pins live. Its Buildroot fragment, kernel and U-Boot configs, device
-trees and RAM boot init are beside this file, described in README.md.
+A Frameo photo frame on a Rockchip RK3326S (PX30S) with raw NAND. Its stock
+Android, verified in the pidgeot plan's phase 1, changes only to the profile
+declared here: HOME the kiosk APK, `android/kiosk`, the vendor's packages
+disabled or uninstalled, and the proxy box's network its only one. Its BootROM
+runs no loader of ours, so nothing of ours boots below Android, see README.md.
 -->
-<Board name="pidgeot" soc="rk3326" platform="linux-arm64" boot="RockchipMaskrom" ram_mib=1024 console="ttyGS0" data_device="/dev/disk/by-partlabel/beet-data">
-	<!-- Rockchip's develop-6.1 as of 2026-07-29, the tree the device tree
-	     was authored against, as GitHub's archive of that commit -->
-	<ImageSource role="Kernel"
-		url="https://github.com/rockchip-linux/kernel/archive/77168c8d5ab82399f65a80e9f807b50ba37cf483.tar.gz"
-		rev="77168c8d5ab82399f65a80e9f807b50ba37cf483"
-		sha256="aba6a6b4085e7a6692dd4f1116e9f4e135d2fca4d06cf3f4d4d4c42ba961c074"
-		license="GPL-2.0-only"/>
-	<!-- mainline U-Boot's latest release, built as the maskrom RAM loader;
-	     its hash from Buildroot's mirror of the release tarball -->
-	<ImageSource role="Bootloader"
-		url="https://ftp.denx.de/pub/u-boot/u-boot-2026.07.tar.bz2"
-		rev="2026.07"
-		sha256="78e8bfc382fe388f9b55aa1daf8c563522a037779b5d4c349d1415e381f1243e"
-		license="GPL-2.0-or-later"/>
-	<!-- rkbin at the commit that brought BL31 v1.37, the PX30S SCMI clock
-	     server; PX30 DDR blobs before v2.12 do not run on PX30S -->
-	<ImageSource role="DdrInit"
-		url="https://raw.githubusercontent.com/rockchip-linux/rkbin/0403f3de768c5913475edcc5befc273e2243db78/bin/rk33/rk3326_ddr_333MHz_v2.12.bin"
-		rev="0403f3de768c5913475edcc5befc273e2243db78"
-		sha256="285a87e760a3586953f637b6de0fe80745b0ecf455dfb052bc3ecfc8b756cb7e"
-		license="LicenseRef-rkbin: redistributable binary, no reverse engineering"/>
-	<ImageSource role="Bl31"
-		url="https://raw.githubusercontent.com/rockchip-linux/rkbin/0403f3de768c5913475edcc5befc273e2243db78/bin/rk33/rk3326_bl31_v1.37.elf"
-		rev="0403f3de768c5913475edcc5befc273e2243db78"
-		sha256="1174a89ad30b7e4fb21d3f3794f23946f659c45de8e0414c9dbf717199f43b7b"
-		license="LicenseRef-rkbin: redistributable binary, no reverse engineering"/>
-	<!-- the stock Android verified in the pidgeot plan's phase 1, kept
-	     offline and only ever read, HOME the kiosk APK, `android/kiosk` -->
-	<StockAndroid
-		fingerprint="IQUAL/10X1/10X1:11/RP1A.201105.002/hxl20220314:user/release-keys"
-		display_id="YJ_3326S_10X1-202606011146"
-		brand="IQUAL"
-		model="10X1"
-		manufacturer="incar"
-		platform="rk3326"
-		storagemedia="nand"
-		compatible="rockchip,rk3326-863-lp3-v10-rkisp1 rockchip,rk3326"
-		panel="aoly,sl008pa21y1285-b00 simple-panel-dsi"
-		touch="GSL,GSL3673_800X1280"
-		px30s=true
-		home="org.beet.kiosk/.KioskActivity"
-		kiosk="org.beet.kiosk/.KioskActivity"
-		adb_usb="2207:0006"
-		photo_usb="2207:0007"
-		disabled_packages=["net.frameo.frame", "com.DeviceTest"]
-		uninstalled_packages=["com.incar.update", "com.wesbos.homehq"]>
-		<!-- the one network the frame joins, the proxy box's, its SSID and
-		     passphrase records of `secrets.toml` -->
-		<BoxNetwork ssid="BOX_AP_SSID" password="BOX_AP_PASSWORD" host="192.168.4.1"/>
-		<slot/>
-	</StockAndroid>
-</Board>
+<StockAndroid
+	fingerprint="IQUAL/10X1/10X1:11/RP1A.201105.002/hxl20220314:user/release-keys"
+	display_id="YJ_3326S_10X1-202606011146"
+	brand="IQUAL"
+	model="10X1"
+	manufacturer="incar"
+	platform="rk3326"
+	storagemedia="nand"
+	compatible="rockchip,rk3326-863-lp3-v10-rkisp1 rockchip,rk3326"
+	panel="aoly,sl008pa21y1285-b00 simple-panel-dsi"
+	touch="GSL,GSL3673_800X1280"
+	px30s=true
+	home="org.beet.kiosk/com.android.launcher3.Home"
+	kiosk="org.beet.kiosk/.KioskActivity"
+	adb_usb="2207:0006"
+	photo_usb="2207:0007"
+	disabled_packages=["net.frameo.frame", "com.DeviceTest"]
+	uninstalled_packages=["com.incar.update", "com.wesbos.homehq"]>
+	<!-- the one network the frame joins, the proxy box's, its SSID and
+	     passphrase records of `secrets.toml` -->
+	<BoxNetwork ssid="BOX_AP_SSID" password="BOX_AP_PASSWORD" host="192.168.4.1"/>
+	<slot/>
+</StockAndroid>

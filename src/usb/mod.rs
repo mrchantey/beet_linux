@@ -1,7 +1,4 @@
-//! The host's USB bus, and the gadgets Beet's own bootloader and kernel
-//! enumerate as on any board.
-mod beet_gadget;
+//! The host's USB bus.
 mod usb_bus;
 
-pub use beet_gadget::*;
 pub use usb_bus::*;

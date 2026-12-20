@@ -9,7 +9,7 @@ use beet::prelude::*;
 /// ```text
 /// # id	product	interfaces, class/subclass/protocol, an ACM tty after `@`
 /// 2207:0006	10X1	ff/42/01
-/// 1209:0001	beet-linux 4f2a	02/02/01@ttyACM0,0a/00/00
+/// 303a:1001	USB JTAG/serial debug unit	02/02/00@ttyACM0,0a/00/00,ff/ff/01
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct UsbBus {
@@ -195,7 +195,7 @@ mod test {
 	#[beet::test]
 	fn parses_the_text_form() {
 		let bus = UsbBus::parse(
-			"# a comment\n2207:0006\t10X1\tff/42/01\n1209:0001\tbeet-linux abc\t02/02/01@ttyACM0,0a/00/00\n",
+			"# a comment\n2207:0006\t10X1\tff/42/01\n303a:1001\tUSB JTAG/serial debug unit\t02/02/00@ttyACM0,0a/00/00\n",
 		)
 		.unwrap();
 		bus.devices.len().xpect_eq(2);

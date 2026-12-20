@@ -1,2 +1,0 @@
-booting
-BEET_MARKER 0ther000

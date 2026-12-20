@@ -33,7 +33,7 @@ beet = { path = "../beet", default-features = false, features = [
 	"serde",
 	"json",
 	"router",
-	# ChildProcess runs adb, rkdeveloptool and fastboot
+	# ChildProcess runs adb and rkdeveloptool
 	"fs",
 	# ImageSource::fetch, the pinned files a route writes or serves itself
 	"ureq",

@@ -5,7 +5,7 @@ come from the host's DHCP and TFTP on a USB Ethernet adapter cabled to the
 Pi alone. The only place its pins live; its config.txt, root setup and
 netboot unit are beside this file, described in README.md.
 -->
-<Board name="rpi3" soc="bcm2837" platform="linux-arm64" boot="RpiNetboot" ram_mib=1024 console="ttyS1">
+<Board name="rpi3" platform="linux-arm64" boot="RpiNetboot" ram_mib=1024 console="ttyS1">
 	<!-- Raspberry Pi's firmware, the `stable` branch as of 2026-12-17, each
 	     file a blob at that commit -->
 	<ImageSource role="BootCode"

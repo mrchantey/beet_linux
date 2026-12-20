@@ -235,8 +235,7 @@ pub async fn BootImage(
 
 /// Runs the acceptance tests against the board's built image: refused pins
 /// and inputs, then for a QEMU board readiness, a broken service, a missing
-/// marker and an unchanged base, and for a maskrom board the audit's
-/// refusals, the recorded output hashes and a reproducing rebuild.
+/// marker and an unchanged base.
 #[action(route = "test")]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
@@ -274,9 +273,9 @@ mod test {
 
 	#[beet::test]
 	fn refuses_an_unbuildable_run() {
-		// a maskrom board cannot boot in QEMU, whatever its pins
+		// a netboot board cannot boot in QEMU, whatever its pins
 		ImageRun::new(
-			&manifest(BootMethod::RockchipMaskrom).unwrap(),
+			&manifest(BootMethod::RpiNetboot).unwrap(),
 			ImageScript::Vm,
 			[],
 		)

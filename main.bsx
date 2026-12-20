@@ -6,28 +6,25 @@ links `LinuxPlugin`; the stock `beet` cannot, hence the `<RequireCfg>`.
 The `CliServer` is strict: a flag no command takes is refused rather than ignored.
 
 Each board is a route over an instance of its own document,
-`boards/<name>/board.bsx`, the only place its pins live, within the shared
-userspace's, `images/userspace.bsx`. The verbs here fill each document's slot,
-so they resolve their `<Board>` and its inputs by ancestry. `inspect`,
-`usb-stage` and `manifest` only read, and `provision` changes the board's
-Android only with `--execute`, handing the kiosk its page, proxy and
-credential with `--url` and `--proxy`; `build`, `vm` and `test` run the scripts
-under `images/` with every pin passed from the board, refusing a board with an
-unpinned input, and print the command instead with `--dry-run`. A netboot board's
-`netboot-card` writes its card's one file only with `--execute`, `setup`
-prints the reviewed root setup for the operator to run, and `serve` fills
-its TFTP root and follows the boot. The pidgeot verbs sit within the kiosk
-APK's declaration, `android/kiosk/kiosk.bsx`: `kiosk-build` builds and signs
-it in its pinned container, printing the command with `--dry-run`, and
-`kiosk-proxy` serves beet's forward proxy on this machine to the kiosk over
-`adb reverse`, mapping and restarting only with `--execute`. The kiosk's
-signing key and proxy password are records of this directory's sealed
-`secrets.toml`, which `<Secrets/>` loads and `secrets/..` manages.
+`boards/<name>/board.bsx`, the only place its pins live, an image board's
+within the shared userspace's, `images/userspace.bsx`. The verbs here fill each
+document's slot, so they resolve their `<Board>` or `<StockAndroid>` and its
+inputs by ancestry. `inspect`, `usb-stage` and `manifest` only read, and
+`provision` changes the board's Android only with `--execute`, handing the
+kiosk its page, proxy and credential with `--url` and `--proxy`; `build`, `vm`
+and `test` run the scripts under `images/` with every pin passed from the
+board, refusing a board with an unpinned input, and print the command instead
+with `--dry-run`. A netboot board's `netboot-card` writes its card's one file
+only with `--execute`, `setup` prints the reviewed root setup for the operator
+to run, and `serve` fills its TFTP root and follows the boot. The pidgeot verbs
+sit within the kiosk APK's declaration, `android/kiosk/kiosk.bsx`:
+`kiosk-build` builds and signs it in its pinned container, printing the command
+with `--dry-run`, and `kiosk-proxy` serves beet's forward proxy on this machine
+to the kiosk over `adb reverse`, mapping and restarting only with `--execute`.
+The kiosk's signing key and proxy password are records of this directory's
+sealed `secrets.toml`, which `<Secrets/>` loads and `secrets/..` manages.
 
     just cli --help
-    just cli pidgeot/manifest        # the Pidgeot build, dry run
-    just cli pidgeot/build           # its U-Boot and boot images, rootless in the pinned container
-    just cli pidgeot/test            # its audits, refused inputs and a reproducing rebuild
     just cli virt/manifest           # the QEMU virt build, dry run
     just cli virt/build              # build the virt image, rootless in the pinned container
     just cli virt/vm                 # boot it offline in QEMU
@@ -48,21 +45,18 @@ signing key and proxy password are records of this directory's sealed
 	<RequireCfg cfg="feature:cli"/>
 	<Secrets/>
 	<Route path="secrets"><SecretsRoutes/></Route>
-	<Instance document="images/userspace.bsx">
-		<Route path="pidgeot">
-			<Instance document="boards/pidgeot/board.bsx">
-				<Instance document="android/kiosk/kiosk.bsx">
-					<Manifest/>
-					<BuildImage/>
-					<Inspect/>
-					<Provision/>
-					<UsbStageCheck/>
-					<TestImage/>
-					<KioskBuild/>
-					<KioskProxy/>
-				</Instance>
+	<Route path="pidgeot">
+		<Instance document="boards/pidgeot/board.bsx">
+			<Instance document="android/kiosk/kiosk.bsx">
+				<Inspect/>
+				<Provision/>
+				<UsbStageCheck/>
+				<KioskBuild/>
+				<KioskProxy/>
 			</Instance>
-		</Route>
+		</Instance>
+	</Route>
+	<Instance document="images/userspace.bsx">
 		<Route path="rpi3">
 			<Instance document="boards/rpi3/board.bsx">
 				<Manifest/>

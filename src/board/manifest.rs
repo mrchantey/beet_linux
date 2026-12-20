@@ -307,7 +307,6 @@ pub(super) mod test {
 			ram_mib: 1024,
 			console: "ttyAMA0".into(),
 			data_device: Some("/dev/vdb".into()),
-			soc: None,
 		}
 	}
 
@@ -344,7 +343,7 @@ pub(super) mod test {
 
 	pub(crate) fn manifest(boot: BootMethod) -> Result<BoardManifest> {
 		BoardManifest::new(
-			board("pidgeot", boot),
+			board("rpi3", boot),
 			userspace(),
 			vec![container()],
 			sources(boot),
@@ -370,36 +369,32 @@ pub(super) mod test {
 	#[beet::test]
 	fn boards_differ_only_where_boot_does() {
 		let virt = manifest(BootMethod::QemuDirect).unwrap().render();
-		let pidgeot = manifest(BootMethod::RockchipMaskrom).unwrap().render();
+		let rpi3 = manifest(BootMethod::RpiNetboot).unwrap().render();
 		virt.clone()
 			.xpect_contains("Userspace")
 			.xpect_contains("images/rootfs.ext4")
 			.xnot()
-			.xpect_contains("usb471");
-		pidgeot
-			.xpect_contains("Userspace")
-			.xpect_contains("images/rootfs.ext4")
-			.xpect_contains(
-				"out/buildroot/pidgeot/images/u-boot-rockchip-usb472.bin",
-			)
-			.xpect_contains("NAND is never opened")
-			.xpect_contains("RK_NAND");
+			.xpect_contains("BootCode");
+		rpi3.xpect_contains("Userspace")
+			.xpect_contains("BootCode")
+			.xpect_contains("none, the board boots its pinned inputs alone")
+			.xpect_contains("bootcode.bin once to the card");
 	}
 
 	#[beet::test]
 	fn refuses_a_missing_or_doubled_input() {
-		let boot = BootMethod::RockchipMaskrom;
+		let boot = BootMethod::RpiNetboot;
 		let mut missing = sources(boot);
-		missing.retain(|source| source.role != SourceRole::DdrInit);
+		missing.retain(|source| source.role != SourceRole::GpuFixup);
 		BoardManifest::new(
-			board("pidgeot", boot),
+			board("rpi3", boot),
 			userspace(),
 			vec![container()],
 			missing,
 		)
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("missing its DdrInit");
+		.xpect_contains("missing its GpuFixup");
 		// a pin authored in both the board and the userspace
 		let mut doubled = pinned_sources();
 		doubled.push(tarball(SourceRole::Kernel, "linux", "6.12.118"));
@@ -420,23 +415,24 @@ pub(super) mod test {
 
 	#[beet::test]
 	fn refuses_an_unsupported_combination() {
-		let mut host = board("pidgeot", BootMethod::RockchipMaskrom);
+		let mut host = board("rpi3", BootMethod::RpiNetboot);
 		host.platform = Platform::LinuxX64;
 		BoardManifest::new(
 			host,
 			userspace(),
 			vec![container()],
-			sources(BootMethod::RockchipMaskrom),
+			sources(BootMethod::RpiNetboot),
 		)
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("does not support linux-x64");
 		let mut extra = sources(BootMethod::QemuDirect);
-		extra.push(source(SourceRole::Bl31, "https://example.org/rkbin"));
+		extra
+			.push(source(SourceRole::BootCode, "https://example.org/firmware"));
 		virt(extra)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("takes no Bl31");
+			.xpect_contains("takes no BootCode");
 	}
 
 	#[beet::test]
@@ -543,32 +539,6 @@ pub(super) mod test {
 	}
 
 	#[beet::test]
-	fn image_env_carries_the_rockchip_stages() {
-		let boot = BootMethod::RockchipMaskrom;
-		let mut sources = pinned_sources();
-		sources.extend([
-			tarball(SourceRole::Bootloader, "u-boot", "2026.07"),
-			tarball(SourceRole::DdrInit, "rk3326_ddr", "v2.12"),
-			tarball(SourceRole::Bl31, "rk3326_bl31", "v1.37"),
-		]);
-		let env = BoardManifest::new(
-			board("pidgeot", boot),
-			userspace(),
-			vec![container()],
-			sources,
-		)
-		.unwrap()
-		.image_env()
-		.unwrap();
-		env_value(&env, "BEET_BOOT").xpect_eq("RockchipMaskrom");
-		env_value(&env, "BEET_BOOTLOADER_VERSION").xpect_eq("2026.07");
-		env_value(&env, "BEET_DDR_INIT_URL")
-			.xpect_eq("https://example.org/rk3326_ddr-v2.12.tar.xz");
-		env_value(&env, "BEET_BL31_SHA256").xpect_eq(DIGEST);
-		env_value(&env, "BEET_BL31_LICENSE").xpect_eq("GPL-2.0-only");
-	}
-
-	#[beet::test]
 	fn image_env_refuses_an_unbuildable_board() {
 		virt(sources(BootMethod::QemuDirect))
 			.unwrap()
@@ -578,7 +548,7 @@ pub(super) mod test {
 			.xpect_contains(
 				"unpinned inputs, pin them before building: Userspace, Kernel",
 			);
-		manifest(BootMethod::RockchipMaskrom)
+		manifest(BootMethod::RpiNetboot)
 			.unwrap()
 			.image_env()
 			.unwrap_err()
