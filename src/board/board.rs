@@ -147,10 +147,16 @@ pub enum SourceRole {
 	/// The linker fixup matching [`SourceRole::GpuFirmware`], ie
 	/// `fixup.dat`.
 	GpuFixup,
+	/// The Gradle distribution an Android build runs.
+	Gradle,
+	/// The Android SDK platform an APK compiles against.
+	AndroidPlatform,
+	/// The Android SDK build tools, ie `aapt2`, `d8` and `apksigner`.
+	AndroidBuildTools,
 }
 
 impl SourceRole {
-	/// The prefix of the variables passing this input to the image scripts,
+	/// The prefix of the variables passing this input to a build script,
 	/// each followed by `_URL`, `_VERSION`, `_SHA256` and `_LICENSE`.
 	pub fn env_prefix(&self) -> &'static str {
 		match self {
@@ -162,6 +168,9 @@ impl SourceRole {
 			Self::BootCode => "BEET_BOOTCODE",
 			Self::GpuFirmware => "BEET_GPU_FIRMWARE",
 			Self::GpuFixup => "BEET_GPU_FIXUP",
+			Self::Gradle => "GRADLE",
+			Self::AndroidPlatform => "ANDROID_PLATFORM",
+			Self::AndroidBuildTools => "ANDROID_BUILD_TOOLS",
 		}
 	}
 }

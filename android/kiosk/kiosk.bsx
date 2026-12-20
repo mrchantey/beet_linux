@@ -1,0 +1,45 @@
+<!--
+The kiosk APK, GeckoView showing one page through an authenticated proxy, and
+the only place its build's pins live: the container it builds in, the Gradle
+distribution and the Android SDK platform and build tools. Every other input,
+AGP, GeckoView and both closures, is pinned by `gradle/verification-metadata.xml`
+beside this file. The entry slots the board's verbs beneath it, so `kiosk-build`,
+`kiosk-proxy` and `provision` resolve it by ancestry.
+
+The signing key and the proxy password are records of the entry's secrets
+document, never files here: `KIOSK_SIGNING_KEY`, a base64 PKCS#8 RSA key whose
+certificate is `signing.pem`, and `KIOSK_PROXY_PASSWORD`, the password of the
+user `kiosk` in the realm `proxy`, the box's.
+-->
+<KioskApk signing_key="KIOSK_SIGNING_KEY" proxy_password="KIOSK_PROXY_PASSWORD" proxy_username="kiosk" proxy_realm="proxy">
+	<!-- debian:trixie-slim, the userspace's base and snapshot -->
+	<BuildContainer
+		image="docker.io/library/debian"
+		digest="sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d"
+		snapshot="20261215T000000Z"/>
+	<!-- Gradle's current release on 2026-12-20, its hash from the published
+	     gradle-9.9.4-bin.zip.sha256 -->
+	<ImageSource role="Gradle"
+		url="https://services.gradle.org/distributions/gradle-9.9.4-bin.zip"
+		rev="9.9.4"
+		sha256="b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b"
+		license="Apache-2.0"/>
+	<!-- the platform GeckoView 162 and androidx.core 1.19 compile against.
+	     Google publishes sha1 alone, so the sha256 was recorded on first
+	     fetch, 2026-12-20, the file matching its repository2-3.xml sha1
+	     d52b3062af96f7c4dfdca5a479cd1db33ae83762 -->
+	<ImageSource role="AndroidPlatform"
+		url="https://dl.google.com/android/repository/platform-37.2_r02.zip"
+		rev="37.2"
+		sha256="17af98ec1427a1fed9ea278184aba71e53b87eca103655602f9fc64ef11ea4d3"
+		license="LicenseRef-android-sdk-license"/>
+	<!-- recorded the same way, matching sha1
+	     70954e99f4c3d9d46ee70fa32624672fe7cd6ebe; Google's release `r37`,
+	     whose source.properties names it 37.0.0 -->
+	<ImageSource role="AndroidBuildTools"
+		url="https://dl.google.com/android/repository/build-tools_r37_linux.zip"
+		rev="37"
+		sha256="01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060"
+		license="LicenseRef-android-sdk-license"/>
+	<slot/>
+</KioskApk>

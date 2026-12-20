@@ -80,6 +80,10 @@ impl AdbTransport {
 		Self::select(stock, &devices, &UsbBus::read()?)
 	}
 
+	/// The transport `id`, for a test that renders commands.
+	#[cfg(test)]
+	pub(crate) fn fixture(id: &str) -> Self { Self { id: id.into() } }
+
 	/// `adb -t <id> <args>`, addressing the device by transport, never by
 	/// serial.
 	pub fn command<'a>(

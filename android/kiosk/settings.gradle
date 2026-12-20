@@ -1,0 +1,23 @@
+// Every dependency resolves from the repositories named here alone, its
+// checksum in gradle/verification-metadata.xml, and org.mozilla only from
+// Mozilla's own maven.
+pluginManagement {
+	repositories {
+		google()
+		mavenCentral()
+	}
+}
+dependencyResolutionManagement {
+	repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+	repositories {
+		exclusiveContent {
+			forRepository {
+				maven { url = "https://maven.mozilla.org/maven2/" }
+			}
+			filter { includeGroupByRegex "org\\.mozilla\\..*" }
+		}
+		google()
+		mavenCentral()
+	}
+}
+rootProject.name = "kiosk"

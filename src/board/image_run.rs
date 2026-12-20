@@ -1,7 +1,8 @@
 use crate::prelude::*;
 use beet::prelude::*;
 
-/// A host workflow under `images/`, driven by a board's pins.
+/// A host workflow script, driven by the pins its declaration holds: a
+/// board's under `images/`, or the kiosk APK's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageScript {
 	/// `images/build.sh`, the board's image built rootless in the pinned
@@ -12,6 +13,9 @@ pub enum ImageScript {
 	/// `images/test.sh`, the acceptance tests against a built image: its
 	/// pins and audits, and for a QEMU board its boot.
 	Test,
+	/// `android/kiosk/build.sh`, the kiosk APK built and signed rootless in
+	/// its pinned container.
+	KioskApk,
 }
 
 impl ImageScript {
@@ -21,6 +25,7 @@ impl ImageScript {
 			Self::Build => "images/build.sh",
 			Self::Vm => "images/vm.sh",
 			Self::Test => "images/test.sh",
+			Self::KioskApk => "android/kiosk/build.sh",
 		}
 	}
 
@@ -38,14 +43,15 @@ impl ImageScript {
 	}
 }
 
-/// One run of an [`ImageScript`] for a board: the script, its arguments and
-/// the environment holding every pin, taken from the board's declaration
-/// alone.
+/// One run of an [`ImageScript`]: the script, its arguments and the
+/// environment holding every pin, taken from its declaration alone, and a
+/// secret it reads on stdin, if any.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageRun {
 	script: ImageScript,
 	args: Vec<SmolStr>,
 	env: Vec<(SmolStr, SmolStr)>,
+	input: Option<SecretValue>,
 }
 
 impl ImageRun {
@@ -63,8 +69,31 @@ impl ImageRun {
 				.chain(extra_args)
 				.collect(),
 			env: manifest.image_env()?,
+			input: None,
 		}
 		.xok()
+	}
+
+	/// The run of `script` with `env`, every pin already taken from its
+	/// declaration.
+	pub fn with_env(
+		script: ImageScript,
+		args: impl IntoIterator<Item = SmolStr>,
+		env: Vec<(SmolStr, SmolStr)>,
+	) -> Self {
+		Self {
+			script,
+			args: args.into_iter().collect(),
+			env,
+			input: None,
+		}
+	}
+
+	/// Writes `input` to the script's stdin, ie a key it must never find on
+	/// disk or in its environment. A dry run never shows it.
+	pub fn with_input(mut self, input: SecretValue) -> Self {
+		self.input = Some(input);
+		self
 	}
 
 	/// The run of `script` for the board `entity` is authored under.
@@ -89,8 +118,9 @@ impl ImageRun {
 			.xmap(|line| format!("env {line}\n"))
 	}
 
-	/// Runs the script from the repository root sharing this terminal, or
-	/// with `dry_run` only renders it, refusing a non-zero exit.
+	/// Runs the script from the repository root sharing this terminal, its
+	/// input on stdin, or with `dry_run` only renders it, refusing a non-zero
+	/// exit.
 	pub async fn dispatch(self, dry_run: bool) -> Result<String> {
 		if dry_run {
 			return self.render().xok();
@@ -99,13 +129,14 @@ impl ImageRun {
 		// absolute, since a relative program resolves against this process's
 		// directory, not the child's
 		let script = root.join(self.script.path());
-		let status = ChildProcess::new(script.as_str())
+		let process = ChildProcess::new(script.as_str())
 			.with_args(self.args.iter().cloned())
 			.with_envs(self.env.iter().cloned())
-			.with_cwd(root)
-			.spawn()?
-			.status()
-			.await?;
+			.with_cwd(root);
+		let status = match &self.input {
+			None => process.spawn()?.status().await?,
+			Some(input) => Self::run_with_input(process, input).await?,
+		};
 		if !status.success() {
 			bevybail!(
 				"`{}` exited with {}",
@@ -117,6 +148,27 @@ impl ImageRun {
 			);
 		}
 		format!("{} passed\n", self.script.path()).xok()
+	}
+
+	/// Runs `process` sharing this terminal but for its stdin, which carries
+	/// `input` and then closes.
+	async fn run_with_input(
+		process: ChildProcess,
+		input: &SecretValue,
+	) -> Result<std::process::ExitStatus> {
+		use beet::exports::futures_lite::AsyncWriteExt;
+		let mut child = process
+			.into_command_async()
+			.stdin(std::process::Stdio::piped())
+			.spawn()?;
+		let mut stdin = child
+			.stdin
+			.take()
+			.ok_or_else(|| bevyhow!("the script's stdin was not piped"))?;
+		stdin.write_all(input.expose().as_bytes()).await?;
+		// the script reads to EOF, so the pipe closes before the wait
+		drop(stdin);
+		child.status().await?.xok()
 	}
 }
 

@@ -1,0 +1,9 @@
+[versions]
+agp = "9.5.3"
+geckoview = "162.0.20261214154921"
+
+[libraries]
+geckoview = { module = "org.mozilla.geckoview:geckoview-armeabi-v7a", version.ref = "geckoview" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

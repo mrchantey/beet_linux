@@ -10,14 +10,21 @@ Each board is a route over an instance of its own document,
 userspace's, `images/userspace.bsx`. The verbs here fill each document's slot,
 so they resolve their `<Board>` and its inputs by ancestry. `inspect`,
 `usb-stage` and `manifest` only read, and `provision` changes the board's
-Android only with `--execute`; `build`, `vm` and `test` run the scripts
+Android only with `--execute`, handing the kiosk its page, proxy and
+credential with `--url` and `--proxy`; `build`, `vm` and `test` run the scripts
 under `images/` with every pin passed from the board, refusing a board with an
 unpinned input, and print the command instead with `--dry-run`. `ram-boot`
 runs the frame from RAM with the last build's U-Boot images, boot image and
 marker, printing its walk unless given `--execute`. A netboot board's
 `netboot-card` writes its card's one file only with `--execute`, `setup`
 prints the reviewed root setup for the operator to run, and `serve` fills
-its TFTP root and follows the boot.
+its TFTP root and follows the boot. The pidgeot verbs sit within the kiosk
+APK's declaration, `android/kiosk/kiosk.bsx`: `kiosk-build` builds and signs
+it in its pinned container, printing the command with `--dry-run`, and
+`kiosk-proxy` serves beet's forward proxy on this machine to the kiosk over
+`adb reverse`, mapping and restarting only with `--execute`. The kiosk's
+signing key and proxy password are records of this directory's sealed
+`secrets.toml`, which `<Secrets/>` loads and `secrets/..` manages.
 
     just cli --help
     just cli pidgeot/manifest        # the Pidgeot RAM boot build, dry run
@@ -29,6 +36,9 @@ its TFTP root and follows the boot.
     just cli virt/test               # its acceptance tests
     just cli pidgeot/inspect         # read the frame's stock Android over USB ADB
     just cli pidgeot/provision --url=<page>   # restore its declared HOME and vendor packages, open a page, dry run
+    just cli pidgeot/kiosk-build --twice     # the kiosk APK, built twice and compared
+    just cli pidgeot/provision --apk=out/kiosk/kiosk.apk --url=<page> --proxy=192.168.4.1:8342   # install it, dry run
+    just cli pidgeot/kiosk-proxy --execute   # serve the kiosk a proxy on this machine over adb reverse
     just cli pidgeot/usb-stage --until=Maskrom --timeout=30
     just cli pidgeot/ram-boot        # the RAM boot walk from the last build, dry run
     just cli rpi3/inspect            # the adapter, the netboot unit and the card, read only
@@ -39,16 +49,22 @@ its TFTP root and follows the boot.
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
 	<RequireCfg cfg="feature:cli"/>
+	<Secrets/>
+	<Route path="secrets"><SecretsRoutes/></Route>
 	<Instance document="images/userspace.bsx">
 		<Route path="pidgeot">
 			<Instance document="boards/pidgeot/board.bsx">
-				<Manifest/>
-				<BuildImage/>
-				<Inspect/>
-				<Provision/>
-				<UsbStageCheck/>
-				<TestImage/>
-				<RamBoot/>
+				<Instance document="android/kiosk/kiosk.bsx">
+					<Manifest/>
+					<BuildImage/>
+					<Inspect/>
+					<Provision/>
+					<UsbStageCheck/>
+					<TestImage/>
+					<RamBoot/>
+					<KioskBuild/>
+					<KioskProxy/>
+				</Instance>
 			</Instance>
 		</Route>
 		<Route path="rpi3">

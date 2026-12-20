@@ -37,16 +37,16 @@ pub struct StockAndroid {
 	/// The activity HOME resolves to.
 	pub home: SmolStr,
 	/// The kiosk activity that takes the page HOME shows as its `url`
-	/// string extra, ie `com.wesbos.homehq/.MainActivity`.
+	/// string extra, ie `org.beet.kiosk/.KioskActivity`.
 	#[reflect(default)]
 	pub kiosk: Option<SmolStr>,
 	/// The USB `vendor:product` while ADB is enabled, ie `2207:0006`.
 	pub adb_usb: SmolStr,
 	/// The USB `vendor:product` in photo transfer mode, ie `2207:0007`.
 	pub photo_usb: SmolStr,
-	/// Vendor packages that must stay disabled for user 0.
+	/// Packages that must stay disabled for user 0.
 	pub disabled_packages: Vec<SmolStr>,
-	/// Vendor packages that must stay uninstalled for user 0.
+	/// Packages that must stay uninstalled for user 0.
 	pub uninstalled_packages: Vec<SmolStr>,
 }
 

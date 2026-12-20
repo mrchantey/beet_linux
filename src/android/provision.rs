@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 /// Brings the board's Android back to its declared [`StockAndroid`]: the
 /// vendor packages disabled or uninstalled for user 0, the declared HOME,
-/// and optionally an installed kiosk APK and the page its kiosk shows.
+/// and optionally an installed kiosk APK and the page its kiosk shows, with
+/// the proxy it reaches the page through and the [`KioskApk`]'s credential
+/// for it, so neither is ever built into the APK.
 ///
 /// Only a board whose identity and offline invariants already match is
 /// provisioned, so a factory reset or a vendor update is repaired, never a
@@ -22,29 +24,38 @@ pub async fn Provision(
 	/// `url` extra.
 	#[param]
 	url: Option<String>,
+	/// The proxy the kiosk reaches its page through, an IPv4 address and
+	/// port, ie `192.168.4.1:8342`, sent with the page and the kiosk's
+	/// credential from the secrets document.
+	#[param]
+	proxy: Option<String>,
 	/// Make the changes. Without it the route only prints them.
 	#[param]
 	execute: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
 	let stock = StockAndroid::of(&cx.caller).await?;
+	let login = match proxy {
+		Some(proxy) => KioskLogin::of(&cx.caller, &proxy).await?.xsome(),
+		None => None,
+	};
 	let capture = Capture::collect(&stock).await?;
-	let ops = AndroidOp::plan(&stock, &capture, apk.map(Into::into), url)?;
+	let ops =
+		AndroidOp::plan(&stock, &capture, apk.map(Into::into), url, login)?;
 	let transport = AdbTransport::find(&stock).await?;
 	if !execute {
 		return AndroidOp::render(&ops, &transport).xok();
 	}
 	let mut log = String::new();
 	for op in &ops {
-		let args = op.args()?;
-		info!("run `adb -t {} {}`", transport.id(), args.join(" "));
-		let out = transport
-			.command(args.iter().map(String::as_str))
-			.run_async_stdout()
-			.await?;
+		let command = op.command(&transport)?;
+		// the command's display redacts the credential
+		info!("run `{command}`");
+		let shown = command.to_string();
+		let out = command.run_async_stdout().await?;
 		// `pm` and `cmd` report some refusals with a zero exit
 		if out.contains("Failure") || out.contains("Error") {
-			bevybail!("{log}`{}` failed: {}", args.join(" "), out.trim());
+			bevybail!("{log}`{shown}` failed: {}", out.trim());
 		}
 		log.push_str(&format!("{op}: {}\n", out.trim()));
 	}
@@ -73,25 +84,31 @@ pub enum AndroidOp {
 	Uninstall(SmolStr),
 	/// `cmd package set-home-activity <component>`.
 	SetHome(SmolStr),
-	/// `am start -n <component> --es url <url>`.
+	/// `am start -S -n <component> --es url <url>`, and with a login the
+	/// proxy and credential as `proxy_host`, `proxy_port`, `proxy_username`
+	/// and `proxy_password` extras, the running kiosk stopped first so a new
+	/// proxy takes effect.
 	OpenUrl {
 		/// The kiosk activity.
 		activity: SmolStr,
 		/// The page.
 		url: SmolStr,
+		/// How the kiosk reaches the page.
+		login: Option<KioskLogin>,
 	},
 }
 
 impl AndroidOp {
 	/// The changes that bring the board `capture` shows to `stock`, then
-	/// install `apk` and open `url` if given. Refuses a board that differs
-	/// in anything provisioning does not change, ie its identity or the
-	/// offline invariants.
+	/// install `apk` and open `url` if given, reached through `login`. Refuses
+	/// a board that differs in anything provisioning does not change, ie its
+	/// identity or the offline invariants.
 	pub fn plan(
 		stock: &StockAndroid,
 		capture: &Capture,
 		apk: Option<PathBuf>,
 		url: Option<String>,
+		login: Option<KioskLogin>,
 	) -> Result<Vec<Self>> {
 		let fixed = ["pkg.", "proc.", "android.home:"];
 		let unfixable = stock
@@ -130,14 +147,25 @@ impl AndroidOp {
 		if capture.get("android.home") != Some(stock.home.as_str()) {
 			ops.push(Self::SetHome(stock.home.clone()));
 		}
-		if let Some(url) = url {
-			let Some(activity) = &stock.kiosk else {
-				bevybail!("refused: the board declares no `kiosk` activity");
-			};
-			ops.push(Self::OpenUrl {
-				activity: activity.clone(),
-				url: url.into(),
-			});
+		match (url, login) {
+			(Some(url), login) => {
+				let Some(activity) = &stock.kiosk else {
+					bevybail!(
+						"refused: the board declares no `kiosk` activity"
+					);
+				};
+				ops.push(Self::OpenUrl {
+					activity: activity.clone(),
+					url: url.into(),
+					login,
+				});
+			}
+			(None, Some(_)) => {
+				bevybail!(
+					"refused: a proxy is sent only with the page, `--url`"
+				)
+			}
+			(None, None) => {}
 		}
 		for op in &ops {
 			op.args()?;
@@ -173,21 +201,39 @@ impl AndroidOp {
 				Self::check_component(activity)?;
 				shell(&["cmd", "package", "set-home-activity", activity])
 			}
-			Self::OpenUrl { activity, url } => {
+			Self::OpenUrl {
+				activity,
+				url,
+				login,
+			} => {
 				Self::check_component(activity)?;
 				Self::check_url(url)?;
 				// single quoted, since `adb shell` joins its words into one
 				// device shell line
-				shell(&[
-					"am",
-					"start",
-					"-n",
-					activity,
-					"--es",
-					"url",
-					&format!("'{url}'"),
-				])
+				let url = format!("'{url}'");
+				let mut words = vec![
+					"am", "start", "-S", "-n", activity, "--es", "url", &url,
+				];
+				let login_words = login.as_ref().map(KioskLogin::extras);
+				if let Some(login_words) = &login_words {
+					words.extend(login_words.iter().map(String::as_str));
+				}
+				shell(&words)
 			}
+		}
+		.xok()
+	}
+
+	/// `adb -t <id>` with [`args`](Self::args), any credential declared
+	/// secret so the command prints it redacted.
+	pub fn command(&self, transport: &AdbTransport) -> Result<ChildProcess> {
+		let args = self.args()?;
+		let command = transport.command(args.iter().map(String::as_str));
+		match self {
+			Self::OpenUrl {
+				login: Some(login), ..
+			} => command.with_secret(login.password.expose()),
+			_ => command,
 		}
 		.xok()
 	}
@@ -201,17 +247,17 @@ impl AndroidOp {
 		let mut out =
 			String::from("dry run, nothing is changed, `--execute` runs:\n");
 		for op in ops {
-			let args = op.args().unwrap_or_default().join(" ");
-			out.push_str(&format!(
-				"{op}\n  adb -t {} {args}\n",
-				transport.id()
-			));
+			let command = op
+				.command(transport)
+				.map(|command| command.to_string())
+				.unwrap_or_default();
+			out.push_str(&format!("{op}\n  {command}\n"));
 		}
 		out
 	}
 
-	/// An activity component, ie `com.wesbos.homehq/.Home`.
-	fn check_component(activity: &str) -> Result<()> {
+	/// An activity component, ie `org.beet.kiosk/.KioskActivity`.
+	pub fn check_component(activity: &str) -> Result<()> {
 		let valid = activity.split_once('/').is_some_and(|(package, class)| {
 			StockAndroid::check_package_name(package).is_ok()
 				&& !class.is_empty()
@@ -248,9 +294,20 @@ impl core::fmt::Display for AndroidOp {
 			Self::Disable(name) => write!(f, "disable {name} for user 0"),
 			Self::Uninstall(name) => write!(f, "uninstall {name} for user 0"),
 			Self::SetHome(activity) => write!(f, "set HOME to {activity}"),
-			Self::OpenUrl { activity, url } => {
-				write!(f, "open {url} in {activity}")
-			}
+			Self::OpenUrl {
+				activity,
+				url,
+				login: None,
+			} => write!(f, "open {url} in {activity}"),
+			Self::OpenUrl {
+				activity,
+				url,
+				login: Some(login),
+			} => write!(
+				f,
+				"open {url} in {activity} through {}:{} as {}",
+				login.host, login.port, login.username
+			),
 		}
 	}
 }
@@ -266,11 +323,20 @@ mod test {
 		url: Option<&str>,
 	) -> Result<Vec<AndroidOp>> {
 		let (mut stock, mut capture) = StockAndroid::pidgeot_fixture();
-		stock.kiosk = Some("com.wesbos.homehq/.MainActivity".into());
+		stock.kiosk = Some("org.beet.kiosk/.KioskActivity".into());
 		for (key, value) in patch {
 			capture.insert(*key, *value);
 		}
-		AndroidOp::plan(&stock, &capture, None, url.map(Into::into))
+		AndroidOp::plan(&stock, &capture, None, url.map(Into::into), None)
+	}
+
+	fn login() -> KioskLogin {
+		KioskLogin::new(
+			"192.168.4.1:8342",
+			"kiosk",
+			SecretValue::new("hunter2"),
+		)
+		.unwrap()
 	}
 
 	#[beet::test]
@@ -318,7 +384,7 @@ mod test {
 			.unwrap()
 			.join(" ")
 			.xpect_eq(
-				"shell am start -n com.wesbos.homehq/.MainActivity --es url 'https://beetmania.beet.org/?a=1&b=2'",
+				"shell am start -S -n org.beet.kiosk/.KioskActivity --es url 'https://beetmania.beet.org/?a=1&b=2'",
 			);
 		for url in [
 			"https://x.org/'; reboot; '",
@@ -327,5 +393,53 @@ mod test {
 		] {
 			plan(&[], Some(url)).unwrap_err();
 		}
+	}
+
+	#[beet::test]
+	fn sends_the_kiosk_its_proxy_redacted() {
+		let (mut stock, capture) = StockAndroid::pidgeot_fixture();
+		stock.kiosk = Some("org.beet.kiosk/.KioskActivity".into());
+		let ops = AndroidOp::plan(
+			&stock,
+			&capture,
+			None,
+			Some("https://beetmania.beet.org/".into()),
+			Some(login()),
+		)
+		.unwrap();
+		ops[0].args().unwrap().join(" ").xpect_eq(concat!(
+			"shell am start -S -n org.beet.kiosk/.KioskActivity",
+			" --es url 'https://beetmania.beet.org/' --es proxy_host 192.168.4.1",
+			" --es proxy_port 8342 --es proxy_username kiosk",
+			" --es proxy_password hunter2",
+		));
+		let transport = AdbTransport::fixture("2");
+		AndroidOp::render(&ops, &transport)
+			.xpect_contains("through 192.168.4.1:8342 as kiosk")
+			.xpect_contains("--es proxy_password <redacted>")
+			.xnot()
+			.xpect_contains("hunter2");
+	}
+
+	#[beet::test]
+	fn refuses_a_proxy_without_its_page_or_by_name() {
+		let (mut stock, capture) = StockAndroid::pidgeot_fixture();
+		stock.kiosk = Some("org.beet.kiosk/.KioskActivity".into());
+		AndroidOp::plan(&stock, &capture, None, None, Some(login()))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("only with the page");
+		for proxy in ["box.local:8342", "192.168.4.1", "192.168.4.1:port"] {
+			KioskLogin::new(proxy, "kiosk", SecretValue::new("hunter2"))
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("not an IPv4 address and port");
+		}
+		KioskLogin::new("192.168.4.1:8342", "kiosk", SecretValue::new("a b'"))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("not a plain word")
+			.xnot()
+			.xpect_contains("a b'");
 	}
 }

@@ -21,6 +21,8 @@ cli = [
 	"beet/markdown",
 	"beet/style",
 	"beet/template",
+	# `<Secrets/>`: the kiosk's signing key and proxy password
+	"beet/vault",
 ]
 
 [dependencies]
@@ -36,6 +38,9 @@ beet = { path = "../beet", default-features = false, features = [
 	# ImageSource::fetch, the pinned files a route writes or serves itself
 	"ureq",
 	"rustls-tls",
+	# `kiosk-proxy`, beet's forward proxy on this machine for the kiosk
+	"proxy",
+	"byte_stream",
 ] }
 # the sha256 a ram boot's dry run prints for each file it would send, and
 # every fetched source is verified by, beet's version

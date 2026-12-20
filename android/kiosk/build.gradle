@@ -1,0 +1,61 @@
+// The kiosk: GeckoView showing one page, HOME on the frame. Built unsigned,
+// then signed outside Gradle by build.sh, since a signature must not depend
+// on Gradle's own state.
+plugins {
+	alias(libs.plugins.android.application)
+}
+
+android {
+	namespace = "org.beet.kiosk"
+	// the SDK packages build.sh unpacked from the pins in kiosk.bsx, ie
+	// platform 37.2, which GeckoView 162 and androidx.core 1.19 compile
+	// against, and build tools 37.0.0
+	def platform = providers.gradleProperty("kiosk.platform").get().tokenize(".")
+	compileSdk = platform[0] as int
+	compileSdkMinor = (platform[1] ?: "0") as int
+	buildToolsVersion = providers.gradleProperty("kiosk.buildTools").get()
+
+	defaultConfig {
+		applicationId = "org.beet.kiosk"
+		// Android 11, the frame's, so only v2 and v3 signatures, which
+		// carry no timestamp
+		minSdk = 30
+		targetSdk = 36
+		versionCode = 1
+		versionName = "1"
+		ndk { abiFilters "armeabi-v7a" }
+	}
+
+	buildTypes {
+		release {
+			minifyEnabled = false
+			signingConfig = null
+			vcsInfo.include = false
+		}
+	}
+
+	compileOptions {
+		sourceCompatibility = JavaVersion.VERSION_17
+		targetCompatibility = JavaVersion.VERSION_17
+	}
+
+	// Gecko reads omni.ja in place, as Fenix and geckoview_example store it
+	androidResources { noCompress "ja" }
+
+	// no build metadata in the APK
+	dependenciesInfo {
+		includeInApk = false
+		includeInBundle = false
+	}
+
+	lint { checkReleaseBuilds = false }
+}
+
+// the ART profile's ordering is not stable between builds
+tasks.configureEach { task ->
+	if (task.name.contains("ArtProfile")) task.enabled = false
+}
+
+dependencies {
+	implementation libs.geckoview
+}

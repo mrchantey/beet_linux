@@ -32,7 +32,7 @@ trees and RAM boot init are beside this file, described in README.md.
 		sha256="1174a89ad30b7e4fb21d3f3794f23946f659c45de8e0414c9dbf717199f43b7b"
 		license="LicenseRef-rkbin: redistributable binary, no reverse engineering"/>
 	<!-- the stock Android verified in the pidgeot plan's phase 1, kept
-	     offline and only ever read -->
+	     offline and only ever read, HOME the kiosk APK, `android/kiosk` -->
 	<StockAndroid
 		fingerprint="IQUAL/10X1/10X1:11/RP1A.201105.002/hxl20220314:user/release-keys"
 		display_id="YJ_3326S_10X1-202606011146"
@@ -45,12 +45,12 @@ trees and RAM boot init are beside this file, described in README.md.
 		panel="aoly,sl008pa21y1285-b00 simple-panel-dsi"
 		touch="GSL,GSL3673_800X1280"
 		px30s=true
-		home="com.wesbos.homehq/.Home"
-		kiosk="com.wesbos.homehq/.MainActivity"
+		home="org.beet.kiosk/.KioskActivity"
+		kiosk="org.beet.kiosk/.KioskActivity"
 		adb_usb="2207:0006"
 		photo_usb="2207:0007"
 		disabled_packages=["net.frameo.frame", "com.DeviceTest"]
-		uninstalled_packages=["com.incar.update"]>
+		uninstalled_packages=["com.incar.update", "com.wesbos.homehq"]>
 		<slot/>
 	</StockAndroid>
 </Board>
