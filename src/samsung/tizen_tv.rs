@@ -67,21 +67,24 @@ impl TizenTv {
 			})
 	}
 
-	/// The TV's IP Control, its key pinned, refusing a TV not yet paired.
-	pub fn ip_control(&self) -> Result<IpControl> {
+	/// The TV's IP Control, its key pinned and paired with the token its
+	/// record holds, refusing a TV not yet paired.
+	pub async fn ip_control(&self, entity: &AsyncEntity) -> Result<IpControl> {
 		let key = self.ip_control_key.clone().ok_or_else(|| {
 			bevyhow!(
 				"the TV at `{}` declares no `ip_control_key`: run `pair` first",
 				self.address
 			)
 		})?;
-		IpControl::new(self.address.clone(), key).xok()
+		IpControl::new(self.address.clone(), key)
+			.with_token(self.token(entity).await?)
+			.xok()
 	}
 
 	/// The IP Control token, read from the record [`Self::ip_control_token`]
 	/// names in the nearest secret store at or above `entity`, its absence
 	/// an error naming the record.
-	pub async fn token(&self, entity: &AsyncEntity) -> Result<SecretValue> {
+	async fn token(&self, entity: &AsyncEntity) -> Result<SecretValue> {
 		let label = self.ip_control_token.clone();
 		entity
 			.with_world(move |world, entity| {
@@ -91,15 +94,5 @@ impl TizenTv {
 			.get()
 			.await?
 			.ok_or_else(|| bevyhow!("no `{}` record", self.ip_control_token))
-	}
-
-	/// Switch the power through IP Control.
-	pub async fn set_power(
-		&self,
-		entity: &AsyncEntity,
-		power: TvPower,
-	) -> Result<TvPower> {
-		let token = self.token(entity).await?;
-		self.ip_control()?.set_power(&token, power).await
 	}
 }

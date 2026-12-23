@@ -37,6 +37,11 @@ impl Plugin for LinuxPlugin {
 			.register_type::<TvInfo>()
 			.register_type::<TvPair>()
 			.register_type::<TvPowerOn>()
-			.register_type::<TvPowerOff>();
+			.register_type::<TvPowerOff>()
+			.register_type::<TvVolume>()
+			.register_type::<TvInput>()
+			.register_type::<TvPicture>()
+			.register_type::<TvPress>()
+			.register_type::<TvOpen>();
 	}
 }
