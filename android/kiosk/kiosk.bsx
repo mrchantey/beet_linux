@@ -6,10 +6,11 @@ AGP, GeckoView and both closures, is pinned by `gradle/verification-metadata.xml
 beside this file. The entry slots the board's verbs beneath it, so `kiosk-build`,
 `kiosk-proxy` and `provision` resolve it by ancestry.
 
-The signing key and the proxy password are records of the entry's secrets
-document, never files here: `KIOSK_SIGNING_KEY`, a base64 PKCS#8 RSA key whose
-certificate is `signing.pem`, and `KIOSK_PROXY_PASSWORD`, the password of the
-user `kiosk` in the realm `proxy`, the box's.
+The signing key and the proxy password are records of a secrets document,
+never files here: `KIOSK_SIGNING_KEY`, a base64 PKCS#8 RSA key whose
+certificate is `signing.pem`, this repository's entry's, and
+`KIOSK_PROXY_PASSWORD`, the password of the user `kiosk` in the realm `proxy`,
+the box's, its operator's entry's.
 -->
 <KioskApk signing_key="KIOSK_SIGNING_KEY" proxy_password="KIOSK_PROXY_PASSWORD" proxy_username="kiosk" proxy_realm="proxy">
 	<!-- debian:trixie-slim, the userspace's base and snapshot -->

@@ -24,7 +24,7 @@ runs no loader of ours, so nothing of ours boots below Android, see README.md.
 	disabled_packages=["net.frameo.frame", "com.DeviceTest"]
 	uninstalled_packages=["com.incar.update", "com.wesbos.homehq"]>
 	<!-- the one network the frame joins, the proxy box's, its SSID and
-	     passphrase records of `secrets.toml` -->
+	     passphrase records of its operator's entry's secrets document -->
 	<BoxNetwork ssid="BOX_AP_SSID" password="BOX_AP_PASSWORD" host="192.168.4.1"/>
 	<slot/>
 </StockAndroid>

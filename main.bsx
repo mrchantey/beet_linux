@@ -19,10 +19,13 @@ only with `--execute`, `setup` prints the reviewed root setup for the operator
 to run, and `serve` fills its TFTP root and follows the boot. The pidgeot verbs
 sit within the kiosk APK's declaration, `android/kiosk/kiosk.bsx`:
 `kiosk-build` builds and signs it in its pinned container, printing the command
-with `--dry-run`, and `kiosk-proxy` serves beet's forward proxy on this machine
-to the kiosk over `adb reverse`, mapping and restarting only with `--execute`.
-The kiosk's signing key and proxy password are records of this directory's
-sealed `secrets.toml`, which `<Secrets/>` loads and `secrets/..` manages.
+with `--dry-run`. The kiosk's signing key is a record of this directory's sealed
+`secrets.toml`, which `<Secrets/>` loads and `secrets/..` manages. A frame's own
+credentials, the box's network and the kiosk's proxy password, are its
+operator's, sealed beside their own entry, which depends on this package and
+slots `provision` and `kiosk-proxy` under the same two documents: `kiosk-proxy`
+serves beet's forward proxy on this machine to the kiosk over `adb reverse`,
+mapping and restarting only with `--execute`.
 
     just cli --help
     just cli virt/manifest           # the QEMU virt build, dry run
@@ -30,10 +33,7 @@ sealed `secrets.toml`, which `<Secrets/>` loads and `secrets/..` manages.
     just cli virt/vm                 # boot it offline in QEMU
     just cli virt/test               # its acceptance tests
     just cli pidgeot/inspect         # read the frame's stock Android over USB ADB
-    just cli pidgeot/provision --url=<page>   # restore its declared HOME, packages and the box's network alone, open a page, dry run
     just cli pidgeot/kiosk-build --twice     # the kiosk APK, built twice and compared
-    just cli pidgeot/provision --apk=out/kiosk/kiosk.apk --url=<page> --proxy=192.168.4.1:8342   # install it, dry run
-    just cli pidgeot/kiosk-proxy --execute   # serve the kiosk a proxy on this machine over adb reverse
     just cli pidgeot/usb-stage --until=Maskrom --timeout=30
     just cli rpi3/inspect            # the adapter, the netboot unit and the card, read only
     just cli rpi3/netboot-card       # write bootcode.bin to the card, dry run
@@ -57,10 +57,8 @@ sealed `secrets.toml`, which `<Secrets/>` loads and `secrets/..` manages.
 		<Instance document="boards/pidgeot/board.bsx">
 			<Instance document="android/kiosk/kiosk.bsx">
 				<Inspect/>
-				<Provision/>
 				<UsbStageCheck/>
 				<KioskBuild/>
-				<KioskProxy/>
 			</Instance>
 		</Instance>
 	</Route>
