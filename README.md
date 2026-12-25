@@ -8,7 +8,7 @@ A board profile describes what boots on the hardware. An image combines that pro
 
 - `virt`, a QEMU guest, the shared userspace's test bed.
 - [Pidgeot](boards/pidgeot/README.md), a Rockchip RK3326S photo frame whose BootROM runs no loader of ours, kept on its stock Android with the [kiosk APK](android/kiosk/README.md) as HOME.
-- [rpi3](boards/rpi3/README.md), a Raspberry Pi 3 Model B booted over Ethernet from the host, its card holding `bootcode.bin` alone.
+- [rpi3](boards/rpi3/README.md), a Raspberry Pi 3 Model B booted over Ethernet from the host into RAM, its card holding `bootcode.bin` alone.
 
 ## Development
 

@@ -2,10 +2,18 @@
 A Raspberry Pi 3 Model B on a BCM2837, booted over Ethernet from the host:
 its card holds bootcode.bin alone, and the firmware and everything after it
 come from the host's DHCP and TFTP on a USB Ethernet adapter cabled to the
-Pi alone. The only place its pins live; its config.txt, root setup and
-netboot unit are beside this file, described in README.md.
+Pi alone. The only place its pins live; its config.txt, kernel and
+Buildroot fragments, root setup and netboot unit are beside this file,
+described in README.md.
 -->
-<Board name="rpi3" platform="linux-arm64" boot="RpiNetboot" ram_mib=1024 console="ttyS1">
+<Board name="rpi3" platform="linux-arm64" boot="RpiNetboot" ram_mib=1024 console="ttyS1" data_device="tmpfs">
+	<!-- mainline, the kernel the virt board boots, its hash in Buildroot's
+	     linux/linux.hash -->
+	<ImageSource role="Kernel"
+		url="https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.117.tar.xz"
+		rev="6.12.117"
+		sha256="74e99aa5e60e242e0a165fed8cb2ea0d054bf7a401f01861d403d75733456613"
+		license="GPL-2.0-only"/>
 	<!-- Raspberry Pi's firmware, the `stable` branch as of 2026-12-17, each
 	     file a blob at that commit -->
 	<ImageSource role="BootCode"
@@ -23,8 +31,9 @@ netboot unit are beside this file, described in README.md.
 		rev="12eeaa12865869b07db760f4bbb7507ec6f1976c"
 		sha256="b2d19b8c300b5a4ddbd0fcff3a0f7de61a171046269d8724e74f616058417d4b"
 		license="LicenseRef-raspberrypi-firmware: Broadcom's redistributable binary, for Raspberry Pi devices only"/>
-	<!-- the host on the adapter, a private /24 leasing the Pi .100 to .199 -->
-	<NetbootHost tftp_root="/srv/tftp/rpi3" address="10.53.14.1">
+	<!-- the host on the adapter, a private /24 leasing the Pi's firmware .100
+	     to .199, and the address its kernel command line then gives it -->
+	<NetbootHost tftp_root="/srv/tftp/rpi3" address="10.53.14.1" board_address="10.53.14.2">
 		<slot/>
 	</NetbootHost>
 </Board>

@@ -1,0 +1,13 @@
+[Unit]
+# the kernel holds no other network, so every address is the link to the host
+Description=Answer the host with this boot's build
+# a boot with no such interface, ie in QEMU, has no host to answer
+ConditionPathExists=/sys/class/net/eth0
+
+[Socket]
+ListenStream=7341
+Accept=yes
+MaxConnections=4
+
+[Install]
+WantedBy=sockets.target

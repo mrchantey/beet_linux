@@ -1,0 +1,19 @@
+#!/bin/bash
+# Waits for startup to finish, then prints diagnostics, a journal excerpt and
+# `BEET_READY <build>` or `BEET_FAILED <build> ..`.
+set -uo pipefail
+. /etc/beet-build
+state=$(systemctl is-system-running --wait)
+beet-diag
+failed=$(systemctl list-units --failed --plain --no-legend | awk '{print $1}')
+echo BEET_JOURNAL_BEGIN
+for unit in $failed; do
+	journalctl -b -u "$unit" -n 20 --no-pager -o short-monotonic
+done
+journalctl -b -p warning -n 30 --no-pager -o short-monotonic
+echo BEET_JOURNAL_END
+if [ "$state" = running ]; then
+	echo "BEET_READY $BEET_BUILD"
+else
+	echo "BEET_FAILED $BEET_BUILD state=$state units=$(echo $failed)"
+fi

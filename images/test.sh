@@ -1,7 +1,8 @@
 #!/bin/bash
 # Acceptance tests for a built board image, run by `just cli <board>/test` after
 # `just cli <board>/build`, which pass every pin from the board's declaration. Every board refuses
-# wrong pins and inputs before assembly, and a QEMU board's image boots to readiness.
+# wrong pins and inputs before assembly, and its image boots to readiness in QEMU. A netboot board's
+# audit also refuses each forbidden variant, and a rebuild reproduces everything it serves.
 #
 #   images/test.sh <board>
 set -uo pipefail
@@ -14,6 +15,13 @@ images=$objdir/images
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failed=0
+
+ensure_container
+# a command in the build container, read only but for the board's output
+in_container() {
+	podman run --rm --network none --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp \
+		-v "$repo:$repo:ro" -v "$objdir:$objdir" -w "$repo" "$container_image" "$@"
+}
 
 # pass when the command's exit code and output match: expect <name> <code> <pattern..> -- <command..>
 expect() {
@@ -54,7 +62,25 @@ QemuDirect)
 	expect "repeated runs leave the base images unchanged" 0 -- \
 		test "$base_before" = "$(cd "$images" && sha256sum rootfs.ext4 Image)"
 	;;
+RpiNetboot)
+	expect "the audit refuses every forbidden variant" 0 \
+		'ok: refuses a NAT module' 'ok: refuses a card driver' 'ok: refuses forwarding turned on' \
+		'ok: refuses a root login with no password' 'ok: refuses an unmarked build' -- \
+		in_container "$repo/boards/$board/audit.sh" "$objdir" --self-test
+
+	expect "the outputs match the hashes the build recorded" 0 -- \
+		sh -c "cd '$images' && sha256sum --quiet -c '$objdir/images.sha256'"
+
+	expect "the emulated board boots from RAM and reports its build ready" 0 \
+		"^ *[0-9.]+s BEET_READY $(cat "$images/beet-build")" 'diag data tmpfs' 'diag forwarding 0' \
+		'diag secrets present' 'diag failed 0' -- \
+		"$repo/images/vm.sh" "$board"
+	;;
 esac
+
+# the version is Buildroot's alone, no commit of this repository, so any checkout builds one image
+expect "the image is named by Buildroot's release alone" 0 "^VERSION=$BUILDROOT_VERSION\$" -- \
+	cat "$objdir/target/usr/lib/os-release"
 
 zero=0000000000000000000000000000000000000000000000000000000000000000
 
@@ -76,6 +102,17 @@ cp "$download" "$tmp/"
 printf 'corrupt' >>"$tmp/$(basename "$download")"
 expect "a corrupted download fails its package hash" 2 'ERROR: .*has wrong sha256 hash' -- \
 	"$src/support/download/check-hash" "$tmp/$(basename "$download")" "$(basename "$download")" "$src/package/bash/bash.hash"
+
+# a rebuild of the kernel and every image from scratch reproduces the recorded hashes
+if [ "$BEET_BOOT" = RpiNetboot ]; then
+	recorded=$(cat "$objdir/images.sha256")
+	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$repo/out/dl" \
+		-v "$repo:$repo" -w "$objdir" "$container_image" make -s linux-dirclean >/dev/null
+	expect "a rebuild of the kernel and userspace image succeeds" 0 "built $board" -- \
+		"$repo/images/build.sh" "$board"
+	expect "the rebuild matches the first build's hashes" 0 -- \
+		test "$recorded" = "$(cat "$objdir/images.sha256")"
+fi
 
 echo "$failed failed"
 [ "$failed" = 0 ]

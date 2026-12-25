@@ -9,7 +9,7 @@ use std::net::Ipv4Addr;
 /// Authored around the board's verbs, which resolve it by ancestry:
 ///
 /// ```bsx
-/// <NetbootHost tftp_root="/srv/tftp/rpi3" address="10.53.14.1">
+/// <NetbootHost tftp_root="/srv/tftp/rpi3" address="10.53.14.1" board_address="10.53.14.2">
 /// 	<slot/>
 /// </NetbootHost>
 /// ```
@@ -20,8 +20,11 @@ pub struct NetbootHost {
 	/// their home, which the sandboxed dnsmasq cannot read.
 	pub tftp_root: SmolStr,
 	/// The host's private IPv4 address on the adapter, on a `/24` whose
-	/// `.100` to `.199` the board leases from.
+	/// `.100` to `.199` the board's firmware leases from.
 	pub address: SmolStr,
+	/// The address the board's own kernel takes on that `/24`, given on its
+	/// command line, so this host knows where to reach it.
+	pub board_address: SmolStr,
 }
 
 impl NetbootHost {
@@ -62,14 +65,22 @@ impl NetbootHost {
 			.try_join("netboot-setup.sh")
 	}
 
-	/// Refuses an address that is not a private IPv4 host below `.100`, or
-	/// a TFTP root that is relative or under `/home`.
+	/// Refuses either address if it is not a private IPv4 host below `.100`,
+	/// the two if they are one or off a shared `/24`, or a TFTP root that is
+	/// relative or under `/home`.
 	pub fn validate(&self) -> Result<()> {
-		let address = self.ipv4()?;
-		if !address.is_private() || !(1..100).contains(&address.octets()[3]) {
+		let (host, board) = (self.ipv4()?, self.board_ipv4()?);
+		for address in [host, board] {
+			if !address.is_private() || !(1..100).contains(&address.octets()[3])
+			{
+				bevybail!(
+					"netboot address `{address}` is not a private IPv4 host from .1 to .99"
+				);
+			}
+		}
+		if host == board || host.octets()[..3] != board.octets()[..3] {
 			bevybail!(
-				"netboot address `{}` is not a private IPv4 host from .1 to .99",
-				self.address
+				"the board's address `{board}` is not another host on the /24 of `{host}`"
 			);
 		}
 		if !self.tftp_root.starts_with('/')
@@ -90,12 +101,17 @@ impl NetbootHost {
 		(Ipv4Addr::new(a, b, c, 100), Ipv4Addr::new(a, b, c, 199)).xok()
 	}
 
-	fn ipv4(&self) -> Result<Ipv4Addr> {
-		self.address.parse::<Ipv4Addr>().map_err(|_| {
-			bevyhow!(
-				"netboot address `{}` is not an IPv4 address",
-				self.address
-			)
+	/// This host's address on the adapter.
+	pub fn ipv4(&self) -> Result<Ipv4Addr> { Self::parse_ipv4(&self.address) }
+
+	/// The board's address once its own kernel runs.
+	pub fn board_ipv4(&self) -> Result<Ipv4Addr> {
+		Self::parse_ipv4(&self.board_address)
+	}
+
+	fn parse_ipv4(address: &str) -> Result<Ipv4Addr> {
+		address.parse::<Ipv4Addr>().map_err(|_| {
+			bevyhow!("netboot address `{address}` is not an IPv4 address")
 		})
 	}
 
@@ -184,6 +200,7 @@ mod test {
 		NetbootHost {
 			tftp_root: tftp_root.into(),
 			address: address.into(),
+			board_address: "10.53.14.2".into(),
 		}
 	}
 
@@ -205,6 +222,20 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("outside /home");
+	}
+
+	#[beet::test]
+	fn refuses_a_board_off_the_hosts_link() {
+		for board_address in ["10.53.14.1", "10.53.15.2"] {
+			NetbootHost {
+				board_address: board_address.into(),
+				..host("10.53.14.1", "/srv/tftp/rpi3")
+			}
+			.validate()
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("not another host");
+		}
 	}
 
 	#[beet::test]

@@ -8,10 +8,11 @@ pub enum ImageScript {
 	/// `images/build.sh`, the board's image built rootless in the pinned
 	/// container.
 	Build,
-	/// `images/vm.sh`, the image booted in QEMU with readiness markers.
+	/// `images/vm.sh`, the image booted in QEMU with readiness markers, on
+	/// the machine nearest the board.
 	Vm,
 	/// `images/test.sh`, the acceptance tests against a built image: its
-	/// pins and audits, and for a QEMU board its boot.
+	/// pins and audits, and its boot in QEMU.
 	Test,
 	/// `android/kiosk/build.sh`, the kiosk APK built and signed rootless in
 	/// its pinned container.
@@ -28,19 +29,6 @@ impl ImageScript {
 			Self::KioskApk => "android/kiosk/build.sh",
 		}
 	}
-
-	/// Refuses booting an image the board's boot method cannot run in QEMU.
-	fn check(&self, board: &Board) -> Result<()> {
-		if *self == Self::Vm && board.boot != BootMethod::QemuDirect {
-			bevybail!(
-				"board `{}` boots by {:?}, which `{}` cannot boot",
-				board.name,
-				board.boot,
-				self.path()
-			);
-		}
-		Ok(())
-	}
 }
 
 /// One run of an [`ImageScript`]: the script, its arguments and the
@@ -56,13 +44,12 @@ pub struct ImageRun {
 
 impl ImageRun {
 	/// The run of `script` for `manifest`'s board, refusing an unpinned
-	/// board or a script its boot method cannot run.
+	/// board.
 	pub fn new(
 		manifest: &BoardManifest,
 		script: ImageScript,
 		extra_args: impl IntoIterator<Item = SmolStr>,
 	) -> Result<Self> {
-		script.check(manifest.board())?;
 		Self {
 			script,
 			args: std::iter::once(manifest.board().name.clone())
@@ -234,8 +221,8 @@ pub async fn BootImage(
 }
 
 /// Runs the acceptance tests against the board's built image: refused pins
-/// and inputs, then for a QEMU board readiness, a broken service, a missing
-/// marker and an unchanged base.
+/// and inputs, its readiness in QEMU, and as its boot method asks a broken
+/// service, its audits or a reproducing rebuild.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
@@ -273,23 +260,15 @@ mod test {
 
 	#[beet::test]
 	fn refuses_an_unbuildable_run() {
-		// a netboot board cannot boot in QEMU, whatever its pins
-		ImageRun::new(
-			&manifest(BootMethod::RpiNetboot).unwrap(),
-			ImageScript::Vm,
-			[],
-		)
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("cannot boot");
-		ImageRun::new(
-			&virt(sources(BootMethod::QemuDirect)).unwrap(),
-			ImageScript::Build,
-			[],
-		)
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("unpinned inputs");
+		for manifest in [
+			virt(sources(BootMethod::QemuDirect)),
+			manifest(BootMethod::RpiNetboot),
+		] {
+			ImageRun::new(&manifest.unwrap(), ImageScript::Build, [])
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("unpinned inputs");
+		}
 	}
 
 	#[beet::test]

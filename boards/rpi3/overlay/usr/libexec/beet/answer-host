@@ -1,0 +1,17 @@
+#!/bin/bash
+# Answers the host that serves this board's boot, over the socket on stdin and
+# stdout. The host sends the build it serves: the same build gets this boot's
+# report, ending in its marker, and any other gets `BEET_STALE <build>` and a
+# reboot, which fetches the build served.
+set -uo pipefail
+. /etc/beet-build
+served=
+read -r -t 5 served || true
+if [[ ! $served =~ ^[0-9a-f]{12}$ ]]; then
+	echo "BEET_REFUSED expected a build marker"
+elif [ "$served" != "$BEET_BUILD" ]; then
+	echo "BEET_STALE $BEET_BUILD"
+	systemctl reboot --no-block
+else
+	exec /usr/libexec/beet/report
+fi

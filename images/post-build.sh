@@ -12,18 +12,23 @@ if [ -d "$board_dir/overlay" ]; then
 	rsync -a "$board_dir/overlay/" "$target/"
 fi
 
-# the writable data partition, formatted by systemd-makefs when blank
+# the writable data mount: a partition formatted by systemd-makefs when blank, or RAM
 mkdir -p "$target/data"
 sed -i '\| /data |d' "$target/etc/fstab"
-echo "$BEET_DATA_DEVICE /data ext4 defaults,nosuid,nodev,x-systemd.makefs,x-systemd.device-timeout=10s 0 2" >>"$target/etc/fstab"
+if [ "$BEET_DATA_DEVICE" = tmpfs ]; then
+	echo "tmpfs /data tmpfs defaults,nosuid,nodev,mode=0755 0 0" >>"$target/etc/fstab"
+else
+	echo "$BEET_DATA_DEVICE /data ext4 defaults,nosuid,nodev,x-systemd.makefs,x-systemd.device-timeout=10s 0 2" >>"$target/etc/fstab"
+fi
 
-# enable every beet unit installed into multi-user.target, after Buildroot's preset-all
-wants="$target/usr/lib/systemd/system/multi-user.target.wants"
-mkdir -p "$wants"
-for unit in "$target"/usr/lib/systemd/system/beet-*.service; do
-	if grep -q '^WantedBy=multi-user.target' "$unit"; then
-		ln -sf "../$(basename "$unit")" "$wants/$(basename "$unit")"
-	fi
+# enable every beet unit in the target it installs into, after Buildroot's preset-all
+units="$target/usr/lib/systemd/system"
+for unit in "$units"/beet-*.service "$units"/beet-*.socket; do
+	[ -f "$unit" ] || continue
+	wanted_by=$(sed -n 's/^WantedBy=//p' "$unit")
+	[ -n "$wanted_by" ] || continue
+	mkdir -p "$units/$wanted_by.wants"
+	ln -sf "../$(basename "$unit")" "$units/$wanted_by.wants/$(basename "$unit")"
 done
 
 # build marker, the content hash images/build.sh computed over the configuration and every image input

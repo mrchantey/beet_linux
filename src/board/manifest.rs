@@ -232,12 +232,9 @@ impl BoardManifest {
 		let images = board
 			.images_dir()
 			.map_or_else(|err| err.to_string(), |dir| dir.to_string());
-		if boot.outputs().is_empty() {
-			out.push_str("  none, the board boots its pinned inputs alone\n");
-		}
 		for (name, about) in boot.outputs() {
 			out.push_str(&format!(
-				"  {:<45}{about}\n",
+				"  {:<50}{about}\n",
 				format!("{images}/{name}")
 			));
 		}
@@ -377,7 +374,7 @@ pub(super) mod test {
 			.xpect_contains("BootCode");
 		rpi3.xpect_contains("Userspace")
 			.xpect_contains("BootCode")
-			.xpect_contains("none, the board boots its pinned inputs alone")
+			.xpect_contains("images/rootfs.cpio.gz")
 			.xpect_contains("bootcode.bin once to the card");
 	}
 

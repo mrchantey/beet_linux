@@ -4,7 +4,7 @@
 #
 #   images/build.sh <board> [make targets]
 #
-# exit 2: unknown board or a missing pin, 3: an input failed its pin, 4: a fragment symbol did not survive kconfig
+# exit 2: unknown board or a missing pin, 3: an input failed its pin, 4: a fragment or kernel symbol did not survive kconfig
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 board=${1:?usage: images/build.sh <board> [make targets]}
@@ -59,8 +59,11 @@ printf 'sha256  %s  %s\n' "$BEET_KERNEL_SHA256" "$kernel" >"$pins/linux/linux.ha
 
 ensure_container
 # the board pins and marker reach the post-build script through make's environment
+# Buildroot names its version by the git repository around it, which would put this one's commit
+# in the toolchain, the kernel and os-release, so git looks no higher than Buildroot's own source
 in_container() {
 	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$out/dl" \
+		-e "GIT_CEILING_DIRECTORIES=$out/src" \
 		-e BEET_BOARD -e BEET_DATA_DEVICE -e BEET_BUILD -v "$repo:$repo" -w "$src" "$container_image" "$@"
 }
 
@@ -98,9 +101,27 @@ export BEET_BUILD
 
 # every download checked against its hash before anything builds
 in_container make -s O="$objdir" source
+# Buildroot does not rebuild a kernel whose configuration file changed
+kernel_config=$repo/boards/$board/linux.config
+if [ -f "$kernel_config" ] && ! cmp -s "$kernel_config" "$objdir/linux.config"; then
+	in_container make -s O="$objdir" linux-dirclean
+	cp "$kernel_config" "$objdir/linux.config"
+fi
 in_container make O="$objdir" "$@"
 
-# record what was resolved, fetched and produced
+# as for Buildroot's own symbols, every one a board's kernel config asks for survived
+if [ -f "$kernel_config" ]; then
+	while IFS= read -r line; do
+		if [[ $line =~ ^CONFIG_ ]] && ! grep -Fxq -- "$line" "$objdir/build/linux-custom/.config"; then
+			echo "kernel symbol not in .config: $line" >&2
+			missing=1
+		fi
+	done <"$kernel_config"
+	[ "$missing" = 0 ] || exit 4
+fi
+
+# record what was resolved, fetched and produced, the marker beside the images it names
+echo "$BEET_BUILD" >"$objdir/images/beet-build"
 in_container make -s O="$objdir" show-info >"$objdir/show-info.json"
 {
 	for role in BUILDROOT BEET_KERNEL; do

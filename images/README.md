@@ -1,6 +1,6 @@
 # Images
 
-A Buildroot external tree that builds every board's image from the same shared userspace. The board directories under `boards/` add only what differs: CPU, kernel, storage and board overlay.
+A Buildroot external tree that builds every board's image from the same shared userspace. The board directories under `boards/` add only what differs: CPU, kernel, root filesystem format, storage and board overlay.
 
 Every pin is declared once, in BSX: the Buildroot release and the build container in `images/userspace.bsx`, a board's kernel and firmware in `boards/<board>/board.bsx`. The scripts hold none of their own. The board's route reads the declaration and passes the pins as the environment, refusing a board with an unpinned input before anything runs, and a script run without them refuses too.
 
@@ -15,6 +15,7 @@ flowchart TD
     Config[boards/board: buildroot.config, overlay] --> Build
     Build --> Images[out/buildroot/board/images]
     Images --> VM[images/vm.sh: QEMU boot with readiness markers]
+    Images --> Serve[just cli rpi3/serve: netboot of the Pi]
 ```
 
 ## Commands
@@ -31,12 +32,12 @@ The first build compiles the glibc toolchain and takes the better part of an hou
 
 ## The shared userspace
 
-- **Init.** systemd 256 on glibc, with a read-only ext4 root and `/var` a tmpfs populated from a factory. Networking daemons are off.
-- **Data.** The board's data partition, the board's `data_device`, is mounted at `/data` and formatted by `systemd-makefs` when blank.
+- **Init.** systemd 256 on glibc, with a read-only root, an ext4 disk or an initramfs by the board, and `/var` a tmpfs populated from a factory. Networking daemons are off.
+- **Data.** The board's `data_device` is mounted at `/data`: a partition formatted by `systemd-makefs` when blank, or `tmpfs` to hold it in RAM.
 - **Accounts.** `beet` is the non-root service account. Root has no login, and the getty generator is masked so no console offers one. Recovery is `systemd.debug_shell` on the kernel command line, which only whoever boots the image controls.
 - **Secrets.** `beet-secrets.service` generates the installation identity in `/data/secrets` on first boot. Nothing shared is baked into the image.
-- **Diagnostics.** `beet-diag` prints the build, root and data mounts, secret presence, network interfaces, memory and failed units, never a secret or unique identifier. `beet-ready.service` waits for startup to finish, then prints the diagnostics, a journal excerpt and `BEET_READY <build>` or `BEET_FAILED <build> ..` on the console. It powers off when `beet.smoke` is on the kernel command line.
-- **Build marker.** `/etc/beet-build` holds the board and a content hash of the configuration and every file under `images/` and the board directory. `build.sh` computes it once and passes it to the post-build script as `BEET_BUILD`.
+- **Diagnostics.** `beet-diag` prints the build, root and data mounts, secret presence, network interfaces, forwarding, memory and failed units, never a secret or unique identifier. `/usr/libexec/beet/report` waits for startup to finish, then prints the diagnostics, a journal excerpt and `BEET_READY <build>` or `BEET_FAILED <build> ..`, which `beet-ready.service` puts on the console. It powers off when `beet.smoke` is on the kernel command line.
+- **Build marker.** `/etc/beet-build` holds the board and a content hash of the configuration and every file under `images/` and the board directory. `build.sh` computes it once, passes it to the post-build script as `BEET_BUILD` and writes it to `images/beet-build`.
 
 ## VM exit codes
 
@@ -48,4 +49,4 @@ The first build compiles the glibc toolchain and takes the better part of an hou
 | 5 | QEMU stopped before a marker, ie a kernel panic |
 | 6 | a marker, but no clean power off |
 
-Each boot writes its full serial log to `out/vm/`. The root boots from a throwaway qcow2 overlay and `/data` from a blank disk, so the built images are never written.
+A board boots on the QEMU machine nearest it, `virt` its own and `rpi3` the emulated `raspi3b`, whose Ethernet QEMU does not emulate. Each boot writes its full serial log to `out/vm/`. A root disk boots from a throwaway qcow2 overlay and `/data` from a blank disk, so the built images are never written.

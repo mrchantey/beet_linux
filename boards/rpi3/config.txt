@@ -1,6 +1,16 @@
-# The VideoCore firmware's configuration, served over TFTP by rpi3/serve.
-# 64-bit kernel, the mini UART on GPIO 14 and 15 for the console, and the
-# firmware's own boot log on it from the second stage.
+# The VideoCore firmware's configuration, served over TFTP by rpi3/serve: the
+# 64-bit kernel, its device tree and the userspace unpacked into RAM, each by
+# the name the build gives it, and the command line in cmdline.txt.
 arm_64bit=1
+kernel=Image
+device_tree=bcm2837-rpi-3-b.dtb
+initramfs rootfs.cpio.gz followkernel
+
+# the mini UART on GPIO 14 and 15 for the console, and the firmware's own boot
+# log on it from the second stage
 enable_uart=1
 uart_2ndstage=1
+
+# the SoC's watchdog runs from before the kernel, so one that hangs before it
+# takes the watchdog over is reset, and asks the host again
+kernel_watchdog_timeout=60

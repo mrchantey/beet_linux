@@ -27,8 +27,9 @@ pub struct Board {
 	pub ram_mib: u32,
 	/// The kernel console, ie `ttyAMA0`.
 	pub console: SmolStr,
-	/// The block device the writable `/data` partition is mounted from, ie
-	/// `/dev/vdb`. A board without one cannot be built.
+	/// What the writable `/data` is mounted from: a block device, ie
+	/// `/dev/vdb`, or `tmpfs` to hold it in RAM, gone with each boot. A board
+	/// without one cannot be built.
 	#[reflect(default)]
 	pub data_device: Option<SmolStr>,
 }
@@ -202,6 +203,7 @@ impl BootMethod {
 			Self::QemuDirect => &[SourceRole::Userspace, SourceRole::Kernel],
 			Self::RpiNetboot => &[
 				SourceRole::Userspace,
+				SourceRole::Kernel,
 				SourceRole::BootCode,
 				SourceRole::GpuFirmware,
 				SourceRole::GpuFixup,
@@ -217,8 +219,16 @@ impl BootMethod {
 				("Image", "the kernel QEMU loads directly"),
 				("rootfs.ext4", "the shared userspace, mounted read only"),
 			],
-			// served beside the pinned firmware and the board's config.txt
-			Self::RpiNetboot => &[],
+			// served beside the pinned firmware and the board's command line
+			Self::RpiNetboot => &[
+				(
+					"config.txt",
+					"the firmware's configuration, naming the rest",
+				),
+				("Image", "the kernel"),
+				("bcm2837-rpi-3-b.dtb", "the kernel's device tree"),
+				("rootfs.cpio.gz", "the shared userspace, unpacked into RAM"),
+			],
 		}
 	}
 
@@ -233,6 +243,8 @@ impl BootMethod {
 				"every input hash verified before it is written or served",
 				"the card takes bootcode.bin alone, refused on a fixed disk, several partitions or any other file",
 				"DHCP and TFTP on the adapter alone, with no router, DNS or forwarding",
+				"the kernel holds no storage, radio, bridge or NAT driver, and nothing turns forwarding on",
+				"a boot is proven by the build marker it answers the host with",
 			],
 		}
 	}

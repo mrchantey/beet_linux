@@ -16,7 +16,8 @@ and `test` run the scripts under `images/` with every pin passed from the
 board, refusing a board with an unpinned input, and print the command instead
 with `--dry-run`. A netboot board's `netboot-card` writes its card's one file
 only with `--execute`, `setup` prints the reviewed root setup for the operator
-to run, and `serve` fills its TFTP root and follows the boot. The pidgeot verbs
+to run, and `serve` fills its TFTP root, follows the boot and passes only once
+the board answers with the build served. The pidgeot verbs
 sit within the kiosk APK's declaration, `android/kiosk/kiosk.bsx`:
 `kiosk-build` builds and signs it in its pinned container, printing the command
 with `--dry-run`. The kiosk's signing key is a record of this directory's sealed
@@ -38,7 +39,9 @@ mapping and restarting only with `--execute`.
     just cli rpi3/inspect            # the adapter, the netboot unit and the card, read only
     just cli rpi3/netboot-card       # write bootcode.bin to the card, dry run
     just cli rpi3/setup              # print the one-time root setup for the adapter
-    just cli rpi3/serve              # fill the TFTP root and follow the boot
+    just cli rpi3/build              # build its kernel, device tree and userspace
+    just cli rpi3/test               # audit the build and reproduce it
+    just cli rpi3/serve              # fill the TFTP root, follow the boot and prove its build
 -->
 <!-- the package an operator's own entry depends on, by path while checked out
      beside it (`<Dependency path="../beet_linux"/>`), to declare their units
@@ -66,6 +69,9 @@ mapping and restarting only with `--execute`.
 		<Route path="rpi3">
 			<Instance document="boards/rpi3/board.bsx">
 				<Route path="manifest" {Manifest}/>
+				<Route path="build" {BuildImage}/>
+				<Route path="vm" {BootImage}/>
+				<Route path="test" {TestImage}/>
 				<Route path="inspect" {NetbootInspect}/>
 				<Route path="netboot-card" {NetbootCard}/>
 				<Route path="setup" {NetbootSetup}/>

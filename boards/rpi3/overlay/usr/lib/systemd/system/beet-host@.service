@@ -1,0 +1,12 @@
+[Unit]
+Description=Answer the host with this boot's build
+# a host that hangs up early is no failure of the boot
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=-/usr/libexec/beet/answer-host
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+Environment=SYSTEMD_COLORS=0
+TimeoutStopSec=5

@@ -42,6 +42,8 @@ beet = { path = "../beet", default-features = false, features = [
 	# `kiosk-proxy`, beet's forward proxy on this machine for the kiosk
 	"proxy",
 	"byte_stream",
+	# a netboot board's kernel log, sent to this host by netconsole
+	"udp",
 ] }
 # sha256 of pinned sources, netboot files and the box network's SSID, beet's
 # version

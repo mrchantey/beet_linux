@@ -8,6 +8,7 @@ echo "diag root $(awk '$2=="/" {split($4, opts, ","); mode=opts[1]} END {print m
 echo "diag data $(awk '$2=="/data" {print $3}' /proc/mounts)"
 echo "diag secrets $([ -s /data/secrets/identity ] && echo present || echo absent)"
 echo "diag network $(ls /sys/class/net | grep -v '^lo$' | tr '\n' ' ')"
+echo "diag forwarding $(cat /proc/sys/net/ipv4/ip_forward)"
 echo "diag memory $(awk '/MemAvailable/ {print $2 " kB available"}' /proc/meminfo)"
 echo "diag journal_errors $(journalctl -b -p err -q --no-pager | wc -l)"
 echo "diag failed $(systemctl list-units --failed --plain --no-legend | wc -l)"

@@ -7,7 +7,8 @@ flowchart TD
     rom[BootROM] -->|first FAT partition| bc[bootcode.bin, the card's one file]
     bc -->|DHCP, then TFTP over the adapter| host[dnsmasq on the adapter alone]
     host -->|start.elf, fixup.dat, config.txt| gpu[VideoCore firmware]
-    gpu --> next[the kernel, once a build serves one]
+    gpu -->|Image, device tree, rootfs.cpio.gz, cmdline.txt| linux[mainline kernel, userspace in RAM]
+    linux -->|its kernel log and its build marker| host
 ```
 
 ## Files
@@ -15,7 +16,12 @@ flowchart TD
 | File | What it is |
 | --- | --- |
 | `board.bsx` | the board, its pinned firmware and its `NetbootHost`: the host's address on the adapter and the TFTP root |
-| `config.txt` | the firmware's configuration, served over TFTP: 64-bit, the mini UART console and the firmware's own boot log on it |
+| `config.txt` | the firmware's configuration, served over TFTP: the kernel, device tree and userspace by name, the mini UART console and the watchdog |
+| `buildroot.config` | the board's Buildroot fragment over the shared userspace: CPU, kernel, device tree and an initramfs |
+| `linux.config` | the mainline kernel's configuration, with no storage, radio, bridge or NAT driver |
+| `overlay/` | the board's userspace: the kernel log sent to the host, the answer to it and the watchdog |
+| `audit.sh` | the audit every build passes before it can be served |
+| `post-image.sh` | runs the audit, then puts `config.txt` beside the images |
 | `netboot-setup.sh` | the one-time root setup, reviewed, printed by `rpi3/setup` for the operator to run with sudo |
 | `beet-rpi3-netboot.service` | the dnsmasq unit `netboot-setup.sh` installs from this template |
 
@@ -26,10 +32,29 @@ just cli rpi3/inspect                 # the adapter, the netboot unit and the ca
 just cli rpi3/netboot-card            # name the card and the one write, dry run
 just cli rpi3/netboot-card --execute  # write bootcode.bin and read it back by hash
 just cli rpi3/setup                   # print the root setup for the adapter found
-just cli rpi3/serve                   # fill the TFTP root, then print each file the Pi asks for
+just cli rpi3/build                   # the kernel, device tree and userspace, audited
+just cli rpi3/vm                      # boot them in QEMU's emulated Pi, with no Ethernet
+just cli rpi3/test                    # the audit's self-test, the emulated boot and a reproducing rebuild
+just cli rpi3/serve                   # fill the TFTP root, follow the boot and prove its build
 ```
 
-`netboot-card` refuses a fixed disk, a card with more or fewer than one FAT partition, and a card holding anything but a `bootcode.bin`. Its write is the only one the card takes. `serve` prints each lease and each TFTP request as the boot's progress, redacting the Pi's serial, the folder its firmware asks for first, and MAC addresses.
+`netboot-card` refuses a fixed disk, a card with more or fewer than one FAT partition, and a card holding anything but a `bootcode.bin`. Its write is the only one the card takes. `serve` prints each lease, each TFTP request and the kernel's log as the boot's progress, redacting the Pi's serial, the folder its firmware asks for first, and MAC addresses.
+
+## Proving a build
+
+`serve` passes only once the Pi answers with the marker of the build served, the content hash `/etc/beet-build` holds. The host asks, sending its marker to the Pi on port 7341:
+
+| Answer | Meaning |
+| --- | --- |
+| a report ending `BEET_READY <build>` | the build served, started clean |
+| a report ending `BEET_FAILED <build> ..` | the build served, with its failed units and their journal |
+| `BEET_STALE <build>` | another build, which reboots to fetch the one served |
+
+So a new build is one `rpi3/build` and one `rpi3/serve`, with no hand on the board. A hang resets by the SoC's watchdog, started by the firmware before the kernel and kept by systemd, and a panic reboots after 10 s.
+
+The kernel's log reaches the mini UART from its first line, and the host by netconsole. netconsole starts once the Ethernet is up and replays everything before it, so a boot that dies before then is read on the UART alone.
+
+The host opens both conversations, sending the Pi a datagram a second that its log answers, so the firewall needs no rule for either.
 
 ## The host
 
@@ -40,6 +65,7 @@ The root setup takes the least the loop needs, and nothing after it runs as root
 - **DHCP and TFTP.** dnsmasq runs as its own user under a systemd sandbox, enabled to start only while the adapter is plugged in. It answers on the adapter alone, with DNS off and no router or DNS server offered, and reads the TFTP root without writing it.
 - **The firewall.** When ufw is active, DHCP and TFTP are allowed in on the adapter alone.
 - **The TFTP root.** Owned by the operator and outside their home, which the sandboxed dnsmasq cannot read. `serve` writes it as the operator, and follows dnsmasq through the journal, which `wheel` reads.
+- **The Pi's address.** Its firmware leases one by DHCP. Its kernel takes `board_address` from the command line `serve` writes, with no gateway.
 - **Forwarding.** The setup refuses to run while IPv4 forwarding is on and never turns it on, so the Pi reaches the host and nothing else.
 
 `sudo boards/rpi3/netboot-setup.sh remove` undoes everything but the TFTP root, the adapter taking its port's name when next plugged in.

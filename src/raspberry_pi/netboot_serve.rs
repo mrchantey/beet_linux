@@ -1,11 +1,14 @@
 use crate::prelude::*;
 use beet::exports::futures_lite::AsyncBufReadExt;
+use beet::exports::futures_lite::future;
 use beet::exports::futures_lite::io::BufReader;
 use beet::prelude::*;
 
-/// Fills the board's TFTP root with what its netboot serves, then follows
-/// dnsmasq's log, printing each lease and each file the board asks for:
-/// the boot's progress with no serial console.
+/// Fills the board's TFTP root with its last build and follows the boot
+/// until the board answers with that build, printing each lease, each file
+/// its firmware asks for and its kernel's log: the boot's progress with no
+/// serial console. A board already running another build is rebooted into
+/// this one, and a timeout with no answer is refused.
 ///
 /// The TFTP root takes exactly the [`NetbootSet`]: every other file is
 /// removed, and a folder is refused rather than removed. The board's serial,
@@ -14,7 +17,8 @@ use beet::prelude::*;
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn NetbootServe(
-	/// Seconds to follow the boot, defaults to following until interrupted.
+	/// Seconds to wait for the build's answer, defaults to waiting until
+	/// interrupted.
 	#[param]
 	timeout: Option<u64>,
 	cx: ActionContext<RequestParts>,
@@ -22,7 +26,9 @@ pub async fn NetbootServe(
 	let manifest = BoardManifest::of(&cx.caller).await?;
 	let host = NetbootHost::of(&cx.caller).await?;
 	let board = manifest.board();
-	let staged = NetbootSet::plan(&manifest)?
+	let build = BuildMarker::of(board)?;
+	let link = NetbootLink::new(&host)?;
+	let staged = NetbootSet::plan(&manifest, &link)?
 		.stage(std::path::Path::new(host.tftp_root.as_str()))
 		.await?;
 	cross_log!("{staged}");
@@ -34,13 +40,28 @@ pub async fn NetbootServe(
 			board.name
 		);
 	}
-	NetbootTrace::new(host.tftp_root.clone())
-		.follow(&unit, timeout.map(Duration::from_secs))
-		.await
+	info!("waiting for build {build}, power the board on if it is off");
+	let trace = NetbootTrace::new(host.tftp_root.clone());
+	// neither log ends by itself but by failing, so the proof ends the boot
+	let boot = future::or(link.prove(&build), async {
+		future::or(trace.follow(&unit), link.follow_log())
+			.await
+			.and_then(|_| {
+				bevybail!("the boot's log ended before its build answered")
+			})
+	});
+	match timeout {
+		Some(secs) => async_ext::timeout(Duration::from_secs(secs), boot)
+			.await
+			.map_err(|_| {
+				bevyhow!("no board answered with build {build} within {secs}s")
+			})?,
+		None => boot.await,
+	}
 }
 
 /// The files a netboot board's TFTP root holds: its pinned firmware, its
-/// `config.txt` and the last build's outputs.
+/// kernel command line and the last build's outputs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NetbootSet {
 	files: Vec<NetbootFile>,
@@ -60,8 +81,10 @@ pub struct NetbootFile {
 pub enum NetbootOrigin {
 	/// A pinned input, fetched and verified.
 	Source(ImageSource),
-	/// A file in the repository, ie `boards/rpi3/config.txt`.
-	Repo(WsPath),
+	/// An output of the last build, ie `out/buildroot/rpi3/images/Image`.
+	Build(WsPath),
+	/// Text composed from the board's declaration, ie its command line.
+	Text(String),
 }
 
 impl NetbootSet {
@@ -72,9 +95,9 @@ impl NetbootSet {
 		SourceRole::GpuFixup,
 	];
 
-	/// The set `manifest`'s board serves, refusing a board that pins none
-	/// of its firmware.
-	pub fn plan(manifest: &BoardManifest) -> Result<Self> {
+	/// The set `manifest`'s board serves over `link`, refusing a board that
+	/// pins none of its firmware.
+	pub fn plan(manifest: &BoardManifest, link: &NetbootLink) -> Result<Self> {
 		let board = manifest.board();
 		let mut files = Vec::new();
 		for role in Self::FIRMWARE {
@@ -86,16 +109,15 @@ impl NetbootSet {
 				origin: NetbootOrigin::Source(source.clone()),
 			});
 		}
-		let board_dir = WsPath::new("boards")?.try_join(&board.name)?;
 		files.push(NetbootFile {
-			name: "config.txt".into(),
-			origin: NetbootOrigin::Repo(board_dir.try_join("config.txt")?),
+			name: "cmdline.txt".into(),
+			origin: NetbootOrigin::Text(link.command_line(board)),
 		});
 		let images = board.images_dir()?;
 		for (name, _) in board.boot.outputs() {
 			files.push(NetbootFile {
 				name: (*name).into(),
-				origin: NetbootOrigin::Repo(images.try_join(name)?),
+				origin: NetbootOrigin::Build(images.try_join(name)?),
 			});
 		}
 		Self { files }.xok()
@@ -112,14 +134,23 @@ impl NetbootSet {
 		// 1. resolve every file before touching the root
 		let mut resolved = Vec::new();
 		for file in &self.files {
-			let path = match &file.origin {
-				NetbootOrigin::Source(source) => source.fetch().await?,
-				NetbootOrigin::Repo(path) => path.into_abs(),
+			let bytes = match &file.origin {
+				NetbootOrigin::Source(source) => {
+					fs_ext::read(source.fetch().await?)?
+				}
+				NetbootOrigin::Build(path) => {
+					let path = path.into_abs();
+					if !fs_ext::exists(&path)? {
+						bevybail!(
+							"{} serves {path}, which does not exist",
+							file.name
+						);
+					}
+					fs_ext::read(&path)?
+				}
+				NetbootOrigin::Text(text) => text.clone().into_bytes(),
 			};
-			if !fs_ext::exists(&path)? {
-				bevybail!("{} serves {path}, which does not exist", file.name);
-			}
-			resolved.push((file.name.clone(), path));
+			resolved.push((file.name.clone(), bytes));
 		}
 		if !fs_ext::is_dir(root) {
 			bevybail!(
@@ -139,13 +170,13 @@ impl NetbootSet {
 				fs_ext::remove(&entry)?;
 			}
 		}
-		// 3. copy each file, listing it
+		// 3. write each file, listing it
 		let mut listing = format!("serving {}\n", root.display());
-		for (name, path) in resolved {
+		for (name, bytes) in resolved {
 			let target = root.join(name.as_str());
-			fs_ext::copy(&path, &target)?;
+			fs_ext::write(&target, &bytes)?;
 			listing.push_str(&format!(
-				"  {name:<14} sha256 {}\n",
+				"  {name:<20} sha256 {}\n",
 				digest_ext::hex_file::<sha2::Sha256>(&target)?
 			));
 		}
@@ -165,37 +196,19 @@ impl NetbootTrace {
 	pub fn new(root: impl Into<SmolStr>) -> Self { Self { root: root.into() } }
 
 	/// Follows `unit`'s journal from now, printing each trace line as it
-	/// comes, until `timeout` or the journal ends.
-	pub async fn follow(
-		&self,
-		unit: &str,
-		timeout: Option<Duration>,
-	) -> Result<String> {
+	/// comes, until dropped or the journal ends.
+	pub async fn follow(&self, unit: &str) -> Result<()> {
 		let mut child = Self::journal(unit).spawn_piped()?;
 		let stdout = child
 			.take_stdout()
 			.ok_or_else(|| bevyhow!("journalctl has no stdout"))?;
-		info!("following {unit}, power the board on");
-		let mut count = 0;
-		let read = async {
-			let mut lines = BufReader::new(stdout).lines();
-			while let Some(line) = lines.next().await {
-				if let Some(trace) = self.line(&line?) {
-					cross_log!("{trace}");
-					count += 1;
-				}
+		let mut lines = BufReader::new(stdout).lines();
+		while let Some(line) = lines.next().await {
+			if let Some(trace) = self.line(&line?) {
+				cross_log!("{trace}");
 			}
-			Ok::<_, BevyError>(())
-		};
-		match timeout {
-			Some(limit) => {
-				// the limit ending the trace is its normal end
-				async_ext::timeout(limit, read).await.ok().transpose()?;
-			}
-			None => read.await?,
 		}
-		child.kill()?;
-		format!("{count} boot events\n").xok()
+		Ok(())
 	}
 
 	/// `unit`'s journal from now on, each entry its message alone.
@@ -240,12 +253,7 @@ impl NetbootTrace {
 				.into();
 		}
 		if line.contains("error") || line.contains("failed") {
-			return line
-				.split_whitespace()
-				.map(|word| if is_mac(word) { "<mac>" } else { word })
-				.collect::<Vec<_>>()
-				.join(" ")
-				.into();
+			return super::netboot_link::redact(line).into();
 		}
 		None
 	}
@@ -314,6 +322,7 @@ mod test {
 					rev: "2025.02.20".into(),
 					..firmware(SourceRole::Userspace, "")
 				},
+				firmware(SourceRole::Kernel, "linux.tar.xz"),
 				firmware(SourceRole::BootCode, "bootcode.bin"),
 				firmware(SourceRole::GpuFirmware, "start.elf"),
 				firmware(SourceRole::GpuFixup, "fixup.dat"),
@@ -325,19 +334,28 @@ mod test {
 	#[beet::test]
 	fn serves_the_builds_file_list() {
 		let manifest = manifest();
-		NetbootSet::plan(&manifest).unwrap().names().xpect_eq(
-			["bootcode.bin", "start.elf", "fixup.dat", "config.txt"]
-				.into_iter()
-				.chain(
-					manifest
-						.board()
-						.boot
-						.outputs()
-						.iter()
-						.map(|(name, _)| *name),
-				)
-				.collect::<Vec<_>>(),
-		);
+		let link = NetbootLink::new(&NetbootHost {
+			tftp_root: "/srv/tftp/rpi3".into(),
+			address: "10.53.14.1".into(),
+			board_address: "10.53.14.2".into(),
+		})
+		.unwrap();
+		NetbootSet::plan(&manifest, &link)
+			.unwrap()
+			.names()
+			.xpect_eq(
+				["bootcode.bin", "start.elf", "fixup.dat", "cmdline.txt"]
+					.into_iter()
+					.chain(
+						manifest
+							.board()
+							.boot
+							.outputs()
+							.iter()
+							.map(|(name, _)| *name),
+					)
+					.collect::<Vec<_>>(),
+			);
 	}
 
 	#[beet::test]
