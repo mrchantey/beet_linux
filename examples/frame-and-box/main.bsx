@@ -1,0 +1,48 @@
+<!--
+# A frame and its box
+
+A Frameo photo frame, beet_linux's Pidgeot, shows one page in its kiosk, and
+beet_esp's proxy box is its only way to the internet: the box tunnels to the
+hosts the frame declares and refuses every other. `units.bsx` declares both,
+for this entry and an operator's own, which depends on this package and
+includes it beside their secrets.
+
+Every write is a dry run printing its plan unless given `--execute` (or the
+verb's `execute` form), so a checkout runs each verb as soon as its records
+are sealed. The records, sealed beside the entry (`secrets.toml`):
+
+    just cli --entry=examples/frame-and-box/main.bsx secrets/set WIFI_SSID --role=env_var
+    just cli --entry=examples/frame-and-box/main.bsx secrets/set WIFI_PASSWORD --role=env_var
+    just cli --entry=examples/frame-and-box/main.bsx secrets/set BOX_AP_SSID --role=env_var --value=beet-box
+    just cli --entry=examples/frame-and-box/main.bsx secrets/set BOX_AP_PASSWORD --role=env_var --generate
+    just cli --entry=examples/frame-and-box/main.bsx secrets/set BOX_PROXY_PASSWORD --role=env_var --generate
+
+`WIFI_SSID` and `WIFI_PASSWORD` are the home network the box joins, the
+`BOX_AP_` pair the network it serves and the frame joins, and
+`BOX_PROXY_PASSWORD` the password of the user `kiosk` in the realm `proxy`,
+which the box admits and the kiosk answers with. Then, from beet_linux:
+
+    just cli --entry=examples/frame-and-box/main.bsx box/secrets            # the box's settings, its hosts the frame's, dry run
+    just cli --entry=examples/frame-and-box/main.bsx box/secrets/execute    # ..and write them
+    just cli --entry=examples/frame-and-box/main.bsx frame/inspect
+    just cli --entry=examples/frame-and-box/main.bsx frame/provision --apk=out/kiosk/kiosk.apk --url=https://beetmania.beet.org --proxy=192.168.4.1:8342   # dry run
+    just cli --entry=examples/frame-and-box/main.bsx frame/kiosk-proxy --execute
+
+The box's firmware is beet_esp's to build and flash (`beet box/flash/execute`),
+the kiosk's beet_linux's (`just cli pidgeot/kiosk-build`).
+-->
+<Package name="frame-and-box" version="0.1.0">
+	<Export path="units.bsx"/>
+	<Dependency alias="beet-linux" path="../.."/>
+	<Dependency alias="beet-esp" path="../../../beet_esp"/>
+	<Dependency alias="beetmania" path="../../../beet/examples/beetmania"/>
+</Package>
+<CliServer {CallOnReady}>
+<Router {(RequestLogger, HelpHandler)}>
+	<!-- beet_linux's binary, which registers the device types -->
+	<RequireCfg cfg="feature:cli"/>
+	<Secrets/>
+	<Route path="secrets"><SecretsRoutes/></Route>
+	<Instance document="units.bsx"/>
+</Router>
+</CliServer>

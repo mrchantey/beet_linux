@@ -11,7 +11,7 @@ use beet::prelude::*;
 /// `gradle/verification-metadata.xml`.
 ///
 /// ```bsx
-/// <KioskApk signing_key="KIOSK_SIGNING_KEY" proxy_password="KIOSK_PROXY_PASSWORD" proxy_username="kiosk" proxy_realm="proxy">
+/// <KioskApk signing_key="KIOSK_SIGNING_KEY" proxy_password="BOX_PROXY_PASSWORD" proxy_username="kiosk" proxy_realm="proxy">
 /// 	<ImageSource role="Gradle" url="https://services.gradle.org/distributions/gradle-9.9.4-bin.zip" rev="9.9.4" sha256="b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b" license="Apache-2.0"/>
 /// 	<slot/>
 /// </KioskApk>

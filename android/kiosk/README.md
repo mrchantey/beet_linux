@@ -19,7 +19,7 @@ Nothing is built in. Provisioning starts `KioskActivity` with the page, the prox
 
 HOME is the alias `com.android.launcher3.Home`, not `KioskActivity` itself. Pidgeot's framework keeps the boot animation on screen until an activity whose component name holds `net.frameo.frame`, `com.housebrain.album`, `com.android.launcher3` or `com.zeasn.frame` draws, so a HOME under any other name stays hidden behind it. When it draws, the same framework code also turns on auto-rotation.
 
-The credential is the `kiosk` user's in the `proxy` realm, the password the record `KIOSK_PROXY_PASSWORD` of the operator's secrets document, the same value as the box's `BOX_PROXY_PASSWORD` in beet_esp.
+The credential is the `kiosk` user's in the `proxy` realm, the password the record `BOX_PROXY_PASSWORD` of the operator's secrets document, the one the box's settings are written from.
 
 ## The build
 

@@ -9,10 +9,17 @@ beside this file. The entry slots the board's verbs beneath it, so `kiosk-build`
 The signing key and the proxy password are records of a secrets document,
 never files here: `KIOSK_SIGNING_KEY`, a base64 PKCS#8 RSA key whose
 certificate is `signing.pem`, this repository's entry's, and
-`KIOSK_PROXY_PASSWORD`, the password of the user `kiosk` in the realm `proxy`,
+`BOX_PROXY_PASSWORD`, the password of the user `kiosk` in the realm `proxy`,
 the box's, its operator's entry's.
+
+The kiosk declares the hosts its GeckoView reaches beyond the page it shows,
+read off the frame on 2026-12-21: Mozilla's Remote Settings, which it polls
+for certificate revocations, intermediates and security blocklists, its
+attachments, among them CRLite's revocation filters, and the certificate chain
+Remote Settings' signatures are checked against. An entry slots the page's
+own declaration beneath it, so the frame reaches the union.
 -->
-<KioskApk signing_key="KIOSK_SIGNING_KEY" proxy_password="KIOSK_PROXY_PASSWORD" proxy_username="kiosk" proxy_realm="proxy">
+<KioskApk signing_key="KIOSK_SIGNING_KEY" proxy_password="BOX_PROXY_PASSWORD" proxy_username="kiosk" proxy_realm="proxy" {AllowedHosts{hosts:["firefox.settings.services.mozilla.com", "firefox-settings-attachments.cdn.mozilla.net", "content-signature-2.cdn.mozilla.net"]}}>
 	<!-- debian:trixie-slim, the userspace's base and snapshot -->
 	<BuildContainer
 		image="docker.io/library/debian"

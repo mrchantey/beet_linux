@@ -1,0 +1,24 @@
+<!--
+A Pidgeot frame showing beetmania in its kiosk, and the proxy box it reaches
+the internet through. The frame declares what it reaches: the kiosk's own
+hosts, and beetmania's, which the site's package exports. The box's settings
+act on the frame, so the box allows exactly that union and refuses every
+other host. An entry includes this beneath its router with a secrets document
+holding the frame's and the box's records (`main.bsx`).
+-->
+<!-- the frame, beet_linux's Pidgeot running its kiosk -->
+<Route path="frame">
+	<Instance bx:ref="frame" document="beet-linux/boards/pidgeot/board.bsx">
+		<Instance document="beet-linux/android/kiosk/kiosk.bsx">
+			<!-- the page the kiosk shows, its hosts the site's own -->
+			<Instance document="beetmania/hosts.bsx"/>
+			<Route path="inspect" {Inspect}/>
+			<Route path="provision" {Provision}/>
+			<Route path="kiosk-proxy" {KioskProxy}/>
+		</Instance>
+	</Instance>
+</Route>
+<!-- the box, beet_esp's proxy box, its hosts what the frame reaches -->
+<Route path="box" {ActionOf($entity:frame)}>
+	<Instance document="beet-esp/box.bsx"/>
+</Route>
