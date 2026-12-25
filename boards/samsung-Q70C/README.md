@@ -63,6 +63,48 @@ The TV either shows a box's output or runs a guest web app. Both keep it on a se
 
 As a panel, a Linux box on HDMI runs the beet runtime and the TV only shows it. With **Start with Smart Hub Home** off the TV powers on to its last input. Naming that input `PC` with **Input Signal Plus** on gives 4:4:4 chroma, and Game Mode gives low lag. A Raspberry Pi 4 or 5 sends CEC itself (`cec-ctl`), while an Intel box needs a USB CEC adapter. A Pi tops out at 4K60. The source banner cannot be hidden on a consumer set.
 
-As a kiosk, a packaged `.wgt` loads its page from the box, installed in developer mode (`apps2samsung-cli` needs no Tizen Studio). Tizen 7 TVs take only a Samsung certificate, an author certificate under `Samsung Author CA Class` (valid to 2030-02) and a distributor certificate bound to the TV's DUID under `VD DEVELOPER Public CA Class` (valid to 2029-12), issued once by Samsung's signing service against a Samsung account. The 2027-01-01 expiry of the `Tizen Developers CA` is the signage route's, not this one. Its web engine is Chromium M94. A hosted app, one only redirecting to a page, loses every Tizen API. Home always returns to Smart Hub, **Autorun Last App** is unconfirmed for a sideload, and a firmware update or factory reset removes developer mode and the app.
+As a kiosk it shows a page full screen with no box attached, as [below](#kiosk).
 
 Updates have installed with auto update off, so only a segment with no route out keeps the firmware as it is. Before isolating it, turn off **Viewing Information Services** (ACR, which also fingerprints HDMI input) and **Interest-Based Advertising**, and set the clock by hand. Never change the service menu's region, model or panel settings, which have bricked sets.
+
+## Kiosk
+
+The kiosk is a packaged Tizen web app of ours, [`tizen/kiosk`](../../tizen/kiosk/kiosk.bsx): a full screen frame over whatever url it is given, which it remembers through a restart and an update, so the page changes with no reinstall. It owns the Tizen APIs on the page's behalf. The page hears it as messages: `{ kiosk: "engine", .. }` once loaded, what the web engine supports, and `{ kiosk: "key", key, code, down }` for each remote key, ie `ArrowUp`, `Enter`, `Back`, `ColorF0Red` or `5`. A page that cannot be reached is named on screen and tried again until it answers.
+
+On Tizen 9.0 the engine is Chromium 120, with WebAssembly threads and SIMD. Neither the shell nor a page served over plain http is cross-origin isolated, so the page has no `SharedArrayBuffer`.
+
+The TV runs only a package signed by an author and by a distributor certified for that one TV, both issued by Samsung against a Samsung account. The packing, the signing, the requests and the install are all this crate's, with no Tizen Studio. The operator's entry slots the verbs within its `<TizenTv>`, `power-on` among them:
+
+```html
+<Dependency alias="beet-linux" path="../beet_linux"/>
+..
+<TizenTv address="192.168.1.20" ..>
+	<Instance document="beet-linux/tizen/kiosk/kiosk.bsx">
+		<Route path="power-on" {TvPowerOn}/>
+		<Route path="kiosk-cert" {TizenKioskCert}/>
+		<Route path="kiosk-build" {TizenKioskBuild}/>
+		<Route path="kiosk-install" {TizenKioskInstall}/>
+		<Route path="kiosk-launch" {TizenKioskLaunch}/>
+	</Instance>
+</TizenTv>
+```
+
+| Verb | Does |
+| --- | --- |
+| `kiosk-cert` | has Samsung certify a new author and distributor, sealed as `TIZEN_AUTHOR` and `TIZEN_DISTRIBUTOR`, `--dry-run` printing the requests. An author already sealed is kept |
+| `kiosk-build` | packs and signs `out/tizen/kiosk.wgt`, `--twice` proving it reproducible |
+| `kiosk-install` | builds and installs over sdb, only with `--execute`, a higher `version` over the last |
+| `kiosk-launch --url=..` | shows a page, without `--url` the last one |
+| `power-on` | wakes the TV and brings the kiosk to the front, whatever was last shown |
+
+A fresh TV, or one a factory reset or firmware update took developer mode from:
+
+1. On the TV open **Apps**, then **App Settings** at its end where there is one, type `12345`, turn **Developer mode** on with this machine's address as the host PC IP, then switch the TV off at the wall and on again. `tv/info` then reads `developer   on, for this host`, and any other state makes the kiosk's verbs refuse with these steps.
+2. `tv/kiosk-cert`, signing in to Samsung in a browser when asked. The certificate names the id sdb answers, not the device info's `duid`, and a factory reset may change it, so run it again then.
+3. `tv/kiosk-install --execute`, then `tv/kiosk-launch --url=..`.
+
+From standby the TV shows its last app by itself, the kiosk included, and `power-on` brings the kiosk forward from anything else. Switched on at the wall it shows its last input instead, so run `kiosk-launch` or `power-on` then.
+
+The TV takes one app command at a time and queues ours behind its own updates, which it starts on waking from a long standby. The verbs wait for that, ten minutes or more, and say so.
+
+The TV takes an update only from the author of the version installed, so losing `TIZEN_AUTHOR` means removing the kiosk by hand first. Samsung's author authority runs to 2040-06 and its public distributor one to 2029-06, and the certificates it issues last a year.

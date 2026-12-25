@@ -1,9 +1,9 @@
 use crate::prelude::*;
 use beet::prelude::*;
 
-/// Reads the TV: its model and OS from the device info and, where paired,
-/// its power from IP Control and, while on, its input, volume, mute,
-/// picture and sound modes. Changes nothing.
+/// Reads the TV: its model, OS and developer mode from the device info and,
+/// where paired, its power from IP Control and, while on, its input, volume,
+/// mute, picture and sound modes. Changes nothing.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
@@ -15,6 +15,13 @@ pub async fn TvInfo(cx: ActionContext<RequestParts>) -> Result<String> {
 		field_text(&device, "modelName"),
 		field_text(&device, "OS"),
 	);
+	out.push_str(&match TizenTv::developer_host(&device) {
+		None => "developer   off\n".to_string(),
+		Some(host) if host == tv.local_address()? => {
+			format!("developer   on, for this host, {host}\n")
+		}
+		Some(host) => format!("developer   on, for another host, {host}\n"),
+	});
 	if tv.ip_control_key.is_none() {
 		out.push_str("power       unknown, IP Control unpaired\n");
 		return out.xok();
@@ -78,12 +85,28 @@ pub async fn TvPair(cx: ActionContext<RequestParts>) -> Result<String> {
 	format!("{}\n", token.expose()).xok()
 }
 
-/// Turns the TV on from standby through IP Control.
+/// Turns the TV on from standby through IP Control. Slotted within a
+/// [`TizenKiosk`] it then brings the kiosk to the front, which the TV does by
+/// itself only where the kiosk was the last thing shown.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TvPowerOn(cx: ActionContext<RequestParts>) -> Result<String> {
-	set_power(&cx.caller, TvPower::On).await
+	/// How long a waking TV may refuse sdb.
+	const WAKING: Duration = Duration::from_secs(45);
+	let power = set_power(&cx.caller, TvPower::On).await?;
+	let Ok(kiosk) = TizenKiosk::of(&cx.caller).await else {
+		return power.xok();
+	};
+	let tv = TizenTv::of(&cx.caller).await?;
+	let woken = Instant::now();
+	while let Err(error) = kiosk.open(&tv).await {
+		if woken.elapsed() > WAKING {
+			return Err(error);
+		}
+		time_ext::sleep_secs(2).await;
+	}
+	format!("{power}launched {}\n", kiosk.application()).xok()
 }
 
 /// Puts the TV into standby through IP Control, its network still up.

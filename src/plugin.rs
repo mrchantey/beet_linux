@@ -46,6 +46,11 @@ impl Plugin for LinuxPlugin {
 			.register_type::<TvInput>()
 			.register_type::<TvPicture>()
 			.register_type::<TvPress>()
-			.register_type::<TvOpen>();
+			.register_type::<TvOpen>()
+			.register_type::<TizenKiosk>()
+			.register_type::<TizenKioskBuild>()
+			.register_type::<TizenKioskInstall>()
+			.register_type::<TizenKioskLaunch>()
+			.register_type::<TizenKioskCert>();
 	}
 }

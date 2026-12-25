@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="https://github.com/mrchantey/beet_linux" version="{{version}}" viewmodes="maximized">
+	<access origin="*" subdomains="true"/>
+	<tizen:application id="{{application}}" package="{{package}}" required_version="{{required_version}}"/>
+	<content src="index.html"/>
+	<feature name="http://tizen.org/feature/screen.size.normal.1080.1080"/>
+	<icon src="icon.png"/>
+	<name>{{name}}</name>
+{{privileges}}
+	<tizen:profile name="tv-samsung"/>
+	<tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

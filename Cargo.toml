@@ -21,9 +21,6 @@ cli = [
 	"beet/markdown",
 	"beet/style",
 	"beet/template",
-	# `<Secrets/>` and `secrets/..`: an entry's sealed records, ie the kiosk's
-	# signing key or a device's token
-	"beet/vault",
 ]
 
 [dependencies]
@@ -39,6 +36,9 @@ beet = { path = "../beet", default-features = false, features = [
 	# ImageSource::fetch, the pinned files a route writes or serves itself
 	"ureq",
 	"rustls-tls",
+	# `<Secrets/>`, `secrets/..` and `kiosk-cert`: an entry's sealed records, ie
+	# the kiosk's signing key or a device's token
+	"vault",
 	# `kiosk-proxy`, beet's forward proxy on this machine for the kiosk
 	"proxy",
 	"byte_stream",
@@ -48,6 +48,17 @@ beet = { path = "../beet", default-features = false, features = [
 # sha256 of pinned sources, netboot files and the box network's SSID, beet's
 # version
 sha2 = { version = "0.11", default-features = false }
+# the digests, signatures and certificates a signature document holds, beet's
+# version
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+# a Tizen package's signing keys and its RSA-SHA512 signatures, the only
+# algorithm Samsung's signing service certifies for a TV
+rsa = { version = "0.10.0-rc.18", default-features = false, features = ["encoding", "sha2"] }
+# the certificate requests Samsung's signing service answers, and reading the
+# certificates it issues
+x509-cert = { version = "0.3", default-features = false, features = ["builder", "pem", "std"] }
+# a Tizen package is a zip, its files stored uncompressed
+zip = { version = "9", default-features = false }
 
 [dev-dependencies]
 beet = { path = "../beet", default-features = false, features = ["testing"] }

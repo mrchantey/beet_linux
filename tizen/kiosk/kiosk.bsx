@@ -1,0 +1,23 @@
+<!--
+The TV's kiosk, a packaged Tizen web app showing one page full screen, and the
+only place its pins live. The shell beside this file shows the url `kiosk-launch`
+leaves on the TV, so the page changes with no reinstall, and raising `version`
+installs over the last. An operator's entry slots the `kiosk-*` verbs beneath
+it, within its `<TizenTv>`.
+
+The signers are records of that entry's secrets document, never files here:
+`TIZEN_AUTHOR` and `TIZEN_DISTRIBUTOR`, each a PEM bundle of a key and its
+chain, which `kiosk-cert` seals. The TV takes an update only from the author
+of the installed version, so losing `TIZEN_AUTHOR` means removing the kiosk.
+-->
+<TizenKiosk
+	package="BeetKiosk1"
+	app="Kiosk"
+	name="Kiosk"
+	version="1.0.0"
+	required_version="7.0"
+	privileges=["http://tizen.org/privilege/internet", "http://tizen.org/privilege/tv.inputdevice"]
+	author="TIZEN_AUTHOR"
+	distributor="TIZEN_DISTRIBUTOR">
+	<slot/>
+</TizenKiosk>

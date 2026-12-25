@@ -27,7 +27,10 @@ credentials, the box's network and the kiosk's proxy password, are its
 operator's, sealed beside their own entry, which depends on this package and
 slots `provision` and `kiosk-proxy` under the same two documents: `kiosk-proxy`
 serves beet's forward proxy on this machine to the kiosk over `adb reverse`,
-mapping and restarting only with `--execute`.
+mapping and restarting only with `--execute`. The TV is all its operator's, so
+none of its verbs are here: their entry declares the `<TizenTv>` and slots the
+`tv/..` verbs of `boards/samsung-Q70C/README.md` within it, the kiosk's under
+`tizen/kiosk/kiosk.bsx`.
 
     just cli --help
     just cli virt/manifest           # the QEMU virt build, dry run
@@ -48,13 +51,14 @@ mapping and restarting only with `--execute`.
     just cli rpi3/serve              # fill the TFTP root, follow the boot and prove its build
 -->
 <!-- the package an operator's own entry depends on, by path while checked out
-     beside it (`<Dependency path="../beet_linux"/>`), to declare their units
+     beside it (`<Dependency alias="beet-linux" path="../beet_linux"/>`), to declare their units
      over these documents, their credentials sealed beside that entry -->
 <Package name="beet-linux" version="0.1.0">
 	<Export path="boards/"/>
 	<Export path="images/"/>
 	<Export path="android/"/>
 	<Export path="arch/"/>
+	<Export path="tizen/"/>
 </Package>
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>

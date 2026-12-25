@@ -67,6 +67,86 @@ impl TizenTv {
 			})
 	}
 
+	/// The TV's device id, which a certificate for it names. Only sdb answers
+	/// it, the device info's `duid` being another id.
+	pub async fn duid(&self) -> Result<SmolStr> {
+		self.require_developer_mode().await?;
+		let answer = self
+			.sdb()
+			.await?
+			.shell("0 getduid", |out| !out.trim().is_empty())
+			.await?;
+		let duid = answer.trim();
+		if duid.is_empty()
+			|| !duid.chars().all(|letter| letter.is_ascii_alphanumeric())
+		{
+			bevybail!("the TV answered no device id");
+		}
+		SmolStr::from(duid).xok()
+	}
+
+	/// The host the TV's developer mode takes sdb from, `None` while it is
+	/// off.
+	pub fn developer_host(device: &Value) -> Option<&str> {
+		let field = |key| device.get(key).and_then(|value| value.as_str().ok());
+		(field("developerMode") == Some("1"))
+			.then(|| field("developerIP"))
+			.flatten()
+	}
+
+	/// Refuse a TV whose developer mode is off or names another host, with
+	/// the steps that turn it on for this one.
+	pub async fn require_developer_mode(&self) -> Result {
+		let host = self.local_address()?;
+		let device = self.device_info().await?;
+		let found = match Self::developer_host(&device) {
+			Some(named) if named == host => return Ok(()),
+			Some(named) => format!("names `{named}`, not this host"),
+			None => "is off".to_string(),
+		};
+		bevybail!(
+			"the TV's developer mode {found}. On the TV: open Apps, then App Settings at its end where there is one, type 12345, turn Developer mode on with the host PC IP `{host}`, then switch the TV off at the wall and on again"
+		)
+	}
+
+	/// This host's address on the TV's network, no packet sent.
+	pub fn local_address(&self) -> Result<String> {
+		let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
+		socket.connect((self.address.as_str(), Self::DEVICE_INFO_PORT))?;
+		socket.local_addr()?.ip().to_string().xok()
+	}
+
+	/// Connect to the TV's sdb, which only developer mode's host may. The TV
+	/// takes one connection at a time and resets another, one closed the moment
+	/// before included, so it is tried for a while.
+	pub async fn sdb(&self) -> Result<SdbClient<AsyncIoStream>> {
+		const ANSWER: Duration = Duration::from_secs(10);
+		let mut refusal = None;
+		let connecting = async {
+			loop {
+				match self.dial_sdb().await {
+					Ok(sdb) => return sdb,
+					Err(error) => refusal = Some(error),
+				}
+				time_ext::sleep_millis(500).await;
+			}
+		};
+		match async_ext::timeout(ANSWER, connecting).await {
+			Ok(sdb) => sdb.xok(),
+			Err(_) => refusal
+				.unwrap_or_else(|| bevyhow!("the TV's sdb did not answer"))
+				.xerr(),
+		}
+	}
+
+	async fn dial_sdb(&self) -> Result<SdbClient<AsyncIoStream>> {
+		AsyncIoDialer
+			.dial(&self.address, SdbClient::<AsyncIoStream>::PORT)
+			.await?
+			.xmap(SdbClient::connect)
+			.await
+	}
+
 	/// The TV's IP Control, its key pinned and paired with the token its
 	/// record holds, refusing a TV not yet paired.
 	pub async fn ip_control(&self, entity: &AsyncEntity) -> Result<IpControl> {
