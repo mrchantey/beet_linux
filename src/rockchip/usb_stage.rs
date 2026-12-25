@@ -96,7 +96,7 @@ impl UsbStage {
 ///
 /// Only reads the bus: it never reboots the board or sends to a rockusb
 /// device.
-#[action(route = "usb-stage")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn UsbStageCheck(

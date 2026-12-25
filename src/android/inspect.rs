@@ -8,7 +8,7 @@ use beet::prelude::*;
 ///
 /// Every device command is a read: nothing is installed, set, mapped or
 /// rebooted. A mismatch exits non-zero, naming each difference.
-#[action(route = "inspect")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn Inspect(

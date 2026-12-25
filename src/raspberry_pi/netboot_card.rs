@@ -10,7 +10,7 @@ use beet::prelude::*;
 /// fewer than one FAT partition, and a card holding anything but an older
 /// `bootcode.bin`. `--execute` writes, unmounts to flush, and reads the
 /// file back by hash.
-#[action(route = "netboot-card")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn NetbootCard(

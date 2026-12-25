@@ -265,7 +265,7 @@ impl BoardManifest {
 /// Describes the board's image build without fetching, building or writing
 /// anything: its inputs, outputs, checks and risk. A board that cannot be
 /// built as declared is refused.
-#[action(route = "manifest")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn Manifest(cx: ActionContext<RequestParts>) -> Result<String> {

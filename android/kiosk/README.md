@@ -6,7 +6,7 @@ GeckoView showing one page, full screen and HTTPS only, every request through an
 just cli pidgeot/kiosk-build --twice     # build and sign it twice, refusing two that differ
 ```
 
-Installing it and serving it a proxy need the frame's own credentials, so they run from its operator's entry, which depends on this repository's package and slots `<Provision/>` and `<KioskProxy/>` under the board's and this app's documents, ie a route `frame`:
+Installing it and serving it a proxy need the frame's own credentials, so they run from its operator's entry, which depends on this repository's package and mounts `{Provision}` and `{KioskProxy}` as routes under the board's and this app's documents, ie a route `frame`:
 
 ```sh
 just cli --entry=<operator entry> frame/provision --apk=out/kiosk/kiosk.apk --url=<page> --proxy=192.168.4.1:8342   # dry run

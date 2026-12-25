@@ -4,7 +4,7 @@ use beet::prelude::*;
 /// Reads the TV: its model and OS from the device info and, where paired,
 /// its power from IP Control and, while on, its input, volume, mute,
 /// picture and sound modes. Changes nothing.
-#[action(route = "info")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TvInfo(cx: ActionContext<RequestParts>) -> Result<String> {
@@ -52,7 +52,7 @@ pub async fn TvInfo(cx: ActionContext<RequestParts>) -> Result<String> {
 /// `secrets/set`, and logs the key for its `ip_control_key`. A declared key
 /// the TV no longer presents is refused: a reset TV, or another answering.
 /// The TV holds one token, so pairing revokes the last.
-#[action(route = "pair")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TvPair(cx: ActionContext<RequestParts>) -> Result<String> {
@@ -79,7 +79,7 @@ pub async fn TvPair(cx: ActionContext<RequestParts>) -> Result<String> {
 }
 
 /// Turns the TV on from standby through IP Control.
-#[action(route = "power-on")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TvPowerOn(cx: ActionContext<RequestParts>) -> Result<String> {
@@ -87,7 +87,7 @@ pub async fn TvPowerOn(cx: ActionContext<RequestParts>) -> Result<String> {
 }
 
 /// Puts the TV into standby through IP Control, its network still up.
-#[action(route = "power-off")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TvPowerOff(cx: ActionContext<RequestParts>) -> Result<String> {
@@ -97,7 +97,7 @@ pub async fn TvPowerOff(cx: ActionContext<RequestParts>) -> Result<String> {
 /// Sets the volume or the mute, answering each as the TV then reports it.
 /// `info` reads both. The TV refuses either while its sound goes to an
 /// external speaker, `info`'s `speaker`.
-#[action(route = "volume")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TvVolume(
@@ -133,7 +133,7 @@ pub async fn TvVolume(
 }
 
 /// Switches the input, ie to the HDMI port a box drives the panel from.
-#[action(route = "input")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TvInput(
@@ -147,7 +147,7 @@ pub async fn TvInput(
 
 /// Sets the picture mode, ie `--mode=filmmakermode` to turn the TV's
 /// processing off for a box's own output.
-#[action(route = "picture")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TvPicture(
@@ -161,7 +161,7 @@ pub async fn TvPicture(
 
 /// Presses remote keys in the order given, ie
 /// `--key=down --key=down --key=enter`.
-#[action(route = "press")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TvPress(
@@ -181,7 +181,7 @@ pub async fn TvPress(
 }
 
 /// Opens a page in the TV's own browser, nothing installed.
-#[action(route = "open")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TvOpen(

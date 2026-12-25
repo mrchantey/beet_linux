@@ -30,15 +30,15 @@ The unit is its operator's, declared in their own entry with its address and the
 ```html
 <Route path="tv">
 	<TizenTv address="192.168.1.20" ip_control_key="sha256//.." ip_control_token="SAMSUNG_TV_TOKEN">
-		<TvInfo/>
-		<TvPair/>
-		<TvPowerOn/>
-		<TvPowerOff/>
-		<TvVolume/>
-		<TvInput/>
-		<TvPicture/>
-		<TvPress/>
-		<TvOpen/>
+		<Route path="info" {TvInfo}/>
+		<Route path="pair" {TvPair}/>
+		<Route path="power-on" {TvPowerOn}/>
+		<Route path="power-off" {TvPowerOff}/>
+		<Route path="volume" {TvVolume}/>
+		<Route path="input" {TvInput}/>
+		<Route path="picture" {TvPicture}/>
+		<Route path="press" {TvPress}/>
+		<Route path="open" {TvOpen}/>
 	</TizenTv>
 </Route>
 ```

@@ -188,7 +188,7 @@ fn shell_quote(value: &str) -> String {
 /// Builds the board's image rootless in the pinned container, every pin
 /// taken from the board's declaration. A board with an unpinned input is
 /// refused before anything is fetched.
-#[action(route = "build")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn BuildImage(
@@ -205,7 +205,7 @@ pub async fn BuildImage(
 
 /// Boots the board's built image in QEMU with no network, exiting zero on
 /// `BEET_READY` and a clean power off.
-#[action(route = "vm")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn BootImage(
@@ -236,7 +236,7 @@ pub async fn BootImage(
 /// Runs the acceptance tests against the board's built image: refused pins
 /// and inputs, then for a QEMU board readiness, a broken service, a missing
 /// marker and an unchanged base.
-#[action(route = "test")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TestImage(

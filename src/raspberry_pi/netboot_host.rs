@@ -158,7 +158,7 @@ undo:
 /// Prints the board's one-time root setup for its netboot, the reviewed
 /// `netboot-setup.sh`, and the command that runs it for the adapter found.
 /// Never runs it: root stays with the operator.
-#[action(route = "setup")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn NetbootSetup(

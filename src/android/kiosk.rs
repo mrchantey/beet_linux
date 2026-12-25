@@ -240,7 +240,7 @@ impl KioskPins {
 /// the key in the secrets document, every pin taken from its declaration,
 /// into `out/kiosk/kiosk.apk`. A declaration with an unpinned input is
 /// refused before anything is fetched.
-#[action(route = "kiosk-build")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn KioskBuild(
@@ -286,7 +286,7 @@ pub async fn KioskBuild(
 /// the proxy, each tunnel logged as it ends, until `--seconds` pass, then
 /// the mapping removed. The proxy admits the kiosk's credential alone, to
 /// public hosts on `443`. Without `--execute` it only prints each step.
-#[action(route = "kiosk-proxy")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn KioskProxy(

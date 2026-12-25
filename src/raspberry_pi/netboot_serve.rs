@@ -10,7 +10,7 @@ use beet::prelude::*;
 /// The TFTP root takes exactly the [`NetbootSet`]: every other file is
 /// removed, and a folder is refused rather than removed. The board's serial,
 /// the folder its firmware asks for first, and MAC addresses are redacted.
-#[action(route = "serve")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn NetbootServe(

@@ -56,28 +56,28 @@ mapping and restarting only with `--execute`.
 	<Route path="pidgeot">
 		<Instance document="boards/pidgeot/board.bsx">
 			<Instance document="android/kiosk/kiosk.bsx">
-				<Inspect/>
-				<UsbStageCheck/>
-				<KioskBuild/>
+				<Route path="inspect" {Inspect}/>
+				<Route path="usb-stage" {UsbStageCheck}/>
+				<Route path="kiosk-build" {KioskBuild}/>
 			</Instance>
 		</Instance>
 	</Route>
 	<Instance document="images/userspace.bsx">
 		<Route path="rpi3">
 			<Instance document="boards/rpi3/board.bsx">
-				<Manifest/>
-				<NetbootInspect/>
-				<NetbootCard/>
-				<NetbootSetup/>
-				<NetbootServe/>
+				<Route path="manifest" {Manifest}/>
+				<Route path="inspect" {NetbootInspect}/>
+				<Route path="netboot-card" {NetbootCard}/>
+				<Route path="setup" {NetbootSetup}/>
+				<Route path="serve" {NetbootServe}/>
 			</Instance>
 		</Route>
 		<Route path="virt">
 			<Instance document="boards/virt/board.bsx">
-				<Manifest/>
-				<BuildImage/>
-				<BootImage/>
-				<TestImage/>
+				<Route path="manifest" {Manifest}/>
+				<Route path="build" {BuildImage}/>
+				<Route path="vm" {BootImage}/>
+				<Route path="test" {TestImage}/>
 			</Instance>
 		</Route>
 	</Instance>

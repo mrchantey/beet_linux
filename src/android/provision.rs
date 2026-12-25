@@ -19,7 +19,7 @@ use std::path::PathBuf;
 /// a networked board declared offline. Without `--execute` it only prints each
 /// change and its exact `adb` command. With it, it runs them, then must
 /// read back a matching board.
-#[action(route = "provision")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn Provision(

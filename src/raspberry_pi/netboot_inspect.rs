@@ -6,7 +6,7 @@ use beet::prelude::*;
 /// unit and TFTP root, and the candidate card by size, transport and
 /// removable flag with its partitions and files. A card not mounted is
 /// read from a read only mount. A missing piece is reported, not refused.
-#[action(route = "inspect")]
+#[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn NetbootInspect(
