@@ -16,4 +16,4 @@ This repository builds on Beet, which sits beside it at `../beet`. Before workin
 
 - `just cli <args>`: this repo's beet binary, the stock runner plus `LinuxPlugin`, serving `main.bsx`
 - `just test`: the native suite
-- `just fmt`: the pinned nightly format, never `cargo fmt`
+- `just fmt`: the pinned nightly format
