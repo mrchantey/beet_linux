@@ -48,14 +48,14 @@ impl ImagePackage {
 	}
 
 	/// Lays the package and its runtime out, clearing what an earlier build
-	/// laid out: the package's own files, as a compile lists them, and the
-	/// one runtime it declares for the board's platform, built against the
-	/// image's sysroot. A package that does not compile from its own files
+	/// laid out: the package's own files, as a compile lists them, with the
+	/// runtimes its pages run in a browser, and the one runtime it declares
+	/// for the board's platform, built against the image's sysroot. A package that does not compile from its own files
 	/// alone is refused, since the image holds no other.
 	pub async fn lay_out(&self, world: &AsyncWorld) -> Result<String> {
 		let parsers =
 			world.with(|world: &mut World| DocParsers::of(world)).await;
-		// 1. the package's files, and those alone
+		// 1. the package's files and its pages' runtimes, and those alone
 		let runtime = self.lay_out_package(parsers).await?;
 		// 2. the runtime, built elsewhere so it never becomes a package file
 		let build = self.root.join("../runtime");
@@ -93,15 +93,23 @@ impl ImagePackage {
 		.pull(&compiler.space_of(package.name.as_str())?)
 		.await?;
 
-		// from its own files alone, as the image's runtime compiles it
-		Self::compiler(&parsers).compile(&laid_out, &entry).await?;
+		// a page's runtime is a file of the package, which serves it
 		let (_, runtimes) =
 			PackageCompiler::buildable_runtimes(&parsers, &laid_out, &entry)
 				.await?;
+		let (web, native): (Vec<_>, Vec<_>) = runtimes
+			.0
+			.into_iter()
+			.partition(|runtime| runtime.platform.is_web());
+		RuntimeBuild::default()
+			.build(&dir, &ExportRuntimes(web))
+			.await?;
+
+		// from its own files alone, as the image's runtime compiles it
+		Self::compiler(&parsers).compile(&laid_out, &entry).await?;
 		// what each synced at, which nothing in an image reads
 		fs_ext::remove(dir.join(".beet"))?;
-		let mut runtimes = runtimes
-			.0
+		let mut runtimes = native
 			.into_iter()
 			.filter(|runtime| runtime.platform == self.platform);
 		match (runtimes.next(), runtimes.next()) {
@@ -157,11 +165,12 @@ mod test {
 	const ENTRY: &str = r#"<Package name="wall">
 	<Runtime name="beet" platform="linux-arm64" features=["scene"]/>
 	<Runtime name="beet" platform="linux-x64" features=["scene"]/>
+	<Runtime name="beet-thin" platform="thin-web"/>
 </Package>
 <p>hello</p>"#;
 
 	#[beet::test]
-	async fn lays_out_the_package_and_nothing_beside_it() {
+	async fn lays_out_the_package_its_pages_runtime_and_nothing_beside() {
 		let dir = TempDir::new().unwrap();
 		let runtime = lay_out(
 			&dir,
@@ -191,17 +200,18 @@ mod test {
 		files.xpect_eq(vec![
 			"main.bsx".to_string(),
 			"notes/today.md".to_string(),
+			"runtime/beet-thin/thin-web/main.js".to_string(),
 		]);
 	}
 
 	#[beet::test]
 	async fn refuses_a_package_the_image_cannot_run() {
 		let dir = TempDir::new().unwrap();
-		lay_out(&dir, &[("main.bsx", ENTRY)], Platform::Browser)
+		lay_out(&dir, &[("main.bsx", ENTRY)], Platform::MacosArm64)
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("declares no browser runtime");
+			.xpect_contains("declares no macos-arm64 runtime");
 		let twice = ENTRY
 			.replace("linux-x64", "linux-arm64")
 			.replacen("\"beet\"", "\"wall\"", 1);

@@ -1,13 +1,13 @@
-<!-- the one page's shell, wearing the color its last press left -->
-<html lang="en" class=$record:shade="dusk">
+<!-- the one page's shell -->
+<html lang="en">
 	<head>
 		<meta charset="utf-8"/>
 		<title>Beet kiosk</title>
 		<Wasm package="/package" server="dom"/>
 		<style>
-			html { background: #101820; color: #ffffff; font: 32px sans-serif; }
-			html.dawn { background: #206040; }
-			body { margin: 0; height: 100vh; display: grid; place-content: center; text-align: center; }
+			body { margin: 0; color: #ffffff; font: 32px sans-serif; }
+			main { background: #101820; height: 100vh; display: grid; place-content: center; text-align: center; }
+			main.dawn { background: #206040; }
 			button { font: inherit; padding: 0.5em 2em; }
 			.build { font: 16px monospace; white-space: pre; }
 		</style>
