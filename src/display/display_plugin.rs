@@ -9,7 +9,10 @@ pub struct DisplayPlugin;
 
 impl Plugin for DisplayPlugin {
 	fn build(&self, app: &mut App) {
-		app.register_type::<ScreenServer>().register_type::<Seat>();
+		app.register_type::<ScreenServer>()
+			.register_type::<Seat>()
+			.register_type::<ScreenOutput>()
+			.install(SubtreeParams::declare_on::<ScreenServer, ScreenParams>());
 		#[cfg(all(feature = "display", target_os = "linux"))]
 		app.install_types::<(
 			PixelSurfacePlugin,

@@ -25,13 +25,13 @@ DONE = "guest-done"
 class Guest:
     """The guest's console: what is typed and what it shows."""
 
-    def __init__(self, disks: list, boot: Path, log: Path):
+    def __init__(self, disks: list, boot: Path, log: Path, devices: tuple = ()):
         drives = [arg for disk in disks for arg in ("-drive", f"file={disk},if=virtio,format=raw")]
         self.log = open(log, "wb")
         self.shown = b""
         self.process = subprocess.Popen(
             ["qemu-system-x86_64", "-M", "q35", "-accel", "kvm", "-accel", "tcg", "-cpu", "max", "-smp", "4",
-             "-m", "3072", "-nographic", "-no-reboot", "-nic", "none", *drives,
+             "-m", "3072", "-nographic", "-no-reboot", "-nic", "none", *drives, *devices,
              "-kernel", str(boot / "vmlinuz-linux"), "-initrd", str(boot / "initramfs-linux.img"),
              "-append", "root=/dev/vda rw console=ttyS0 quiet systemd.show_status=false"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -217,12 +217,14 @@ def disks(work: Path, older: Path, newer: Path) -> list:
     depends = re.findall(r"^depend = (\S+)$", info, re.M)
     subprocess.run(["pacman", "--root", "/guest", "--cachedir", str(downloads / "depends"), "-Sw", "--noconfirm",
                     "--noprogressbar", "--disable-sandbox", *depends], check=True, stdout=subprocess.DEVNULL)
-    made = []
-    for name, folder, size in (("root", "/guest", "6G"), ("downloads", str(downloads), "2G")):
-        disk = work / f"{name}.ext4"
-        subprocess.run(["mke2fs", "-q", "-t", "ext4", "-L", name, "-d", folder, str(disk), size], check=True)
-        made.append(disk)
-    return made
+    return [filesystem(work, "root", Path("/guest"), "6G"), filesystem(work, "downloads", downloads, "2G")]
+
+
+def filesystem(work: Path, name: str, folder: Path, size: str) -> Path:
+    """a disk holding what `folder` does"""
+    disk = work / f"{name}.ext4"
+    subprocess.run(["mke2fs", "-q", "-t", "ext4", "-L", name, "-d", str(folder), str(disk), size], check=True)
+    return disk
 
 
 if __name__ == "__main__":

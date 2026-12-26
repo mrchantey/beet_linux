@@ -519,8 +519,9 @@ fn boots_as_it_is_selected() {
 	}
 }
 
-/// A client crashing takes its own window alone, whose view says so, and the
-/// focus moves to the window left, still drawn and told of its frames.
+/// A client crashing takes its own window alone, whose view says so and keeps
+/// the focus, so what is still typed at it reaches no other. The window left is
+/// still drawn, told of its frames and typed into once it is focused.
 #[beet::test]
 fn outlives_a_crash() {
 	let (mut desk, red, blue) = two();
@@ -539,17 +540,19 @@ fn outlives_a_crash() {
 		.unwrap()
 		.contains(&View::NO_SUBJECT)
 		.xpect_true();
-	desk.world().get::<Focus>(live).xpect_some();
-	desk.world().get::<Focus>(dead).xpect_none();
+	desk.world().get::<Focus>(dead).xpect_some();
 	blue.see_frame(&mut desk);
+	desk.press(KeyCode::KeyA, Key::Character("a".into()), "a");
+	desk.world().entity_mut(live).insert(Focus);
+	desk.settle();
 	desk.press(KeyCode::KeyB, Key::Character("b".into()), "b");
-	blue.hear(&mut desk, |heard| {
-		heard
-			== &Heard::Key {
-				code: 48,
-				is_pressed: true,
-			}
-	});
+	let key = |code| Heard::Key {
+		code,
+		is_pressed: true,
+	};
+	blue.hear(&mut desk, |heard| heard == &key(48))
+		.contains(&key(30))
+		.xpect_false();
 	blue.order(&mut desk, Order::Fill(GREEN));
 	desk.until("blue turns green", |desk| desk.pixel(125, 5) == [0, 255, 0]);
 	desk.picture().xpect_file_snapshot_as("crashed");
