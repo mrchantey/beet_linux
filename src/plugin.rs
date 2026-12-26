@@ -11,6 +11,9 @@ impl Plugin for LinuxPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<Board>()
 			.register_type::<Userspace>()
+			.register_type::<Image>()
+			.register_type::<Fragment>()
+			.register_type::<GuestDevice>()
 			.register_type::<ImageSource>()
 			.register_type::<BuildContainer>()
 			.register_type::<BuildImage>()

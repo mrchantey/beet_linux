@@ -1,7 +1,7 @@
 <!--
 An ARM64 QEMU virt guest, the shared userspace's test bed, and the only place
-its pins live. Its CPU, kernel config and overlay are in `buildroot.config`
-beside this file; the entry slots its verbs beneath it.
+its pins live. Its Buildroot and kernel configs and its overlay are beside this
+file; the entry slots its verbs beneath it.
 -->
 <Board name="virt" platform="linux-arm64" boot="QemuDirect" ram_mib=1024 console="ttyAMA0" data_device="/dev/vdb">
 	<!-- the kernel Buildroot 2025.02.20 pins as its latest, its hash in
@@ -11,5 +11,11 @@ beside this file; the entry slots its verbs beneath it.
 		rev="6.12.117"
 		sha256="74e99aa5e60e242e0a165fed8cb2ea0d054bf7a401f01861d403d75733456613"
 		license="GPL-2.0-only"/>
+	<!-- the shared userspace and a runtime, and nothing else -->
+	<Image name="base" package="images/base"/>
+	<!-- the same with a screen, which a test reads and types into -->
+	<Image name="screen" fragments=["screen"] package="images/base"/>
+	<!-- the same with a runtime linking a library of the image's own -->
+	<Image name="tls" fragments=["tls"] package="images/tls"/>
 	<slot/>
 </Board>

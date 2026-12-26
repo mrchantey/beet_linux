@@ -24,7 +24,7 @@ pub async fn NetbootCard(
 	device: Option<String>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let bootcode = BoardManifest::of(&cx.caller)
+	let bootcode = BoardManifest::of(&cx.caller, None)
 		.await?
 		.source(SourceRole::BootCode)
 		.cloned()

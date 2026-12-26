@@ -34,21 +34,9 @@ pub struct Board {
 	pub data_device: Option<SmolStr>,
 }
 
-impl Board {
-	/// The board's build directory, refusing a name that is not a path
-	/// below `out/buildroot`.
-	pub fn build_dir(&self) -> Result<WsPath> {
-		WsPath::new("out/buildroot")?.try_join(&self.name)
-	}
-
-	/// The directory a build's outputs land in.
-	pub fn images_dir(&self) -> Result<WsPath> {
-		self.build_dir()?.try_join("images")
-	}
-}
-
 /// The userspace every board beneath shares, its [`ImageSource`] children
-/// the build system's inputs.
+/// the build system's inputs and its [`Fragment`] children what an image may
+/// add.
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
 pub struct Userspace {
@@ -56,6 +44,9 @@ pub struct Userspace {
 	pub libc: SmolStr,
 	/// The init system, ie `systemd`.
 	pub init: SmolStr,
+	/// The cargo workspace every image's runtime is a build of, relative to
+	/// this repository, ie `../beet`.
+	pub runtime_workspace: SmolStr,
 }
 
 /// The container every image builds and boots in, pinned so a later build
@@ -211,7 +202,7 @@ impl BootMethod {
 		}
 	}
 
-	/// The files a build produces under `out/buildroot/<board>/images`, each
+	/// The files a build produces under `out/buildroot/<board>/<image>/images`, each
 	/// with what it is.
 	pub fn outputs(&self) -> &'static [(&'static str, &'static str)] {
 		match self {
@@ -237,10 +228,12 @@ impl BootMethod {
 		match self {
 			Self::QemuDirect => &[
 				"every input hash verified before the build",
+				"the image offers no login and holds nothing its layers do not declare",
 				"the guest has no network device",
 			],
 			Self::RpiNetboot => &[
 				"every input hash verified before it is written or served",
+				"the image offers no login and holds nothing its layers do not declare",
 				"the card takes bootcode.bin alone, refused on a fixed disk, several partitions or any other file",
 				"DHCP and TFTP on the adapter alone, with no router, DNS or forwarding",
 				"the kernel holds no storage, radio, bridge or NAT driver, and nothing turns forwarding on",

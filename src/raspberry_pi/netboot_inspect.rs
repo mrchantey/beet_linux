@@ -20,7 +20,7 @@ pub async fn NetbootInspect(
 	device: Option<String>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let manifest = BoardManifest::of(&cx.caller).await?;
+	let manifest = BoardManifest::of(&cx.caller, None).await?;
 	let host = NetbootHost::of(&cx.caller).await?;
 	let board = manifest.board();
 	let adapter = UsbEthernet::find(interface.as_deref()).await.map_or_else(

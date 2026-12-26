@@ -1,0 +1,2 @@
+# no console offers a login, which systemd's own presets enable on the first
+disable getty@.service

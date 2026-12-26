@@ -1,0 +1,14 @@
+<!--
+The base image's package: a runtime answering for the image it boots in, over
+http on the loopback alone, the only network a guest has. Every other image runs
+a package of its own in its place, and answers `/image/build` as this one does,
+which is what the image's readiness waits for.
+-->
+<Package name="beet-base" version="0.1.0">
+	<Runtime name="beet" platform="linux-arm64" features=["scene"]/>
+</Package>
+<HttpServer {CallOnReady}>
+	<Router {RequestLogger}>
+		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
+	</Router>
+</HttpServer>

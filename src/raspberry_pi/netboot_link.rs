@@ -171,13 +171,14 @@ impl BuildMarker {
 		Self(text.into()).xok()
 	}
 
-	/// The marker of `board`'s last build.
-	pub fn of(board: &Board) -> Result<Self> {
-		let path = board.images_dir()?.try_join("beet-build")?.into_abs();
+	/// The marker of the last build of `manifest`'s image.
+	pub fn of(manifest: &BoardManifest) -> Result<Self> {
+		let path = manifest.images_dir()?.try_join("beet-build")?.into_abs();
 		if !fs_ext::exists(&path)? {
 			bevybail!(
-				"board `{0}` has no build, run `{0}/build` first",
-				board.name
+				"image `{1}` of board `{0}` has no build, run `{0}/build --image={1}` first",
+				manifest.board().name,
+				manifest.image().name
 			);
 		}
 		Self::parse(&fs_ext::read_to_string(&path)?)

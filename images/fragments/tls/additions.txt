@@ -1,0 +1,4 @@
+# what an image whose runtime links OpenSSL adds, checked by images/audit.sh
+
+package libopenssl
+package libzlib
