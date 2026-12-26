@@ -182,7 +182,7 @@ impl ScreenDriver {
 
 /// The arrow drawn where a seat's pointer is, since nothing beneath this process
 /// draws one.
-struct PointerShape;
+pub(super) struct PointerShape;
 
 impl PointerShape {
 	/// The arrow, `#` its outline and `.` its fill, its tip the first pixel.
@@ -205,7 +205,7 @@ impl PointerShape {
 		"##   #...#  ",
 		"      ###   ",
 	];
-	const SIZE: IVec2 = IVec2::new(12, 17);
+	pub const SIZE: IVec2 = IVec2::new(12, 17);
 
 	/// The pixels it covers with its tip at `tip`.
 	fn rect(tip: IVec2, scale: i32) -> IRect {
@@ -213,7 +213,7 @@ impl PointerShape {
 	}
 
 	/// Draws it on a screen of `size`, clipped to its edges.
-	fn draw(
+	pub fn draw(
 		bytes: &mut [u8],
 		stride: usize,
 		size: beet::exports::bevy::math::UVec2,
