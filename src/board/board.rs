@@ -44,9 +44,6 @@ pub struct Userspace {
 	pub libc: SmolStr,
 	/// The init system, ie `systemd`.
 	pub init: SmolStr,
-	/// The cargo workspace every image's runtime is a build of, relative to
-	/// this repository, ie `../beet`.
-	pub runtime_workspace: SmolStr,
 }
 
 /// The container every image builds and boots in, pinned so a later build

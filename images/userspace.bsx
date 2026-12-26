@@ -5,7 +5,7 @@ and boots in. Its glibc matches the runtime's `aarch64-unknown-linux-gnu`
 target. The fragments an image may add are declared here once, each a folder
 under `fragments/`. The entry slots each board beneath it.
 -->
-<Userspace libc="glibc" init="systemd" runtime_workspace="../beet">
+<Userspace libc="glibc" init="systemd">
 	<!-- Buildroot 2025.02 LTS, its hash from buildroot-2025.02.20.tar.xz.sign -->
 	<ImageSource role="Userspace"
 		url="https://buildroot.org/downloads/buildroot-2025.02.20.tar.xz"
@@ -19,7 +19,8 @@ under `fragments/`. The entry slots each board beneath it.
 		image="docker.io/library/debian"
 		digest="sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d"
 		snapshot="20261215T000000Z"/>
-	<!-- a display with a console over it, a keyboard and a pointer -->
+	<!-- a display with a console over it, a keyboard and a pointer, and the daemon
+	     giving them to a runtime -->
 	<ImageFragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
 	<!-- the library a runtime with Beet's `native-tls` links -->
 	<ImageFragment name="tls"/>

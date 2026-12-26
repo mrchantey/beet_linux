@@ -8,8 +8,8 @@ The built images are only ever read: a root disk boots from a throwaway qcow2
 overlay and the data partition from a fresh blank disk, both deleted on exit.
 
 A guest boots with `beet.smoke`, powering off once it reports. Given steps it
-boots with `beet.drive` in its place and stays up: each step runs in turn once
-the guest is ready, over QEMU's control channel, and the last one stops it.
+boots without and stays up: each step runs in turn once the guest is ready, over
+QEMU's control channel, and the last one stops it.
 
 wait:<regex>          until a line of the console matches, from the last one waited for on
 screenshot:<name>     the guest's screen, as <log dir>/<name>.png
@@ -17,8 +17,11 @@ shows:<rrggbb>        until the guest's screen shows that color anywhere, printi
                       seconds it took
 hides:<rrggbb>        until it shows that color nowhere, printing the same
 type:<text>           a line typed on the console, which a recovery shell reads
-key:<qcode>           press and release a key, ie `a` or `ret`
+key:<qcode>[-<qcode>..]  press keys together and release them, ie `a` or
+                      `ctrl-alt-f2`
 move:<x>,<y>          the pointer, each from 0 to 32767 across the screen
+point:<rrggbb>        the pointer, at the middle of that color on the screen
+click:<button>        press and release a pointer's button, ie `left`
 
 exit 0: BEET_READY, then a clean power off or every step passed
 exit 3: BEET_FAILED, with the failed units and their journal
@@ -115,15 +118,32 @@ class Control:
         self.run("input-send-event", events=list(events))
 
 
-def holds(picture: Path, color: str) -> bool:
-    """whether any pixel of the PPM QEMU writes is `rrggbb`"""
-    # `P6`, the size and the greatest value, a line each, then three bytes a pixel
-    *_, pixels = picture.read_bytes().split(b"\n", 3)
-    wanted, found = bytes.fromhex(color), -1
-    while (found := pixels.find(wanted, found + 1)) != -1:
-        if found % 3 == 0:
-            return True
-    return False
+class Picture:
+    """the PPM QEMU writes of a guest's screen"""
+
+    def __init__(self, ppm: Path):
+        # `P6`, the size and the greatest value, a line each, then three bytes a pixel
+        _, size, _, self.pixels = ppm.read_bytes().split(b"\n", 3)
+        self.width, self.height = map(int, size.split())
+
+    def holds(self, color: str) -> bool:
+        """whether any pixel is `rrggbb`"""
+        return any(True for _ in self.places(color))
+
+    def middle_of(self, color: str):
+        """the middle of every pixel of `rrggbb`, `None` where there is none"""
+        places = list(self.places(color))
+        if not places:
+            return None
+        return tuple((min(axis) + max(axis)) // 2 for axis in zip(*places))
+
+    def places(self, color: str):
+        """where each pixel of `rrggbb` is, row by row"""
+        wanted, found = bytes.fromhex(color), -1
+        while (found := self.pixels.find(wanted, found + 1)) != -1:
+            if found % 3 == 0:
+                row, column = divmod(found // 3, self.width)
+                yield column, row
 
 
 class Guest:
@@ -184,21 +204,35 @@ class Guest:
         self.log.close()
         return self.proc.wait()
 
+    def screenshot(self, control: Control, name: str) -> None:
+        """keep the guest's screen as it is"""
+        control.run("screendump", filename=str(self.log_dir / f"{name}.png"), format="png")
+
+    def picture(self, control: Control) -> Picture:
+        """the guest's screen as it is"""
+        ppm = self.log_dir / "look.ppm"
+        control.run("screendump", filename=str(ppm))
+        return Picture(ppm)
+
     def look(self, control: Control, color: str, shown: bool) -> None:
         """wait until the screen shows a color, or no longer does"""
         since = time.monotonic()
-        picture = self.log_dir / "look.ppm"
         while True:
             # the console is read meanwhile, since a guest whose console is full waits on it
             self.read(wait=0)
-            control.run("screendump", filename=str(picture))
-            if holds(picture, color) == shown:
+            if self.picture(control).holds(color) == shown:
                 break
             if time.monotonic() - since > STEP_TIMEOUT:
-                control.run("screendump", filename=str(self.log_dir / "failed.png"), format="png")
+                self.screenshot(control, "failed")
                 raise StepFailed(f"the screen {'never showed' if shown else 'still shows'} {color}")
             time.sleep(0.05)
         print(f"{self.elapsed():6.1f}s {'shown' if shown else 'gone'} after {time.monotonic() - since:.2f}s", flush=True)
+
+    def move(self, control: Control, x: int, y: int) -> None:
+        """put the pointer at a part of the screen"""
+        control.send(*(
+            {"type": "abs", "data": {"axis": axis, "value": position}} for axis, position in (("x", x), ("y", y))
+        ))
 
     def drive(self, steps: list) -> None:
         """run each step in turn, raising on the first that fails"""
@@ -212,17 +246,27 @@ class Guest:
                 self.proc.stdin.write(f"{value}\r".encode())
                 self.proc.stdin.flush()
             elif verb == "screenshot":
-                control.run("screendump", filename=str(self.log_dir / f"{value}.png"), format="png")
+                self.screenshot(control, value)
             elif verb in ("shows", "hides"):
                 self.look(control, value, shown=verb == "shows")
             elif verb == "key":
-                key = {"type": "qcode", "data": value}
-                control.send(*({"type": "key", "data": {"down": down, "key": key}} for down in (True, False)))
-            elif verb == "move":
-                control.send(*(
-                    {"type": "abs", "data": {"axis": axis, "value": int(position)}}
-                    for axis, position in zip("xy", value.split(","))
+                keys = [{"type": "qcode", "data": key} for key in value.split("-")]
+                control.send(*({"type": "key", "data": {"down": True, "key": key}} for key in keys))
+                control.send(*({"type": "key", "data": {"down": False, "key": key}} for key in reversed(keys)))
+            elif verb == "click":
+                for down in (True, False):
+                    control.send({"type": "btn", "data": {"down": down, "button": value}})
+            elif verb == "point":
+                picture = self.picture(control)
+                middle = picture.middle_of(value)
+                if middle is None:
+                    raise StepFailed(f"the screen shows no {value}")
+                self.move(control, *(
+                    round(position * 32767 / extent)
+                    for position, extent in zip(middle, (picture.width, picture.height))
                 ))
+            elif verb == "move":
+                self.move(control, *map(int, value.split(",")))
             else:
                 raise StepFailed("no such step")
             print(f"{self.elapsed():6.1f}s step {step}", flush=True)
@@ -230,7 +274,7 @@ class Guest:
 
 def boot(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory() as tmp:
-        append = f"{'beet.drive' if args.step else 'beet.smoke'} {args.append}".strip()
+        append = f"{'' if args.step else 'beet.smoke '}{args.append}".strip()
         cmd = MACHINES[args.boot](args.images, append, args.device, Path(tmp))
         args.log_dir.mkdir(parents=True, exist_ok=True)
         guest = Guest(cmd, args.log_dir, Path(tmp) / "qmp")

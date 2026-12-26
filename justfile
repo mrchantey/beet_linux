@@ -28,7 +28,7 @@ fmt *args:
 
 # The native suite (the beet harness; pass `--snap` to update snapshots).
 test *args:
-	cargo test --features=cli,wayland {{args}}
+	cargo test --features=cli,display,wayland {{args}}
 
 # foot and weston-terminal in one page, and foot in the sandbox. Both must be
 # installed. Leaves its pictures and trace in

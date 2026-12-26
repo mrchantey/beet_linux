@@ -1,5 +1,6 @@
 //! [`ProtocolState`], what a client's requests are answered from.
 use super::*;
+use crate::input_code::InputCode;
 use beet::exports::bevy::math::IRect;
 use beet::exports::bevy::math::IVec2;
 use beet::exports::bevy::math::UVec2;
@@ -152,9 +153,6 @@ impl ConnectionState {
 impl ClientData for ConnectionState {}
 
 impl ProtocolState {
-	/// How long a held key waits to repeat, and how often it then does.
-	const REPEAT_DELAY_MS: i32 = 400;
-	const REPEATS_PER_SECOND: i32 = 25;
 	/// What windows are told of the screen they are on, which has no other
 	/// size than the ones they are configured to.
 	const OUTPUT_SIZE: (i32, i32) = (1920, 1080);
@@ -173,8 +171,9 @@ impl ProtocolState {
 		let mut seat = seats.new_wl_seat(handle, "beet");
 		seat.add_keyboard(
 			KeyFinder::config(layout),
-			Self::REPEAT_DELAY_MS,
-			Self::REPEATS_PER_SECOND,
+			InputCode::REPEAT_DELAY.as_millis() as i32,
+			// a second
+			(1000 / InputCode::REPEAT_INTERVAL.as_millis()) as i32,
 		)
 		.map_err(|err| bevyhow!("no keyboard of layout `{layout}`: {err}"))?;
 		seat.add_pointer();

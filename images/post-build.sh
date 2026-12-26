@@ -32,3 +32,8 @@ done
 printf 'BEET_BOARD=%s\nBEET_BUILD=%s\n' "$BEET_BOARD" "$BEET_BUILD" >"$target/etc/beet-build"
 mkdir -p "$target/usr/share/beet/image"
 ln -sf ../../../../etc/beet-build "$target/usr/share/beet/image/build"
+
+# a program is setuid by Buildroot's permission tables alone, applied after this. One a package's own
+# install made so keeps the bit through a build run as root and loses it through any other, as its
+# symbols are stripped, so the image would differ by who built it
+find "$target" -type f -perm /6000 -exec chmod ug-s {} +

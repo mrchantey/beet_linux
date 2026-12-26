@@ -131,12 +131,50 @@ QemuDirect)
 			"$repo/images/vm.sh" "$board" "$image" \
 			--append "systemd.set_credential_binary=systemd.unit-dropin.beet-runtime.service:$late" --step "shows:$before"
 	elif [[ " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
-		# KEY_A is 30, and the tablet's axes are ABS_X 0 and ABS_Y 1
-		expect "a test reads the guest's screen, presses a key and moves the pointer" 0 \
-			"BEET_READY $build" 'step shows' 'step wait:.*Keyboard 1 30 1' 'step wait:.*Tablet 3 1 24576' -- \
-			"$repo/images/vm.sh" "$board" "$image" --step 'wait:^BEET_SCREEN ' --step shows:808080 \
-			--step key:a --step 'wait:^BEET_INPUT .*Keyboard 1 30 1$' --step 'wait:^BEET_INPUT .*Keyboard 1 30 0$' \
-			--step move:8192,24576 --step 'wait:^BEET_INPUT .*Tablet 3 0 8192$' --step 'wait:^BEET_INPUT .*Tablet 3 1 24576$'
+		# the page's own colors: what a key opens, what the pointer opens and what it points at
+		by_key=2060c0 by_pointer=c06020 pointed=20a060
+		open_by_key=(--step key:tab --step key:ret --step "shows:$by_key")
+		runtime_answers=(--step 'type:/usr/libexec/beet/runtime-marker 120' --step "wait:^$build")
+
+		expect "a page on the guest's screen is worked by its keyboard and pointer" 0 \
+			"BEET_READY $build" "step shows:$by_key" "step shows:$by_pointer" -- \
+			"$repo/images/vm.sh" "$board" "$image" --step "hides:$by_key" "${open_by_key[@]}" \
+			--step "hides:$by_pointer" --step "point:$pointed" --step click:left --step "shows:$by_pointer"
+
+		# another login session's while it is on the screen, its page kept as it was
+		expect "the seat is given to another terminal and taken again" 0 "step hides:$by_key" -- \
+			"$repo/images/vm.sh" "$board" "$image" "${open_by_key[@]}" \
+			--step key:ctrl-alt-f2 --step "hides:$by_key" --step key:ctrl-alt-f1 --step "shows:$by_key"
+
+		# prints the runtime's line matching $1 once it is logged, the match written so that
+		# typing it is no match itself
+		logs() {
+			echo "until journalctl -b -u beet-runtime --no-pager -o cat | grep -m1 '$1'; do sleep 1; done"
+		}
+
+		# a lost seat is asked for again by the same process, a refused one until it is given
+		expect "a lost seat is reported and taken again once it is given" 0 'step wait:.*the seat was lost' -- \
+			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" "${open_by_key[@]}" \
+			--step 'type:systemctl stop seatd' --step "hides:$by_key" \
+			--step "type:$(logs 'the seat was los[t]')" --step 'wait:the seat was lost' \
+			--step "type:$(logs 'the seat .* was refuse[d]')" --step 'wait:the seat `seat0` was refused' \
+			--step 'type:systemctl start seatd' --step "shows:$by_key"
+
+		# what a process held is given back by the kernel and seatd however it ends
+		expect "a runtime started again takes the seat after it is stopped and after it is killed" 0 -- \
+			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" "${open_by_key[@]}" \
+			--step 'type:systemctl restart beet-runtime' --step "hides:$by_key" "${runtime_answers[@]}" "${open_by_key[@]}" \
+			--step 'type:systemctl kill -s KILL beet-runtime' --step "hides:$by_key" "${runtime_answers[@]}" "${open_by_key[@]}"
+
+		# two counts of the frames shown, thirty seconds of a page at rest apart
+		frames='journalctl -b -u beet-runtime --no-pager -o cat | grep -c "shown in"'
+		logged=$(printf '[Service]\nEnvironment=RUST_LOG=info,beet_linux=debug\n' | base64 -w0)
+		expect "a page at rest draws no frame" 0 'step wait:.*rested-0' -- \
+			"$repo/images/vm.sh" "$board" "$image" \
+			--append "systemd.debug_shell=$BEET_CONSOLE systemd.set_credential_binary=systemd.unit-dropin.beet-runtime.service:$logged" \
+			"${open_by_key[@]}" \
+			--step "type:sleep 5; before=\$($frames); sleep 30; echo shown-\$before rested-\$((\$($frames) - before))" \
+			--step 'wait:^shown-[1-9][0-9]* rested-0'
 	fi
 
 	expect "a missing readiness line times out with the last serial lines" 4 \

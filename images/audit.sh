@@ -4,7 +4,8 @@
 #
 # The inventory is one `<kind> <name>` a line: each Buildroot `package`, kernel `driver`, `unit`
 # enabled, `account`, `setuid` file and `library` the runtime links past the C library. Every line
-# must be in an `additions.txt` of the image's layers and every line of those in the image. It lists
+# must be in an `additions.txt` of the image's layers and every line of those in the image, but for a
+# library, which a layer offers and the package's runtime links or does not by its features. It lists
 # no file a layer's overlay holds and no kernel option that is not a driver: a layer's own `overlay/`
 # and `linux.config` are where those are declared.
 #
@@ -104,7 +105,7 @@ compare() {
 		[ ! -f "$repo/$layer/additions.txt" ] || sed -E '/^(#|$)/d' "$repo/$layer/additions.txt"
 	done | sort -u)
 	comm -23 "$inventory" - <<<"$declared" | sed 's/^/undeclared /'
-	comm -13 "$inventory" - <<<"$declared" | sed 's/^/declared but absent: /'
+	comm -13 "$inventory" - <<<"$declared" | sed '/^library /d; s/^/declared but absent: /'
 }
 
 self_test() {
@@ -166,6 +167,14 @@ self_test() {
 	refuses "an undeclared addition" '^undeclared driver nf_nat$' compare "$tmp/more" images
 	sed '/^account beet$/d' "$tmp/base" >"$tmp/fewer"
 	refuses "a declared addition the image lacks" '^declared but absent: account beet$' compare "$tmp/fewer" images
+	offering() {
+		local repo=$tmp
+		mkdir "$tmp/layer"
+		printf 'account beet\nlibrary libseat.so.1\n' >"$tmp/layer/additions.txt"
+		echo 'account beet' >"$tmp/offered"
+		compare "$tmp/offered" layer
+	}
+	passes "a library offered to a runtime that links none" offering
 	refuses "an image with no inventory" 'no inventory' compare "$tmp/none" images
 	refuses "a layer that does not exist" 'no layer boards/none' compare "$tmp/base" images boards/none
 	[ "$missed" = 0 ]

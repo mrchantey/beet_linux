@@ -1,5 +1,6 @@
 //! [`ClientDisplay`], the display one client is served.
 use super::*;
+use crate::input_code::InputCode;
 use beet::exports::bevy::input::ButtonState;
 use beet::exports::bevy::input::keyboard::KeyCode;
 use beet::exports::bevy::input::mouse::MouseButton;
@@ -651,14 +652,8 @@ impl ClientDisplay {
 	}
 
 	fn press(&mut self, button: MouseButton, state: WaylandButtonState) {
-		// `linux/input-event-codes.h`
-		let button = match button {
-			MouseButton::Left => 0x110,
-			MouseButton::Right => 0x111,
-			MouseButton::Middle => 0x112,
-			MouseButton::Back => 0x113,
-			MouseButton::Forward => 0x114,
-			MouseButton::Other(_) => return,
+		let Some(button) = InputCode::of_button(button) else {
+			return;
 		};
 		let event = ButtonEvent {
 			serial: SERIAL_COUNTER.next_serial(),

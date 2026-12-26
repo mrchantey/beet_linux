@@ -12,12 +12,10 @@ package icu
 package jpeg-turbo
 package libdrm
 package libepoxy
-package libevdev
 package libffi
 package libgcrypt
 package libglib2
 package libgpg-error
-package libinput
 package libpng
 package libpsl
 package libpthread-stubs
@@ -25,12 +23,10 @@ package libseccomp
 package libsoup3
 package libtasn1
 package libwpe
-package libxkbcommon
 package libxml2
 package libxslt
 package libzlib
 package mesa3d
-package mtdev
 package nghttp2
 package pcre2
 package sqlite
@@ -40,7 +36,6 @@ package woff2
 package wpebackend-fdo
 package wpewebkit
 package xdg-dbus-proxy
-package xkeyboard-config
 
 # the browser's account and its unit
 account kiosk

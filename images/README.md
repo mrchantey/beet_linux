@@ -6,7 +6,7 @@ An image is declared beside its board, naming its fragments and the package its 
 
 ```bsx
 <!-- boards/virt/board.bsx -->
-<Image name="screen" fragments=["screen"] package="images/packages/base"/>
+<Image name="screen" fragments=["screen"] package="images/packages/screen"/>
 <!-- images/userspace.bsx -->
 <ImageFragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
 ```
@@ -90,7 +90,7 @@ A package a kiosk shows answers `/`, and ships the runtime its page needs in the
 
 `audit.sh` runs over the finished root as each filesystem is made, so an image that fails is never written. It refuses a login of any kind, anything turning forwarding on, a missing build marker, a declared package or its runtime absent, and a runtime needing a library the image lacks.
 
-It then takes the image's inventory: each package, kernel driver, enabled unit, account, setuid file, and library the runtime links past the C library. Every line must be in the `additions.txt` of one of the image's layers and every line of those in the image. A layer that adds something says so in the same change, and a build it did not declare fails with the lines missing, ie `undeclared driver virtio_gpu`. What a layer's `overlay/` and `linux.config` hold is declared there, so the inventory lists neither its files nor a kernel option that is no driver.
+It then takes the image's inventory: each package, kernel driver, enabled unit, account, setuid file, and library the runtime links past the C library. Every line must be in the `additions.txt` of one of the image's layers and every line of those in the image, but for a library a fragment offers and the package's runtime does not link. A layer that adds something says so in the same change, and a build it did not declare fails with the lines missing, ie `undeclared driver virtio_gpu`. What a layer's `overlay/` and `linux.config` hold is declared there, so the inventory lists neither its files nor a kernel option that is no driver.
 
 A board with rules of its own adds an audit beside its image, ie `boards/rpi3/audit.sh`. Both refuse and prove what they refuse through `refuse.sh`.
 
@@ -98,6 +98,6 @@ A board with rules of its own adds an audit beside its image, ie `boards/rpi3/au
 
 A boot exits 0 on `BEET_READY` and a clean power off, and each way it fails has a code of its own, listed in `vm.py`.
 
-A guest has the devices its image's fragments ask for and no network. `--step`, one per action, drives it over QEMU's control channel once it is ready: a screenshot, a color shown or gone, a line typed on its console, a key, a pointer move, or a wait for a line of its console. `vm.py` lists them. The `virt` board's `beet-drive.service` prints what the guest's kernel makes of each, which `virt/test` reads.
+A guest has the devices its image's fragments ask for and no network. `--step`, one per action, drives it over QEMU's control channel once it is ready: a screenshot, a wait for a color to be shown or gone, a line typed on its console, keys pressed, the pointer moved or clicked, or a wait for a line of its console. `vm.py` lists them.
 
 A board boots on the QEMU machine nearest it, `virt` its own and `rpi3` the emulated `raspi3b`, whose Ethernet QEMU does not emulate. Each boot writes its full serial log to `out/vm/`. A root disk boots from a throwaway qcow2 overlay and `/data` from a blank disk, so the built images are never written.

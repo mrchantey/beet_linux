@@ -13,10 +13,10 @@ pub struct ImagePackage {
 	root: AbsPath,
 	/// The board's platform, which the runtime is built for.
 	platform: Platform,
-	/// The cargo workspace the runtime is a build of.
-	workspace: AbsPath,
 	/// The image's own C libraries and headers, which the runtime links.
 	sysroot: AbsPath,
+	/// This repository, whose own binary the runtime is a build of.
+	repository: AbsPath,
 }
 
 impl ImagePackage {
@@ -37,11 +37,8 @@ impl ImagePackage {
 			source: AbsPath::new(repository.join(package.as_str()))?,
 			root: build.join("package"),
 			platform: manifest.board().platform,
-			workspace: AbsPath::new(
-				repository
-					.join(manifest.userspace().runtime_workspace.as_str()),
-			)?,
 			sysroot: build.join("staging"),
+			repository,
 		}
 		.xsome()
 		.xok()
@@ -59,7 +56,9 @@ impl ImagePackage {
 		// 2. the runtime, built elsewhere so it never becomes a package file
 		let build = self.root.join("../runtime");
 		RuntimeBuild::default()
-			.with_workspace_dir(self.workspace.clone())
+			.with_cargo_package("beet_linux")
+			.with_bin("beet-linux")
+			.with_workspace_dir(self.repository.clone())
 			.with_sysroot(self.sysroot.clone())
 			.build(&build, &ExportRuntimes(vec![runtime.clone()]))
 			.await?;
@@ -70,8 +69,6 @@ impl ImagePackage {
 
 	/// Lays out the package, answering the runtime it declares for the board.
 	async fn lay_out_package(&self, world: &AsyncWorld) -> Result<Runtime> {
-		let parsers =
-			world.with(|world: &mut World| DocParsers::of(world)).await;
 		if fs_ext::exists(&self.root)? {
 			fs_ext::remove(&self.root)?;
 		}
@@ -81,10 +78,12 @@ impl ImagePackage {
 
 		// compiled into memory, then its branch written back as a directory
 		let source = BlobStore::new(FsStore::new(self.source.clone()));
+		let parsers =
+			world.with(|world: &mut World| DocParsers::of(world)).await;
 		let entry =
 			PackageCompiler::entry_in(&parsers, &source, &FwdPath::default())
 				.await?;
-		let compiler = Self::compiler(&parsers);
+		let compiler = Self::compiler(world).await;
 		let package = compiler.compile(&source, &entry).await?.package;
 		SourceSync::new(
 			&laid_out,
@@ -107,7 +106,10 @@ impl ImagePackage {
 			.await?;
 
 		// from its own files alone, as the image's runtime compiles it
-		Self::compiler(&parsers).compile(&laid_out, &entry).await?;
+		Self::compiler(world)
+			.await
+			.compile(&laid_out, &entry)
+			.await?;
 		// what each synced at, which nothing in an image reads
 		fs_ext::remove(dir.join(".beet"))?;
 		let mut runtimes = native
@@ -128,12 +130,12 @@ impl ImagePackage {
 		}
 	}
 
-	/// A compiler writing into memory.
-	fn compiler(parsers: &DocParsers) -> PackageCompiler {
-		PackageCompiler::new(
-			parsers.clone(),
-			PackageLoader::local_pds(&BlobStore::temp()),
-		)
+	/// A compiler reading what `world` does, writing into memory.
+	async fn compiler(world: &AsyncWorld) -> PackageCompiler {
+		let pds = PackageLoader::local_pds(&BlobStore::temp());
+		world
+			.with(|world: &mut World| PackageCompiler::of_world(world, pds))
+			.await
 	}
 }
 
@@ -155,8 +157,8 @@ mod test {
 			source,
 			root: dir.join("package"),
 			platform,
-			workspace: dir.join("beet"),
 			sysroot: dir.join("staging"),
+			repository: dir.join("repository"),
 		};
 		<(AsyncPlugin, ScenePlugin)>::world()
 			.run_async_local_then(async move |world| {

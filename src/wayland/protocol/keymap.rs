@@ -1,4 +1,5 @@
 //! [`KeyFinder`], which key of a client's keymap types what a user typed.
+use crate::input_code::InputCode;
 use beet::exports::bevy::input::keyboard::Key;
 use beet::exports::bevy::input::keyboard::KeyCode;
 use beet::prelude::*;
@@ -85,9 +86,6 @@ impl HeldLevels {
 }
 
 impl KeyFinder {
-	/// What the codes of a keymap add to the kernel's.
-	const EVDEV_OFFSET: u32 = 8;
-
 	/// The keymap a client of `layout` is given.
 	pub fn config(layout: &str) -> XkbConfig<'_> {
 		XkbConfig {
@@ -160,7 +158,7 @@ impl KeyFinder {
 	/// those typing the same.
 	fn is_on_keypad(code: Keycode) -> bool {
 		matches!(
-			code.raw().saturating_sub(Self::EVDEV_OFFSET),
+			code.raw().saturating_sub(InputCode::XKB_OFFSET),
 			55 | 71..=83 | 96 | 98 | 117 | 121
 		)
 	}
@@ -181,130 +179,10 @@ impl KeyFinder {
 		)
 	}
 
-	/// The key where `key_code` sits on a keyboard, numbered as the kernel
-	/// does (`linux/input-event-codes.h`).
+	/// The key where `key_code` sits on a keyboard.
 	pub fn physical(key_code: KeyCode) -> Option<Keycode> {
-		let code: u32 = match key_code {
-			KeyCode::Escape => 1,
-			KeyCode::Digit1 => 2,
-			KeyCode::Digit2 => 3,
-			KeyCode::Digit3 => 4,
-			KeyCode::Digit4 => 5,
-			KeyCode::Digit5 => 6,
-			KeyCode::Digit6 => 7,
-			KeyCode::Digit7 => 8,
-			KeyCode::Digit8 => 9,
-			KeyCode::Digit9 => 10,
-			KeyCode::Digit0 => 11,
-			KeyCode::Minus => 12,
-			KeyCode::Equal => 13,
-			KeyCode::Backspace => 14,
-			KeyCode::Tab => 15,
-			KeyCode::KeyQ => 16,
-			KeyCode::KeyW => 17,
-			KeyCode::KeyE => 18,
-			KeyCode::KeyR => 19,
-			KeyCode::KeyT => 20,
-			KeyCode::KeyY => 21,
-			KeyCode::KeyU => 22,
-			KeyCode::KeyI => 23,
-			KeyCode::KeyO => 24,
-			KeyCode::KeyP => 25,
-			KeyCode::BracketLeft => 26,
-			KeyCode::BracketRight => 27,
-			KeyCode::Enter => 28,
-			KeyCode::ControlLeft => 29,
-			KeyCode::KeyA => 30,
-			KeyCode::KeyS => 31,
-			KeyCode::KeyD => 32,
-			KeyCode::KeyF => 33,
-			KeyCode::KeyG => 34,
-			KeyCode::KeyH => 35,
-			KeyCode::KeyJ => 36,
-			KeyCode::KeyK => 37,
-			KeyCode::KeyL => 38,
-			KeyCode::Semicolon => 39,
-			KeyCode::Quote => 40,
-			KeyCode::Backquote => 41,
-			KeyCode::ShiftLeft => 42,
-			KeyCode::Backslash => 43,
-			KeyCode::KeyZ => 44,
-			KeyCode::KeyX => 45,
-			KeyCode::KeyC => 46,
-			KeyCode::KeyV => 47,
-			KeyCode::KeyB => 48,
-			KeyCode::KeyN => 49,
-			KeyCode::KeyM => 50,
-			KeyCode::Comma => 51,
-			KeyCode::Period => 52,
-			KeyCode::Slash => 53,
-			KeyCode::ShiftRight => 54,
-			KeyCode::NumpadMultiply => 55,
-			KeyCode::AltLeft => 56,
-			KeyCode::Space => 57,
-			KeyCode::CapsLock => 58,
-			KeyCode::F1 => 59,
-			KeyCode::F2 => 60,
-			KeyCode::F3 => 61,
-			KeyCode::F4 => 62,
-			KeyCode::F5 => 63,
-			KeyCode::F6 => 64,
-			KeyCode::F7 => 65,
-			KeyCode::F8 => 66,
-			KeyCode::F9 => 67,
-			KeyCode::F10 => 68,
-			KeyCode::NumLock => 69,
-			KeyCode::ScrollLock => 70,
-			KeyCode::Numpad7 => 71,
-			KeyCode::Numpad8 => 72,
-			KeyCode::Numpad9 => 73,
-			KeyCode::NumpadSubtract => 74,
-			KeyCode::Numpad4 => 75,
-			KeyCode::Numpad5 => 76,
-			KeyCode::Numpad6 => 77,
-			KeyCode::NumpadAdd => 78,
-			KeyCode::Numpad1 => 79,
-			KeyCode::Numpad2 => 80,
-			KeyCode::Numpad3 => 81,
-			KeyCode::Numpad0 => 82,
-			KeyCode::NumpadDecimal => 83,
-			KeyCode::IntlBackslash => 86,
-			KeyCode::F11 => 87,
-			KeyCode::F12 => 88,
-			KeyCode::IntlRo => 89,
-			KeyCode::Convert => 92,
-			KeyCode::KanaMode => 93,
-			KeyCode::NonConvert => 94,
-			KeyCode::NumpadEnter => 96,
-			KeyCode::ControlRight => 97,
-			KeyCode::NumpadDivide => 98,
-			KeyCode::PrintScreen => 99,
-			KeyCode::AltRight => 100,
-			KeyCode::Home => 102,
-			KeyCode::ArrowUp => 103,
-			KeyCode::PageUp => 104,
-			KeyCode::ArrowLeft => 105,
-			KeyCode::ArrowRight => 106,
-			KeyCode::End => 107,
-			KeyCode::ArrowDown => 108,
-			KeyCode::PageDown => 109,
-			KeyCode::Insert => 110,
-			KeyCode::Delete => 111,
-			KeyCode::NumpadEqual => 117,
-			KeyCode::Pause => 119,
-			KeyCode::NumpadComma => 121,
-			KeyCode::IntlYen => 124,
-			KeyCode::SuperLeft => 125,
-			KeyCode::SuperRight => 126,
-			KeyCode::ContextMenu => 127,
-			KeyCode::Undo => 131,
-			KeyCode::Copy => 133,
-			KeyCode::Paste => 135,
-			KeyCode::Find => 136,
-			KeyCode::Cut => 137,
-			_ => return None,
-		};
-		Keycode::new(code + Self::EVDEV_OFFSET).xsome()
+		InputCode::of_key(key_code)
+			.map(|code| Keycode::new(code + InputCode::XKB_OFFSET))
 	}
 }
 

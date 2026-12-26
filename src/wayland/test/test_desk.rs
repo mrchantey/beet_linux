@@ -6,10 +6,8 @@ use beet::exports::bevy::input::keyboard::Key;
 use beet::exports::bevy::input::keyboard::KeyCode;
 use beet::exports::bevy::input::keyboard::KeyboardInput;
 use beet::exports::bevy::input::mouse::MouseButton;
-use beet::exports::bevy::input::mouse::MouseButtonInput;
 use beet::exports::bevy::math::UVec2;
 use beet::exports::bevy::math::Vec2;
-use beet::exports::bevy_window::CursorMoved;
 use beet::prelude::*;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -128,11 +126,11 @@ impl Desk {
 			.global_mut()
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
-				Rule::class("panes").with_value(
+				Rule::class("halves").with_value(
 					style::properties::DisplayProp,
 					style::Display::Flex,
 				),
-				Rule::class("pane")
+				Rule::class("half")
 					.with_value(
 						style::properties::Width,
 						style::Length::Percent(50.),
@@ -306,7 +304,7 @@ impl Desk {
 			.iter()
 			.map(|key| {
 				format!(
-					r#"<div class="pane"><WaylandView {{View{{subject:"{key}"}}}}>closed</WaylandView></div>"#
+					r#"<div class="half"><WaylandView {{View{{subject:"{key}"}}}}>closed</WaylandView></div>"#
 				)
 			})
 			.collect::<String>();
@@ -314,7 +312,7 @@ impl Desk {
 		let world = self.world();
 		let body = BsxParser::body(
 			world,
-			&format!(r#"<div class="panes">{panes}</div>"#),
+			&format!(r#"<div class="halves">{panes}</div>"#),
 		)
 		.unwrap();
 		let page = world.spawn(ChildOf(panel)).id();
@@ -366,10 +364,8 @@ impl Desk {
 	/// Points at `position` of the panel.
 	pub fn hover(&mut self, position: Vec2) {
 		let window = self.panel;
-		self.world().write_message(CursorMoved {
-			window,
-			position,
-			delta: None,
+		self.world().with_state::<PointerWriter, _>(|mut pointer| {
+			pointer.moved(window, position);
 		});
 		self.settle();
 	}
@@ -378,13 +374,13 @@ impl Desk {
 	pub fn click(&mut self, position: Vec2, button: MouseButton) {
 		let window = self.panel;
 		self.hover(position);
-		for state in [ButtonState::Pressed, ButtonState::Released] {
-			self.world().write_message(MouseButtonInput {
-				button,
-				state,
+		self.world().with_state::<PointerWriter, _>(|mut pointer| {
+			pointer.button(window, button, ButtonState::Pressed).button(
 				window,
-			});
-		}
+				button,
+				ButtonState::Released,
+			);
+		});
 		self.settle();
 	}
 
