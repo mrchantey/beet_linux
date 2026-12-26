@@ -1,0 +1,27 @@
+#!/bin/bash
+# Shows a page of this device's runtime full screen, and a plain error in its place for as long as
+# the runtime does not answer. Ends with the browser, which its unit starts again.
+#
+#   kiosk <url>
+set -uo pipefail
+url=${1:?usage: kiosk <url>}
+offline=file:///usr/share/beet/kiosk/offline.html
+
+# what the screen should show now
+wanted() { wget -q -T 5 -O /dev/null "$url" && echo "$url" || echo "$offline"; }
+
+# a runtime that is only starting is waited for, rather than shown as an error
+for _ in {1..60}; do
+	shown=$(wanted)
+	[ "$shown" = "$offline" ] || break
+	sleep 0.5
+done
+
+cog --platform=drm --platform-params=renderer=modeset \
+	--content-filter=/usr/share/beet/kiosk/hosts.json --webprocess-failure=exit "$shown" &
+browser=$!
+while sleep 2 && kill -0 "$browser" 2>/dev/null; do
+	next=$(wanted)
+	[ "$next" = "$shown" ] || { cogctl open "$next" && shown=$next; }
+done
+wait "$browser"

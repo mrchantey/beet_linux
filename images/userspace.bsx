@@ -23,5 +23,7 @@ under `fragments/`. The entry slots each board beneath it.
 	<Fragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
 	<!-- the library a runtime with Beet's `native-tls` links -->
 	<Fragment name="tls"/>
+	<!-- a browser showing one local page full screen, over a screen's fragment -->
+	<Fragment name="kiosk"/>
 	<slot/>
 </Userspace>
