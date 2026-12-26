@@ -28,7 +28,13 @@ fmt *args:
 
 # The native suite (the beet harness; pass `--snap` to update snapshots).
 test *args:
-	cargo test --features=cli,display,wayland {{args}}
+	cargo test --features=cli,gpu_screen,wayland {{args}}
+
+# A page by this machine's own gpu, on its own screen: `arch/screen-here.sh`,
+# which takes the screen from the desktop for about half a minute.
+screen-here *args:
+	cargo build --release --features=cli,gpu_screen
+	arch/screen-here.sh target/release/beet-linux {{args}}
 
 # foot and weston-terminal in one page, and foot in the sandbox. Both must be
 # installed. Leaves its pictures and trace in
