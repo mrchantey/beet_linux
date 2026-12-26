@@ -26,6 +26,8 @@ use wayland_client::protocol::wl_callback::WlCallback;
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_keyboard;
 use wayland_client::protocol::wl_keyboard::WlKeyboard;
+use wayland_client::protocol::wl_output;
+use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::protocol::wl_pointer;
 use wayland_client::protocol::wl_pointer::WlPointer;
 use wayland_client::protocol::wl_registry;
@@ -63,6 +65,9 @@ pub enum Order {
 	/// Fill the window with a color, rgba, and commit it, in the one buffer
 	/// it has once that is given back.
 	Fill([u8; 4]),
+	/// Draw the window from here on with this many pixels to each unit,
+	/// across and down, now in columns of a color and of white.
+	Stripe { scale: u32, color: [u8; 4] },
 	/// Write a color over the window's buffer once it is given back, and
 	/// commit nothing.
 	Scribble([u8; 4]),
@@ -124,6 +129,8 @@ pub enum Heard {
 		size: UVec2,
 		is_active: bool,
 	},
+	/// Its screen has this scale.
+	Scaled(u32),
 	/// The menu was told where it is, and drew it.
 	MenuPlaced {
 		position: IVec2,
@@ -219,6 +226,8 @@ struct Drawn {
 	/// What makes it a window or a menu, `None` for a part of one.
 	shell_surface: Option<XdgSurface>,
 	size: UVec2,
+	/// How many pixels of its buffer are across and down each unit of that.
+	scale: u32,
 	buffer: Option<(File, WlBuffer)>,
 	/// Whether the server may be reading the buffer.
 	is_lent: bool,
@@ -249,6 +258,7 @@ impl Drawn {
 			surface: globals.compositor.create_surface(queue, ()),
 			shell_surface: None,
 			size: UVec2::ZERO,
+			scale: 1,
 			buffer: None,
 			is_lent: false,
 		}
@@ -262,16 +272,21 @@ impl Drawn {
 		size: UVec2,
 		[red, green, blue, alpha]: [u8; 4],
 	) {
-		let bytes =
-			[blue, green, red, alpha].repeat((size.x * size.y) as usize);
+		let pixels = size * self.scale;
+		let bytes = (0..pixels.x * pixels.y)
+			.flat_map(|index| match index % self.scale {
+				0 => [blue, green, red, alpha],
+				_ => [255; 4],
+			})
+			.collect::<Vec<_>>();
 		if self.size != size || self.buffer.is_none() {
 			self.size = size;
 			let (file, pool) = globals.pool(queue, bytes.len());
 			let buffer = pool.create_buffer(
 				0,
-				size.x as i32,
-				size.y as i32,
-				size.x as i32 * 4,
+				pixels.x as i32,
+				pixels.y as i32,
+				pixels.x as i32 * 4,
 				wl_shm::Format::Argb8888,
 				queue,
 				(),
@@ -288,12 +303,14 @@ impl Drawn {
 	}
 
 	fn commit(&mut self) {
-		self.commit_changed(URect::from_corners(UVec2::ZERO, self.size));
+		let size = self.size * self.scale;
+		self.commit_changed(URect::from_corners(UVec2::ZERO, size));
 	}
 
-	/// Commits the buffer, saying that `changed` alone did.
+	/// Commits the buffer, saying that `changed` of its pixels alone did.
 	fn commit_changed(&mut self, changed: URect) {
 		let (_, buffer) = self.buffer.as_ref().unwrap();
+		self.surface.set_buffer_scale(self.scale as i32);
 		self.surface.attach(Some(buffer), 0, 0);
 		let [min, size] =
 			[changed.min, changed.size()].map(|corner| corner.as_ivec2());
@@ -382,6 +399,7 @@ impl ClientState {
 		let (globals, mut events): (GlobalList, EventQueue<Self>) =
 			registry_queue_init(connection).unwrap();
 		let queue = events.handle();
+		globals.bind::<WlOutput, _, _>(&queue, 2..=4, ()).unwrap();
 		let globals = Globals {
 			compositor: globals.bind(&queue, 4..=6, ()).unwrap(),
 			subcompositor: globals.bind(&queue, 1..=1, ()).unwrap(),
@@ -438,6 +456,14 @@ impl ClientState {
 				self.color = color;
 				self.await_buffer(events);
 				let size = self.window.size;
+				self.window.write(&self.globals, &self.queue, size, color);
+				self.window.commit();
+			}
+			Order::Stripe { scale, color } => {
+				self.color = color;
+				self.await_buffer(events);
+				self.window.scale = scale;
+				let size = core::mem::take(&mut self.window.size);
 				self.window.write(&self.globals, &self.queue, size, color);
 				self.window.commit();
 			}
@@ -701,6 +727,21 @@ impl Dispatch<WlBuffer, ()> for ClientState {
 			&& own == buffer
 		{
 			client.window.is_lent = false;
+		}
+	}
+}
+
+impl Dispatch<WlOutput, ()> for ClientState {
+	fn event(
+		client: &mut Self,
+		_: &WlOutput,
+		event: wl_output::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let wl_output::Event::Scale { factor } = event {
+			client.hear(Heard::Scaled(factor as u32));
 		}
 	}
 }

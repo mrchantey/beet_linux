@@ -6,6 +6,7 @@ use beet::exports::bevy::input::mouse::MouseButton;
 use beet::exports::bevy::input::mouse::MouseScrollUnit;
 use beet::exports::bevy::math::IRect;
 use beet::exports::bevy::math::IVec2;
+use beet::exports::bevy::math::URect;
 use beet::exports::bevy::math::UVec2;
 use beet::exports::bevy::math::Vec2;
 use beet::prelude::*;
@@ -177,8 +178,8 @@ impl ClientDisplay {
 	}
 
 	/// Every popup shown by a window that has an entity, by its index, the
-	/// lowest first: that entity, and the popup's rectangle from the window's
-	/// top left.
+	/// lowest first: that entity, and the popup's rectangle in the pixels of
+	/// the window's frame.
 	pub fn popups(&self) -> Vec<(usize, Entity, IRect)> {
 		let windows = self.state.windows.iter();
 		windows
@@ -186,17 +187,19 @@ impl ClientDisplay {
 			.flat_map(|(window, entity)| {
 				self.state
 					.popups_of(&window.surface)
-					.map(move |popup| (entity, popup))
+					.map(move |popup| (entity, window.scale as i32, popup))
 			})
-			.filter_map(|(entity, (popup, place))| {
+			.filter_map(|(entity, scale, (popup, place))| {
 				let index = self
 					.state
 					.popups
 					.iter()
 					.position(|other| core::ptr::eq(other, popup))?;
+				let max = place.saturating_add(popup.size().as_ivec2());
+				let scale = IVec2::splat(scale);
 				let rect = IRect {
-					min: place,
-					max: place.saturating_add(popup.size().as_ivec2()),
+					min: place.saturating_mul(scale),
+					max: max.saturating_mul(scale),
 				};
 				(index, entity, rect).xsome()
 			})
@@ -219,17 +222,20 @@ impl ClientDisplay {
 		let surface = self.state.windows[index].surface.clone();
 		let (size, layers) = self.state.layers(&surface);
 		let window = &mut self.state.windows[index];
+		let scale = window.scale;
 		let before = core::mem::replace(&mut window.layers, layers.clone());
 		// taken however much is painted, else it is painted again later
 		let changed = layers.iter().flat_map(WaylandSurfaceLayer::take_damage);
 		let is_resized = window.painted.0 != size;
 		// one shown nothing for want of room may have it by now
-		if is_resized || window.painted.1.is_none() {
+		if is_resized || window.painted.1 != scale || window.painted.2.is_none()
+		{
 			changed.count();
 			// what it took is given back before more is taken
-			window.painted = (size, None);
-			window.painted.1 = self.state.allowance.take(size);
-			let (size, layers) = match window.painted.1 {
+			window.painted = (size, scale, None);
+			let pixels = size.saturating_mul(UVec2::splat(scale));
+			window.painted.2 = self.state.allowance.take(pixels);
+			let (size, layers) = match window.painted.2 {
 				Some(_) => (size, layers),
 				None => {
 					debug!("a {size} Wayland window is more than is shown");
@@ -237,20 +243,27 @@ impl ClientDisplay {
 				}
 			};
 			let whole = IRect::from_corners(IVec2::ZERO, size.as_ivec2());
+			let size_px = size * scale;
 			let mut pixels = vec![
 				0;
-				size.x as usize
-					* size.y as usize
+				size_px.x as usize
+					* size_px.y as usize
 					* PixelFrame::BYTES_PER_PIXEL
 			];
-			WaylandSurfaceLayer::paint(&layers, whole, size, &mut pixels);
-			*frame = PixelFrame::new(size, pixels)?;
+			WaylandSurfaceLayer::paint(
+				&layers,
+				whole,
+				size,
+				scale,
+				&mut pixels,
+			);
+			*frame = PixelFrame::new(size_px, pixels)?;
 			if is_resized {
 				self.state.replace_popups(&surface);
 			}
 			return OK;
 		}
-		let bounds = IRect::from_corners(IVec2::ZERO, frame.size().as_ivec2());
+		let bounds = IRect::from_corners(IVec2::ZERO, size.as_ivec2());
 		let damage = changed
 			.chain(Self::moved(&before, &layers))
 			.map(|rect| rect.intersect(bounds))
@@ -258,10 +271,14 @@ impl ClientDisplay {
 			.collect::<Vec<_>>()
 			.xmap(WaylandSurfacePixels::bounded);
 		if !damage.is_empty() {
-			let size = frame.size();
-			frame.write(damage.iter().map(IRect::as_urect), |pixels| {
+			let changed = damage.iter().map(IRect::as_urect).map(|rect| {
+				URect::from_corners(rect.min * scale, rect.max * scale)
+			});
+			frame.write(changed, |pixels| {
 				for rect in damage.iter() {
-					WaylandSurfaceLayer::paint(&layers, *rect, size, pixels);
+					WaylandSurfaceLayer::paint(
+						&layers, *rect, size, scale, pixels,
+					);
 				}
 			});
 		}
@@ -289,11 +306,38 @@ impl ClientDisplay {
 			.collect()
 	}
 
-	/// Tells the window at `entity` to be `size`, never none of either way,
-	/// which would leave it to the client.
+	/// Gives the window at `entity` a frame of `scale` pixels to each unit its
+	/// client counts in, painted afresh onto `frame` as its client may draw
+	/// nothing for it, and tells the client the scale to draw at. Returns
+	/// whether the window had another.
+	pub fn rescale(
+		&mut self,
+		entity: Entity,
+		scale: u32,
+		frame: impl DerefMut<Target = PixelFrame>,
+	) -> Result<bool> {
+		let Some(index) = self.state.windows.iter().position(|window| {
+			window.entity == Some(entity) && window.scale != scale
+		}) else {
+			return false.xok();
+		};
+		self.state.windows[index].scale = scale;
+		self.state.rescale();
+		self.paint(index, frame)?;
+		true.xok()
+	}
+
+	/// Tells the window at `entity` to fill `size` pixels, never none of
+	/// either way, which would leave it to the client.
 	pub fn resize(&mut self, entity: Entity, size: UVec2) {
-		let size = size.max(UVec2::ONE).as_ivec2();
 		if let Some(window) = self.window_at(entity) {
+			// a part of a unit is cut off rather than left bare
+			let size = UVec2::new(
+				size.x.div_ceil(window.scale),
+				size.y.div_ceil(window.scale),
+			)
+			.max(UVec2::ONE)
+			.as_ivec2();
 			let surface = &window.surface;
 			surface.with_pending_state(|state| {
 				state.size = Some((size.x, size.y).into())
@@ -420,7 +464,7 @@ impl ClientDisplay {
 						self.press(button, WaylandButtonState::Released)
 					}
 					PointerInputKind::Scrolled { unit, delta } => {
-						self.scroll(unit, delta)
+						self.scroll(entity, unit, delta)
 					}
 				}
 			}
@@ -600,8 +644,20 @@ impl ClientDisplay {
 		}
 	}
 
-	/// Points at `position` of the window at `entity`, or nowhere.
+	/// How many pixels of its frame are in each unit of the window at
+	/// `entity`.
+	fn scale_of(&mut self, entity: Entity) -> f32 {
+		self.window_at(entity)
+			.map_or(1., |window| window.scale as f32)
+	}
+
+	/// Points at `position` of the frame of the window at `entity`, or
+	/// nowhere.
 	fn point(&mut self, entity: Option<Entity>, position: Vec2) {
+		let position = match entity {
+			Some(entity) => position / self.scale_of(entity),
+			None => position,
+		};
 		let focus =
 			entity.and_then(|entity| self.surface_under(entity, position));
 		let event = MotionEvent {
@@ -671,12 +727,15 @@ impl ClientDisplay {
 		pointer.frame(&mut self.state);
 	}
 
-	/// Turns the wheel, which the protocol counts toward the bottom and the
+	/// Turns the wheel over the window at `entity`, which the protocol counts toward the bottom and the
 	/// right.
-	fn scroll(&mut self, unit: MouseScrollUnit, delta: Vec2) {
+	fn scroll(&mut self, entity: Entity, unit: MouseScrollUnit, delta: Vec2) {
 		let (source, scale) = match unit {
 			MouseScrollUnit::Line => (AxisSource::Wheel, Self::LINE),
-			MouseScrollUnit::Pixel => (AxisSource::Continuous, 1.),
+			MouseScrollUnit::Pixel => (
+				AxisSource::Continuous,
+				1. / f64::from(self.scale_of(entity)),
+			),
 		};
 		let frame = [(Axis::Horizontal, delta.x), (Axis::Vertical, delta.y)]
 			.into_iter()

@@ -36,16 +36,15 @@ test *args:
 	cargo test --features=desktop {{args}}
 
 # foot and weston-terminal in one page, and foot in the sandbox. Both must be
-# installed. Leaves its pictures and trace in
-# `target/wayland/`.
+# installed. Leaves its pictures and trace in `target/wayland/`.
 test-wayland-clients *args:
 	cargo test --features=cli,wayland --lib -- real_clients --ignored {{args}}
 
 # The desktop in a window of a virtual display, typed into and pressed, and what
-# a frame of a program costs there, both as `just desktop` builds it. Needs `foot`, `xvfb-run`, `xdotool`,
-# ImageMagick and a gpu adapter, `lavapipe` doing (`mesa-vulkan-drivers`).
-# Leaves its pictures in `target/desktop/`, the costs in
-# `target/desktop-costs.txt`.
+# a frame of a program costs there, both as `just desktop` builds it. Needs
+# `foot`, `xvfb-run`, `xdotool`, ImageMagick and a gpu adapter, `lavapipe`
+# doing (`mesa-vulkan-drivers`). Leaves its pictures in `target/desktop/`, the
+# costs in `target/desktop-costs.txt`.
 test-desktop-window *args:
 	env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' \
 		cargo test --profile=dev --features=desktop --test desktop_window -- --include-ignored {{args}}

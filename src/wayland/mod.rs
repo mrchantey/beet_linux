@@ -56,7 +56,7 @@
 //! | `zxdg_decoration_manager_v1` | 1 | always server side, so a client draws no title bar |
 //! | `wl_seat` | 9 | a keyboard and a pointer |
 //! | `wl_data_device_manager` | 3 | what a user pastes, and copying and dragging within one client |
-//! | `wl_output` | 4 | one, of scale 1 |
+//! | `wl_output` | 4 | one, of the largest scale of any surface showing its windows, rounded to a whole one |
 //!
 //! # What is not
 //!
@@ -71,7 +71,8 @@
 //! - What a client copies stays with it: pasting it elsewhere in Beet is not
 //!   served.
 //! - `wp_viewporter`, `wp_fractional_scale_manager_v1`: no scale but whole
-//!   ones.
+//!   ones. A client drawing at another than its window's is as large and
+//!   coarser.
 //! - `wp_cursor_shape_manager_v1`: a cursor a client sets is never shown.
 //! - `zwp_pointer_constraints_v1`, `zwp_relative_pointer_manager_v1`,
 //!   `wl_touch`, tablets and gestures.

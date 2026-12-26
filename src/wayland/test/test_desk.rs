@@ -151,7 +151,7 @@ impl Desk {
 					)
 					.with_value(
 						style::properties::Height,
-						style::Length::Px(panel.y as f32),
+						style::Length::ViewportHeight(100.),
 					),
 				Rule::new()
 					.with_selector(Selector::state(View::ANY))
@@ -393,6 +393,15 @@ impl Desk {
 				ButtonState::Released,
 			);
 		});
+		self.settle();
+	}
+
+	/// Makes the panel a screen of `scale` pixels to the css pixel.
+	pub fn rescale(&mut self, scale: f32) {
+		let panel = self.panel;
+		self.world()
+			.entity_mut(panel)
+			.insert(PixelBuffer::metrics(scale));
 		self.settle();
 	}
 

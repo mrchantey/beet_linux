@@ -117,6 +117,86 @@ fn translates_the_pointer() {
 	blue.hear(&mut desk, |heard| heard == &Heard::PointerLeft);
 }
 
+/// A screen of twice the pixels shows a window as large as the page around
+/// it, sharp once its client draws them all, and its menu and its pointer
+/// where the client has them.
+#[beet::test]
+fn draws_at_the_scale_of_its_surface() {
+	let mut desk = Desk::new();
+	let red = desk.script("red", RED);
+	desk.rescale(2.);
+	desk.open(&[&red.key]);
+	desk.take(red.window);
+	// told before its size, which it would else draw at the scale it was
+	let size = PANE / 2;
+	let told = red.hear(&mut desk, |heard| {
+		heard
+			== &Heard::Configured {
+				size,
+				is_active: true,
+			}
+	});
+	told.contains(&Heard::Scaled(2)).xpect_true();
+	// a client drawing at no scale but its own fills it all the same
+	desk.until("red fills its pane", |desk| {
+		desk.frame(red.window).size() == PANE
+	});
+	desk.settle();
+	desk.pixel(0, 0).xpect_eq([255, 0, 0]);
+	desk.pixel(119, 119).xpect_eq([255, 0, 0]);
+	// a window's own positions are css pixels
+	desk.click(Vec2::new(50.5, 20.5), MouseButton::Left);
+	red.hear(&mut desk, |heard| heard == &Heard::Pressed(0x110))
+		.contains(&Heard::Pointed {
+			menu: false,
+			position: IVec2::new(50, 20),
+		})
+		.xpect_true();
+	// and one drawing at the screen's has each pixel of it
+	red.order(&mut desk, Order::Stripe {
+		scale: 2,
+		color: BLUE,
+	});
+	desk.until("each pixel is its own", |desk| {
+		desk.pixel(118, 119) == [0, 0, 255]
+	});
+	desk.pixel(119, 119).xpect_eq([255; 3]);
+	let changed = URect::new(20, 20, 40, 40);
+	red.order(&mut desk, Order::Scribble(GREEN));
+	red.order(&mut desk, Order::Touch(changed));
+	desk.until("what changed is painted", |desk| {
+		desk.pixel(20, 20) == [0, 255, 0]
+	});
+	desk.pixel(38, 39).xpect_eq([0, 255, 0]);
+	desk.pixel(40, 39).xpect_eq([0, 0, 255]);
+	red.client.order(Order::OpenMenu {
+		under: URect::new(5, 5, 25, 10),
+		size: UVec2::new(20, 15),
+		color: RED,
+	});
+	desk.until("the menu is painted", |desk| {
+		desk.pixel(10, 20) == [255, 0, 0]
+	});
+	desk.pixel(49, 49).xpect_eq([255, 0, 0]);
+	desk.world()
+		.query::<&WaylandPopup>()
+		.single(desk.app.world())
+		.unwrap()
+		.clone()
+		.xpect_eq(WaylandPopup {
+			position: IVec2::new(10, 20),
+			size: UVec2::new(40, 30),
+		});
+	// a screen changing scale leaves the size told as it was here, and the
+	// client that redraws nothing for it as large as the page
+	desk.rescale(1.);
+	red.hear(&mut desk, |heard| heard == &Heard::Scaled(1));
+	red.hear(
+		&mut desk,
+		|heard| matches!(heard, Heard::Configured { size, .. } if *size == PANE),
+	);
+}
+
 /// A menu opens where its window says, takes the keyboard, is clicked in its
 /// own place and is over once its window is left.
 #[beet::test]

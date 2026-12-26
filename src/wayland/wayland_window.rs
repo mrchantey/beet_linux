@@ -30,7 +30,7 @@ pub struct WaylandWindow {
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct WaylandPopup {
-	/// Its top left, from the window's.
+	/// Its top left from the window's, in the pixels of its frame.
 	pub position: IVec2,
 	/// How large it is, whatever of it the window's edge cuts off.
 	pub size: UVec2,
@@ -142,19 +142,36 @@ pub(super) fn ask_to_close(
 	}
 }
 
-/// System: tells each window the size it was offered.
+/// System: tells each window the size and the scale it was offered, asking
+/// for another update where that alone changed what it shows.
 pub(super) fn resize_windows(
-	windows: Populated<
-		(Entity, &ChildOf, &OfferedSize),
-		(With<WaylandWindow>, Changed<OfferedSize>),
+	mut windows: Populated<
+		(
+			Entity,
+			&ChildOf,
+			&mut PixelFrame,
+			&OfferedSize,
+			&OfferedScale,
+		),
+		(
+			With<WaylandWindow>,
+			Or<(Changed<OfferedSize>, Changed<OfferedScale>)>,
+		),
 	>,
 	mut displays: Query<&mut ClientDisplay>,
-) {
-	for (window, client, size) in windows.iter() {
+	mut frames: MessageWriter<RequestFrame>,
+) -> Result {
+	for (window, client, frame, size, scale) in windows.iter_mut() {
 		if let Ok(mut display) = displays.get_mut(client.parent()) {
+			// the protocol has whole scales alone
+			let scale = scale.0.round().max(1.) as u32;
+			if display.rescale(window, scale, frame)? {
+				frames.write(RequestFrame);
+			}
 			display.resize(window, size.0);
 		}
 	}
+	OK
 }
 
 /// System: gives each client's keyboard to its window in the focused view

@@ -26,11 +26,13 @@ use std::sync::atomic::Ordering;
 pub(super) struct WaylandSurfacePixels {
 	/// In the surface's own units, zero while it shows nothing.
 	size: UVec2,
+	/// How many of its pixels are across and down one of those units.
+	scale: u32,
 	/// Rgba row by row, each color multiplied by its alpha as Wayland has it.
 	pixels: Vec<u8>,
 	/// The room its pixels take.
 	_taken: Option<TakenPixels>,
-	/// What changed since [`Self::take_damage`].
+	/// What changed since [`Self::take_damage`], in the surface's own units.
 	damage: Vec<IRect>,
 	/// Whether the last buffer committed was one, shown or not, rather than
 	/// none, which is how a client hides a surface.
@@ -50,7 +52,8 @@ pub(super) struct TakenPixels {
 	bytes: usize,
 }
 
-/// A surface where a window shows it, `origin` from the window's top left.
+/// A surface where a window shows it, `origin` from the window's top left,
+/// both in the units its client counts in.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct WaylandSurfaceLayer {
 	pub surface: WlSurface,
@@ -153,10 +156,10 @@ impl WaylandSurfacePixels {
 		allowance: &PixelAllowance,
 	) -> Result {
 		with_buffer_contents(buffer, |start, len, data| -> Result {
-			let source = ShmSource::new(start, len, data, scale)?;
-			let size = source.size();
+			let source = ShmSource::new(start, len, data)?;
+			let size = source.size / scale;
 			let whole = IRect::from_corners(IVec2::ZERO, size.as_ivec2());
-			let damage = if self.size == size {
+			let damage = if (self.size, self.scale) == (size, scale) {
 				damage
 					.into_iter()
 					.map(|damage| Self::damaged(damage, scale as i32))
@@ -169,15 +172,15 @@ impl WaylandSurfacePixels {
 					is_attached: true,
 					..default()
 				};
-				let taken = allowance.take(size).ok_or_else(|| {
+				let taken = allowance.take(size * scale).ok_or_else(|| {
 					bevyhow!(
-						"a {}x{} buffer is more than its client may show",
-						size.x,
-						size.y
+						"a {} buffer is more than its client may show",
+						source.size
 					)
 				})?;
 				*self = Self {
 					size,
+					scale,
 					pixels: vec![0; taken.bytes],
 					_taken: Some(taken),
 					damage: default(),
@@ -186,16 +189,15 @@ impl WaylandSurfacePixels {
 				vec![whole]
 			};
 			let damage = Self::bounded(damage);
-			let width = size.x as usize;
-			for rect in damage.iter() {
-				for y in rect.min.y..rect.max.y {
+			let width = (size.x * scale) as usize;
+			for rect in damage.iter().map(|rect| rect.as_urect()) {
+				let [min, max] = [rect.min * scale, rect.max * scale];
+				for y in min.y..max.y {
 					let row = y as usize * width;
-					let start =
-						(row + rect.min.x as usize) * Self::BYTES_PER_PIXEL;
-					let end =
-						(row + rect.max.x as usize) * Self::BYTES_PER_PIXEL;
+					let start = (row + min.x as usize) * Self::BYTES_PER_PIXEL;
+					let end = (row + max.x as usize) * Self::BYTES_PER_PIXEL;
 					source.read_row(
-						UVec2::new(rect.min.x as u32, y as u32),
+						UVec2::new(min.x, y),
 						&mut self.pixels[start..end],
 					);
 				}
@@ -257,13 +259,14 @@ impl WaylandSurfacePixels {
 		core::mem::take(&mut self.damage)
 	}
 
-	/// Draws the surface, its top left at `origin`, over `rect` of the pixels
-	/// of a window `width` wide.
+	/// Draws the surface, its top left at `origin`, over `rect` of a window
+	/// `width` wide, whose pixels are `scale` to each of these units.
 	fn draw_over(
 		&self,
 		origin: IVec2,
 		rect: IRect,
-		width: i32,
+		width: u32,
+		scale: u32,
 		under: &mut [u8],
 	) {
 		let shown = rect.intersect(IRect::from_corners(
@@ -273,19 +276,41 @@ impl WaylandSurfacePixels {
 		if shown.is_empty() {
 			return;
 		}
-		let bytes = shown.width() as usize * Self::BYTES_PER_PIXEL;
-		let start = |place: IVec2, width: i32| {
+		// each from its own top left, one in pixels of the window and the
+		// other of the surface
+		let onto = IRect::as_urect(&shown);
+		let onto_min = onto.min * scale;
+		let columns = onto.width() * scale;
+		let from_min = (shown.min - origin).as_uvec2() * scale;
+		let start = |place: UVec2, width: u32| {
 			(place.y as usize * width as usize + place.x as usize)
 				* Self::BYTES_PER_PIXEL
 		};
-		for y in shown.min.y..shown.max.y {
-			let place = IVec2::new(shown.min.x, y);
-			let from = start(place - origin, self.size.x as i32);
-			let onto = start(place, width);
-			Self::draw_row(
-				&self.pixels[from..from + bytes],
-				&mut under[onto..onto + bytes],
+		let bytes = columns as usize * Self::BYTES_PER_PIXEL;
+		let mut resized = Vec::new();
+		for y in 0..onto.height() * scale {
+			let line = start(
+				UVec2::new(0, (from_min.y + y) * self.scale / scale),
+				self.size.x * self.scale,
 			);
+			let line = &self.pixels[line..];
+			let row = match self.scale == scale {
+				true => &line[start(UVec2::new(from_min.x, 0), 0)..][..bytes],
+				// drawn for a screen of another scale, by the nearest pixel
+				false => {
+					resized.clear();
+					resized.extend((0..columns).flat_map(|x| {
+						let column = (from_min.x + x) * self.scale / scale;
+						let pixel = start(UVec2::new(column, 0), 0);
+						line[pixel..pixel + Self::BYTES_PER_PIXEL]
+							.iter()
+							.copied()
+					}));
+					&resized
+				}
+			};
+			let place = start(onto_min + UVec2::new(0, y), width * scale);
+			Self::draw_row(row, &mut under[place..place + bytes]);
 		}
 	}
 
@@ -350,17 +375,24 @@ impl WaylandSurfaceLayer {
 	}
 
 	/// Paints `rect` of a window of `size` showing `layers`, the lowest first,
-	/// onto its `pixels`, straight alpha rgba.
+	/// onto its `pixels`, straight alpha rgba and `scale` to each unit.
 	pub fn paint(
 		layers: &[WaylandSurfaceLayer],
 		rect: IRect,
 		size: UVec2,
+		scale: u32,
 		pixels: &mut [u8],
 	) {
-		let width = size.x as usize * WaylandSurfacePixels::BYTES_PER_PIXEL;
-		let start = rect.min.x as usize * WaylandSurfacePixels::BYTES_PER_PIXEL;
-		let end = rect.max.x as usize * WaylandSurfacePixels::BYTES_PER_PIXEL;
-		let rows = rect.min.y as usize..rect.max.y as usize;
+		let bytes = |units: u32| {
+			units as usize
+				* scale as usize
+				* WaylandSurfacePixels::BYTES_PER_PIXEL
+		};
+		let painted = rect.as_urect();
+		let width = bytes(size.x);
+		let [start, end] = [bytes(painted.min.x), bytes(painted.max.x)];
+		let rows =
+			(painted.min.y * scale) as usize..(painted.max.y * scale) as usize;
 		for y in rows.clone() {
 			pixels[y * width..][start..end].fill(0);
 		}
@@ -369,7 +401,8 @@ impl WaylandSurfaceLayer {
 				WaylandSurfacePixels::of(states).draw_over(
 					layer.origin,
 					rect,
-					size.x as i32,
+					size.x,
+					scale,
 					pixels,
 				)
 			});
@@ -389,10 +422,7 @@ struct ShmSource {
 	start: *const u8,
 	/// The bytes from one row to the next.
 	stride: usize,
-	/// In buffer pixels.
-	buffer_size: UVec2,
-	/// How many buffer pixels each pixel read stands for, each way.
-	scale: u32,
+	size: UVec2,
 	/// Whether its alpha means anything.
 	has_alpha: bool,
 }
@@ -406,7 +436,6 @@ impl ShmSource {
 		pool: *const u8,
 		len: usize,
 		data: smithay::wayland::shm::BufferData,
-		scale: u32,
 	) -> Result<Self> {
 		let has_alpha = match data.format {
 			wl_shm::Format::Argb8888 => true,
@@ -429,24 +458,19 @@ impl ShmSource {
 			// SAFETY: `offset` lies in the pool, as `end` does
 			start: unsafe { pool.add(offset) },
 			stride,
-			buffer_size: UVec2::new(width as u32, height as u32),
-			scale,
+			size: UVec2::new(width as u32, height as u32),
 			has_alpha,
 		}
 		.xok()
 	}
 
-	/// How many pixels are read of it.
-	fn size(&self) -> UVec2 { self.buffer_size / self.scale }
-
 	/// Reads the row from `place` on into `row` as rgba.
 	fn read_row(&self, place: UVec2, row: &mut [u8]) {
-		let line = (place.y * self.scale) as usize * self.stride;
+		let line = place.y as usize * self.stride;
 		for (x, pixel) in (place.x..)
 			.zip(row.chunks_exact_mut(WaylandSurfacePixels::BYTES_PER_PIXEL))
 		{
-			let column = (x * self.scale) as usize
-				* WaylandSurfacePixels::BYTES_PER_PIXEL;
+			let column = x as usize * WaylandSurfacePixels::BYTES_PER_PIXEL;
 			// SAFETY: `place` and `row` lie in `Self::size`, all of which
 			// `Self::new` found in the pool, and no reference is made to
 			// memory the client may write
@@ -469,6 +493,7 @@ mod test {
 	fn surface(size: UVec2, pixel: [u8; 4]) -> WaylandSurfacePixels {
 		WaylandSurfacePixels {
 			size,
+			scale: 1,
 			pixels: pixel.repeat((size.x * size.y) as usize),
 			..default()
 		}
@@ -484,12 +509,14 @@ mod test {
 			IVec2::ZERO,
 			rect,
 			2,
+			1,
 			&mut pixels,
 		);
 		surface(UVec2::new(2, 1), [128, 0, 0, 128]).draw_over(
 			IVec2::ZERO,
 			rect,
 			2,
+			1,
 			&mut pixels,
 		);
 		WaylandSurfacePixels::straighten(&mut pixels);
@@ -505,6 +532,7 @@ mod test {
 			IVec2::splat(2),
 			rect,
 			4,
+			1,
 			&mut pixels,
 		);
 		pixels
@@ -514,6 +542,39 @@ mod test {
 			.map(|(index, _)| index)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![10]);
+	}
+
+	/// A surface drawn for one scale is as large in a window of another, and
+	/// each of its pixels is one of a window of its own.
+	#[beet::test]
+	fn draws_at_any_scale() {
+		let halves = |scale: u32| WaylandSurfacePixels {
+			size: UVec2::ONE,
+			scale,
+			pixels: (0..scale * scale)
+				.flat_map(|index| [index as u8, 0, 0, 255])
+				.collect(),
+			..default()
+		};
+		let drawn = |from: u32, onto: u32| {
+			let mut pixels = vec![0; (2 * onto * onto * 4) as usize];
+			halves(from).draw_over(
+				IVec2::X,
+				IRect::new(0, 0, 2, 1),
+				2,
+				onto,
+				&mut pixels,
+			);
+			pixels
+				.chunks_exact(4)
+				.map(|pixel| (pixel[3] > 0).then_some(pixel[0]))
+				.collect::<Vec<_>>()
+		};
+		drawn(1, 1).xpect_eq(vec![None, Some(0)]);
+		drawn(2, 1).xpect_eq(vec![None, Some(0)]);
+		let row = |left, right| [None, None, Some(left), Some(right)];
+		drawn(1, 2).xpect_eq([row(0, 0), row(0, 0)].concat());
+		drawn(2, 2).xpect_eq([row(0, 1), row(2, 3)].concat());
 	}
 
 	/// What is taken is given back as it drops, and never more than is left.
@@ -541,7 +602,7 @@ mod test {
 				stride: width * 4,
 				format: wl_shm::Format::Argb8888,
 			};
-			ShmSource::new(memory.as_ptr(), memory.len(), data, 1).is_ok()
+			ShmSource::new(memory.as_ptr(), memory.len(), data).is_ok()
 		};
 		buffer(4, 4, 0).xpect_true();
 		buffer(4, 4, 4).xpect_false();
