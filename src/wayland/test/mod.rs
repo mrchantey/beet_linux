@@ -2,9 +2,10 @@
 //! every pixel and event is known, and with [`real_clients`] programs of
 //! others.
 mod real_clients;
-mod test_client;
+pub mod test_client;
 mod test_desk;
 use super::*;
+use beet::exports::bevy::input::ButtonState;
 use beet::exports::bevy::input::keyboard::Key;
 use beet::exports::bevy::input::keyboard::KeyCode;
 use beet::exports::bevy::input::mouse::MouseButton;
@@ -107,11 +108,13 @@ fn translates_the_pointer() {
 			position: IVec2::new(10, 7),
 		})
 		.xpect_true();
+	// and nowhere once it is off that pane
+	desk.hover(Vec2::new(5., 7.));
+	blue.hear(&mut desk, |heard| heard == &Heard::PointerLeft);
 }
 
 /// A menu opens where its window says, takes the keyboard, is clicked in its
-/// own place, slides in from the edge it would cross and is over once its
-/// window is left.
+/// own place and is over once its window is left.
 #[beet::test]
 fn places_a_menu_in_its_window() {
 	let (mut desk, red, blue) = two();
@@ -121,7 +124,7 @@ fn places_a_menu_in_its_window() {
 		desk.frame(red.window).size() == PANE
 	});
 	let size = UVec2::new(40, 30);
-	red.order(&mut desk, Order::OpenMenu {
+	red.client.order(Order::OpenMenu {
 		under: URect::new(10, 10, 50, 20),
 		size,
 		color: GREEN,
@@ -165,8 +168,66 @@ fn places_a_menu_in_its_window() {
 		.xpect_eq(0);
 }
 
+/// A menu slides in from the edge it would cross, where it is told to go and
+/// as its window shrinks, moving once its client has drawn it there, and one
+/// its client keeps open is shown no longer than it should be.
+#[beet::test]
+fn keeps_a_menu_in_its_window() {
+	let (mut desk, red, blue) = two();
+	desk.take(red.window);
+	desk.until("red fills its pane", |desk| {
+		desk.frame(red.window).size() == PANE
+	});
+	let size = UVec2::new(40, 30);
+	let corner = URect::new(100, 100, 120, 110);
+	let placed = |x, y| {
+		let position = IVec2::new(x, y);
+		move |heard: &Heard| heard == &Heard::MenuPlaced { position, size }
+	};
+	red.client.order(Order::OpenMenu {
+		under: corner,
+		size,
+		color: GREEN,
+	});
+	red.hear(&mut desk, placed(80, 90));
+	desk.until("the menu is in the corner", |desk| {
+		desk.pixel(119, 119) == [0, 255, 0]
+	});
+	desk.pixel(79, 119).xpect_eq([255, 0, 0]);
+	let panel = desk.panel;
+	desk.world()
+		.entity_mut(panel)
+		.insert(PixelBuffer::new(UVec2::new(200, 120), PixelFormat::Rgb888));
+	red.hear(&mut desk, placed(60, 90));
+	desk.until("the menu is in the nearer corner", |desk| {
+		desk.pixel(99, 119) == [0, 255, 0] && desk.pixel(59, 119) == [255, 0, 0]
+	});
+	red.client.order(Order::MoveMenu {
+		under: URect::new(0, 100, 20, 110),
+		size,
+	});
+	red.hear(&mut desk, placed(0, 90));
+	desk.until("the menu is in the other", |desk| {
+		desk.pixel(0, 119) == [0, 255, 0] && desk.pixel(99, 119) == [255, 0, 0]
+	});
+	red.order(&mut desk, Order::KeepMenu);
+	desk.take(blue.window);
+	red.hear(&mut desk, |heard| heard == &Heard::MenuDone);
+	desk.until("the menu is hidden", |desk| {
+		desk.frame(red.window)
+			.pixels()
+			.chunks_exact(4)
+			.all(|pixel| pixel == RED)
+	});
+	desk.world()
+		.query::<&WaylandPopup>()
+		.iter(desk.app.world())
+		.count()
+		.xpect_eq(0);
+}
+
 /// What a client draws over a buffer it was given back is never seen before
-/// it is committed.
+/// it is committed, nor then but where it says it changed.
 #[beet::test]
 fn shows_no_buffer_reused_early() {
 	let (mut desk, red, _blue) = two();
@@ -183,6 +244,177 @@ fn shows_no_buffer_reused_early() {
 			.all(|pixel| pixel == color)
 			.xpect_true();
 	}
+	let touched = URect::new(3, 4, 8, 9);
+	red.order(&mut desk, Order::Touch(touched));
+	desk.settle();
+	let frame = desk.frame(red.window);
+	(0..frame.size().y)
+		.flat_map(|y| (0..frame.size().x).map(move |x| UVec2::new(x, y)))
+		.filter(|place| frame.pixel(*place) == GREEN)
+		.count()
+		.xpect_eq((touched.width() * touched.height()) as usize);
+	frame.pixel(UVec2::new(3, 4)).xpect_eq(GREEN);
+	frame.pixel(UVec2::new(7, 8)).xpect_eq(GREEN);
+}
+
+/// A window its client hides is shown again as it asks, told its size anew,
+/// what it committed of itself meanwhile being no fault.
+#[beet::test]
+fn shows_a_window_again() {
+	let (mut desk, red, _blue) = two();
+	red.order(&mut desk, Order::Hide);
+	desk.until("red hides", |desk| {
+		desk.frame(red.window).size() == UVec2::ZERO
+	});
+	red.client.order(Order::AddPart {
+		position: IVec2::new(2, 3),
+		size: UVec2::splat(4),
+		color: GREEN,
+	});
+	red.hear(&mut desk, |heard| matches!(heard, Heard::Configured { .. }));
+	desk.until("red shows itself and its part", |desk| {
+		desk.pixel(0, 0) == [255, 0, 0] && desk.pixel(2, 3) == [0, 255, 0]
+	});
+	// and what a part covered is seen as it goes, with no word of the window
+	red.order(&mut desk, Order::DropPart);
+	desk.until("the part is gone", |desk| desk.pixel(2, 3) == [255, 0, 0]);
+	// told once more, by the commit asking alone
+	red.order(&mut desk, Order::Hide);
+	red.order(&mut desk, Order::Show);
+	desk.until("red shows again", |desk| desk.pixel(2, 3) == [255, 0, 0]);
+}
+
+/// A window closed and another opened on its surface at once are two, the
+/// second with a key of its own.
+#[beet::test]
+fn tells_a_window_from_one_on_its_surface() {
+	let (mut desk, red, _blue) = two();
+	red.order(&mut desk, Order::Reopen);
+	desk.until("the second opens", |desk| {
+		desk.world()
+			.query::<(&WaylandWindow, &PixelFrame)>()
+			.iter(desk.app.world())
+			.any(|(window, frame)| {
+				window.title == "reopened" && frame.size() != UVec2::ZERO
+			})
+	});
+	desk.find_window(&red.key).xpect_none();
+	desk.world()
+		.query::<&WaylandWindow>()
+		.iter(desk.app.world())
+		.count()
+		.xpect_eq(2);
+}
+
+/// What one client says to break the server leaves every other shown and
+/// heard, and costs it no more than itself.
+#[beet::test]
+fn outlives_misuse() {
+	for misuse in [
+		Misuse::OwnParent,
+		Misuse::EmptyPool,
+		Misuse::NegativeDamage,
+		Misuse::ManyPools,
+	] {
+		let (mut desk, red, blue) = two();
+		red.client.order(Order::Misuse(misuse));
+		match misuse {
+			Misuse::OwnParent => {
+				red.hear(&mut desk, |heard| heard == &Heard::MenuDone);
+			}
+			// a fault to the protocol's code in a build that asserts alone
+			Misuse::NegativeDamage => {}
+			_ => desk.until("red is put out", |desk| {
+				desk.find_window(&red.key).is_none()
+			}),
+		}
+		blue.order(&mut desk, Order::Fill(GREEN));
+		desk.until("blue turns green", |desk| {
+			desk.pixel(125, 5) == [0, 255, 0]
+		});
+	}
+}
+
+/// A window made vast by a part far away shows nothing, rather than taking
+/// the memory it would, until that part goes.
+#[beet::test]
+fn shows_no_window_past_its_room() {
+	let (mut desk, red, _blue) = two();
+	red.order(&mut desk, Order::AddPart {
+		position: IVec2::MAX,
+		size: UVec2::ONE,
+		color: GREEN,
+	});
+	desk.settle();
+	desk.frame(red.window).size().xpect_eq(UVec2::ZERO);
+	red.order(&mut desk, Order::DropPart);
+	desk.until("red shows again", |desk| desk.pixel(0, 0) == [255, 0, 0]);
+}
+
+/// A key types what the user's own keyboard did, whatever they hold for it
+/// there, which is held again once it is typed.
+#[beet::test]
+fn types_what_a_user_holds_other_keys_for() {
+	use ButtonState::*;
+	let mut desk = Desk::new();
+	let red = desk.script("red", RED);
+	desk.open(&[&red.key]);
+	desk.take(red.window);
+	let mut turns = |turns: &[(KeyCode, Key, &str, ButtonState)]| {
+		for (key_code, key, text, state) in turns.iter().cloned() {
+			desk.turn(key_code, key, text, state);
+		}
+		desk.settle();
+		red.order(&mut desk, Order::Fill(RED))
+			.into_iter()
+			.filter_map(|heard| match heard {
+				Heard::Key { code, is_pressed } => Some(if is_pressed {
+					code as i32
+				} else {
+					-(code as i32)
+				}),
+				_ => None,
+			})
+			.collect::<Vec<_>>()
+	};
+	turns(&[]);
+	let one = || Key::Character("1".into());
+	// a french `1` is shifted: shift 42 is let go of around the key 2
+	turns(&[
+		(KeyCode::ShiftLeft, Key::Shift, "", Pressed),
+		(KeyCode::Digit1, one(), "1", Pressed),
+		(KeyCode::Digit1, one(), "1", Released),
+		(KeyCode::ShiftLeft, Key::Shift, "", Released),
+	])
+	.xpect_eq(vec![42, -42, 2, 42, -2, -42]);
+	// a german `@` is on the right alt, 100, and a us one on shift and 3
+	let at = || Key::Character("@".into());
+	turns(&[
+		(KeyCode::AltRight, Key::AltGraph, "", Pressed),
+		(KeyCode::KeyQ, at(), "@", Pressed),
+		(KeyCode::KeyQ, at(), "@", Released),
+		(KeyCode::AltRight, Key::AltGraph, "", Released),
+	])
+	.xpect_eq(vec![100, -100, 42, 3, -42, 100, -3, -100]);
+	// a capital by caps lock, 58, asks for no shift
+	let capital = || Key::Character("A".into());
+	turns(&[
+		(KeyCode::CapsLock, Key::CapsLock, "", Pressed),
+		(KeyCode::CapsLock, Key::CapsLock, "", Released),
+		(KeyCode::KeyA, capital(), "A", Pressed),
+		(KeyCode::KeyA, capital(), "A", Released),
+	])
+	.xpect_eq(vec![58, -58, 30, -30]);
+	// a shortcut is what is held
+	let copy = || Key::Character("c".into());
+	turns(&[
+		(KeyCode::ControlLeft, Key::Control, "", Pressed),
+		(KeyCode::KeyC, copy(), "\u{3}", Pressed),
+		(KeyCode::KeyC, copy(), "\u{3}", Released),
+		(KeyCode::ControlLeft, Key::Control, "", Released),
+	])
+	.contains(&46)
+	.xpect_true();
 }
 
 /// Each window closes on its own: a view gone ends nothing, a window asked
@@ -198,7 +430,7 @@ fn ends_a_view_a_window_and_a_client() {
 
 	desk.world()
 		.with_state::<WaylandClientQuery, _>(|mut clients| {
-			clients.close(&Caller::Package, &red.key)
+			clients.close_window(&Caller::Package, &red.key)
 		})
 		.unwrap();
 	red.hear(&mut desk, |heard| heard == &Heard::AskedToClose);
@@ -209,7 +441,7 @@ fn ends_a_view_a_window_and_a_client() {
 
 	desk.world()
 		.with_state::<WaylandClientQuery, _>(|mut clients| {
-			clients.kill(&Caller::Package, &blue.key)
+			clients.kill_client(&Caller::Package, &blue.key)
 		})
 		.unwrap();
 	desk.settle();
@@ -219,6 +451,72 @@ fn ends_a_view_a_window_and_a_client() {
 		.iter(desk.app.world())
 		.count()
 		.xpect_eq(0);
+}
+
+/// Killing a client kills its program, though it never connected.
+#[beet::test]
+fn kills_a_program() {
+	let mut desk = Desk::new();
+	let directory = TempDir::new().unwrap();
+	let written = directory.join("pid");
+	let key = desk.launch(
+		Caller::Package,
+		ChildProcess::new("sh").with_args([
+			"-c",
+			&format!(
+				"echo $$ > {written}.new; mv {written}.new {written}; exec sleep 600"
+			),
+		]),
+	);
+	desk.until("the program runs", |_| fs_ext::exists(&written).unwrap());
+	let program = fs_ext::read_to_string(&written)
+		.unwrap()
+		.trim()
+		.xmap(|program| AbsPath::new(format!("/proc/{program}")).unwrap());
+	fs_ext::exists(&program).unwrap().xpect_true();
+	desk.world()
+		.with_state::<WaylandClientQuery, _>(|mut clients| {
+			clients.kill_client(&Caller::Package, &key)
+		})
+		.unwrap();
+	desk.until("the program is gone", |_| {
+		!fs_ext::exists(&program).unwrap()
+	});
+}
+
+/// The server boots where `--server` names it, and with none named where it
+/// is a default.
+#[beet::test]
+fn boots_as_it_is_selected() {
+	for (default_boot, selected, is_serving) in [
+		(true, None, true),
+		(false, None, false),
+		(false, Some("wayland"), true),
+		(true, Some("http"), false),
+	] {
+		let mut world = (AsyncPlugin, WaylandPlugin).into_world();
+		let server = world
+			.spawn(WaylandServer {
+				default_boot,
+				..default()
+			})
+			.id();
+		let request = match selected {
+			Some(server) => Request::get("/").with_param("server", server),
+			None => Request::get("/"),
+		};
+		world.entity_mut(server).run_async_local(async |server| {
+			server.call::<Request, Response>(request).await.ok();
+			OK
+		});
+		for _ in 0..5 {
+			world.update_local();
+		}
+		world
+			.entity(server)
+			.contains::<ServesWayland>()
+			.xpect_eq(is_serving);
+	}
 }
 
 /// A client crashing takes its own window alone, whose view says so, and the
@@ -280,8 +578,8 @@ fn answers_its_owner_alone() {
 	desk.pixel(5, 5).xpect_eq([255, 0, 0]);
 	desk.world()
 		.with_state::<WaylandClientQuery, _>(|mut clients| {
-			clients.close(&other, &red.key).xpect_err();
-			clients.kill(&other, &red.key).xpect_err();
+			clients.close_window(&other, &red.key).xpect_err();
+			clients.kill_client(&other, &red.key).xpect_err();
 			clients.list(&other).xpect_empty();
 			clients.list(&Caller::Package).len().xpect_eq(2);
 		});
@@ -313,41 +611,43 @@ fn paces_the_frames_of_a_window_in_view() {
 #[beet::test]
 fn works_over_routes() {
 	const ROUTES: &str = r#"
-<Route path="editor" {LaunchWaylandClient{command:"scripted", args:["editor", "255,0,0,255"], open:"signed-in"}}/>
-<Route path="list" {ListWaylandClients{open:"signed-in"}}/>
-<Route path="close" {CloseWaylandWindow{open:"signed-in"}}/>
-<Route path="kill" {KillWaylandClient{open:"signed-in"}}/>
+<Route path="editor">
+	<WaylandLauncher command="scripted" args=["editor", "255,0,0,255"] open="signed-in"/>
+</Route>
 "#;
 	let [alice, bob] = ["did:web:alice.example", "did:web:bob.example"]
 		.map(|did| Caller::Account(Did::parse(did).unwrap()));
 	let mut desk = Desk::new();
 	let router = desk.route(ROUTES);
-	desk.call(router, &Caller::Anonymous, "/editor")
+	desk.call(router, &Caller::Anonymous, "/editor/launch")
 		.0
 		.xpect_eq(StatusCode::FORBIDDEN);
 
-	let (status, launched) = desk.call(router, &alice, "/editor");
+	let (status, launched) = desk.call(router, &alice, "/editor/launch");
 	status.xpect_eq(StatusCode::OK);
 	let launched = MediaBytes::new_json(launched)
 		.deserialize::<WaylandClientInfo>()
 		.unwrap();
 	desk.window(&launched.key);
-	desk.call(router, &alice, "/list")
+	desk.call(router, &alice, "/editor/list")
 		.1
 		.xpect_contains("test.client");
-	desk.call(router, &bob, "/list").1.xpect_eq("[]");
+	desk.call(router, &bob, "/editor/list").1.xpect_eq("[]");
 
-	let paths =
-		["close", "kill"].map(|verb| format!("/{verb}/{}", launched.key));
+	let paths = ["close", "kill"]
+		.map(|verb| format!("/editor/{verb}/{}", launched.key));
 	for path in &paths {
 		desk.call(router, &bob, path)
 			.0
 			.xpect_eq(StatusCode::NOT_FOUND);
 	}
+	desk.call(router, &alice, "/editor/kill/not a key")
+		.0
+		.xpect_eq(StatusCode::BAD_REQUEST);
 	for path in &paths {
 		desk.call(router, &alice, path).0.xpect_eq(StatusCode::OK);
 	}
 	desk.settle();
 	desk.find_window(&launched.key).xpect_none();
-	desk.call(router, &alice, "/list").1.xpect_eq("[]");
+	desk.call(router, &alice, "/editor/list").1.xpect_eq("[]");
 }

@@ -1,8 +1,7 @@
-//! [`SurfacePixels`], a copy of what a Wayland surface last committed, and
+//! [`WaylandSurfacePixels`], a copy of what a Wayland surface last committed, and
 //! the layers of a window painted from them.
 use beet::exports::bevy::math::IRect;
 use beet::exports::bevy::math::IVec2;
-use beet::exports::bevy::math::URect;
 use beet::exports::bevy::math::UVec2;
 use beet::prelude::*;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
@@ -24,26 +23,36 @@ use std::sync::atomic::Ordering;
 /// is given back at once: what a client draws in a buffer it was handed back
 /// is never seen before it commits it.
 #[derive(Debug, Default)]
-pub(super) struct SurfacePixels {
+pub(super) struct WaylandSurfacePixels {
 	/// In the surface's own units, zero while it shows nothing.
 	size: UVec2,
 	/// Rgba row by row, each color multiplied by its alpha as Wayland has it.
 	pixels: Vec<u8>,
-	/// Where the pixels were taken from.
-	allowance: PixelAllowance,
+	/// The room its pixels take.
+	_taken: Option<TakenPixels>,
 	/// What changed since [`Self::take_damage`].
 	damage: Vec<IRect>,
+	/// Whether the last buffer committed was one, shown or not, rather than
+	/// none, which is how a client hides a surface.
+	is_attached: bool,
 }
 
 /// How many more bytes of pixels a client may have kept here, which its own
 /// environment bounds nothing of: a buffer it shares may be larger than any
-/// memory it holds.
+/// memory it holds, and two surfaces far apart make a window larger than both.
 #[derive(Debug, Clone)]
 pub(super) struct PixelAllowance(Arc<AtomicUsize>);
 
+/// Bytes taken of a [`PixelAllowance`], given back as this drops.
+#[derive(Debug)]
+pub(super) struct TakenPixels {
+	allowance: PixelAllowance,
+	bytes: usize,
+}
+
 /// A surface where a window shows it, `origin` from the window's top left.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct SurfaceLayer {
+pub(super) struct WaylandSurfaceLayer {
 	pub surface: WlSurface,
 	pub origin: IVec2,
 	pub size: UVec2,
@@ -54,28 +63,35 @@ impl Default for PixelAllowance {
 }
 
 impl PixelAllowance {
-	/// Eight windows filling a 4K screen.
-	const BYTES: usize = 8 * 3840 * 2160 * PixelFrame::BYTES_PER_PIXEL;
+	/// Eight windows filling a 4K screen, each kept as its surfaces and as
+	/// its frame.
+	const BYTES: usize = 2 * 8 * 3840 * 2160 * PixelFrame::BYTES_PER_PIXEL;
 
-	/// Takes `bytes`, returning whether that many were left.
-	fn take(&self, bytes: usize) -> bool {
+	/// Takes the bytes of `size` pixels, `None` where fewer are left.
+	pub fn take(&self, size: UVec2) -> Option<TakenPixels> {
+		let bytes = (size.x as usize)
+			.saturating_mul(size.y as usize)
+			.saturating_mul(PixelFrame::BYTES_PER_PIXEL);
 		self.0
 			.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
 				left.checked_sub(bytes)
 			})
-			.is_ok()
-	}
-
-	fn give_back(&self, bytes: usize) {
-		self.0.fetch_add(bytes, Ordering::Relaxed);
+			.ok()?;
+		TakenPixels {
+			allowance: self.clone(),
+			bytes,
+		}
+		.xsome()
 	}
 }
 
-impl Drop for SurfacePixels {
-	fn drop(&mut self) { self.allowance.give_back(self.pixels.len()); }
+impl Drop for TakenPixels {
+	fn drop(&mut self) {
+		self.allowance.0.fetch_add(self.bytes, Ordering::Relaxed);
+	}
 }
 
-impl SurfacePixels {
+impl WaylandSurfacePixels {
 	/// Past this many rectangles, one around them all is copied and painted.
 	const MAX_DAMAGE: usize = 8;
 	const BYTES_PER_PIXEL: usize = PixelFrame::BYTES_PER_PIXEL;
@@ -96,6 +112,9 @@ impl SurfacePixels {
 	/// The size shown, zero while the surface shows nothing.
 	pub fn size(&self) -> UVec2 { self.size }
 
+	/// Whether the client last gave the surface a buffer, not taking it away.
+	pub fn is_attached(&self) -> bool { self.is_attached }
+
 	/// Takes the buffer the surface last committed, if it has yet to, copying
 	/// what it damaged and giving the buffer back.
 	pub fn commit(states: &SurfaceData, allowance: &PixelAllowance) {
@@ -111,6 +130,7 @@ impl SurfacePixels {
 		let mut pixels = Self::of(states);
 		match assignment {
 			Some(BufferAssignment::NewBuffer(buffer)) => {
+				pixels.is_attached = true;
 				if let Err(err) =
 					pixels.copy_buffer(&buffer, damage, scale, allowance)
 				{
@@ -145,21 +165,23 @@ impl SurfacePixels {
 					.collect()
 			} else {
 				// what it showed is given back before more is taken
-				*self = default();
-				let bytes =
-					size.x as usize * size.y as usize * Self::BYTES_PER_PIXEL;
-				if !allowance.take(bytes) {
-					bevybail!(
+				*self = Self {
+					is_attached: true,
+					..default()
+				};
+				let taken = allowance.take(size).ok_or_else(|| {
+					bevyhow!(
 						"a {}x{} buffer is more than its client may show",
 						size.x,
 						size.y
-					);
-				}
+					)
+				})?;
 				*self = Self {
 					size,
-					pixels: vec![0; bytes],
-					allowance: allowance.clone(),
+					pixels: vec![0; taken.bytes],
+					_taken: Some(taken),
 					damage: default(),
+					is_attached: true,
 				};
 				vec![whole]
 			};
@@ -235,24 +257,31 @@ impl SurfacePixels {
 		core::mem::take(&mut self.damage)
 	}
 
-	/// Draws the surface, its top left at `origin`, over the pixels of `rect`,
-	/// both of one window.
-	fn draw_over(&self, origin: IVec2, rect: IRect, under: &mut [u8]) {
+	/// Draws the surface, its top left at `origin`, over `rect` of the pixels
+	/// of a window `width` wide.
+	fn draw_over(
+		&self,
+		origin: IVec2,
+		rect: IRect,
+		width: i32,
+		under: &mut [u8],
+	) {
 		let shown = rect.intersect(IRect::from_corners(
 			origin,
-			origin + self.size.as_ivec2(),
+			origin.saturating_add(self.size.as_ivec2()),
 		));
 		if shown.is_empty() {
 			return;
 		}
 		let bytes = shown.width() as usize * Self::BYTES_PER_PIXEL;
 		let start = |place: IVec2, width: i32| {
-			(place.y * width + place.x) as usize * Self::BYTES_PER_PIXEL
+			(place.y as usize * width as usize + place.x as usize)
+				* Self::BYTES_PER_PIXEL
 		};
 		for y in shown.min.y..shown.max.y {
 			let place = IVec2::new(shown.min.x, y);
 			let from = start(place - origin, self.size.x as i32);
-			let onto = start(place - rect.min, rect.width());
+			let onto = start(place, width);
 			Self::draw_row(
 				&self.pixels[from..from + bytes],
 				&mut under[onto..onto + bytes],
@@ -297,46 +326,59 @@ impl SurfacePixels {
 	}
 }
 
-impl SurfaceLayer {
+impl WaylandSurfaceLayer {
 	/// Where the window shows it.
 	pub fn rect(&self) -> IRect {
-		IRect::from_corners(self.origin, self.origin + self.size.as_ivec2())
+		IRect::from_corners(
+			self.origin,
+			self.origin.saturating_add(self.size.as_ivec2()),
+		)
 	}
 
 	/// What the surface changed since it was last asked, in the window's
 	/// units.
 	pub fn take_damage(&self) -> Vec<IRect> {
 		with_states(&self.surface, |states| {
-			SurfacePixels::of(states).take_damage()
+			WaylandSurfacePixels::of(states).take_damage()
 		})
 		.into_iter()
 		.map(|rect| IRect {
-			min: rect.min + self.origin,
-			max: rect.max + self.origin,
+			min: rect.min.saturating_add(self.origin),
+			max: rect.max.saturating_add(self.origin),
 		})
 		.collect()
 	}
 
-	/// The pixels of `rect` of a window showing `layers`, the lowest first,
-	/// as straight alpha rgba.
-	pub fn paint(layers: &[SurfaceLayer], rect: URect) -> Vec<u8> {
-		let size = rect.size();
-		let mut pixels = vec![
-			0;
-			(size.x * size.y) as usize
-				* SurfacePixels::BYTES_PER_PIXEL
-		];
+	/// Paints `rect` of a window of `size` showing `layers`, the lowest first,
+	/// onto its `pixels`, straight alpha rgba.
+	pub fn paint(
+		layers: &[WaylandSurfaceLayer],
+		rect: IRect,
+		size: UVec2,
+		pixels: &mut [u8],
+	) {
+		let width = size.x as usize * WaylandSurfacePixels::BYTES_PER_PIXEL;
+		let start = rect.min.x as usize * WaylandSurfacePixels::BYTES_PER_PIXEL;
+		let end = rect.max.x as usize * WaylandSurfacePixels::BYTES_PER_PIXEL;
+		let rows = rect.min.y as usize..rect.max.y as usize;
+		for y in rows.clone() {
+			pixels[y * width..][start..end].fill(0);
+		}
 		for layer in layers {
 			with_states(&layer.surface, |states| {
-				SurfacePixels::of(states).draw_over(
+				WaylandSurfacePixels::of(states).draw_over(
 					layer.origin,
-					rect.as_irect(),
-					&mut pixels,
+					rect,
+					size.x as i32,
+					pixels,
 				)
 			});
 		}
-		SurfacePixels::straighten(&mut pixels);
-		pixels
+		for y in rows {
+			WaylandSurfacePixels::straighten(
+				&mut pixels[y * width..][start..end],
+			);
+		}
 	}
 }
 
@@ -374,7 +416,7 @@ impl ShmSource {
 		let [offset, stride, width, height] =
 			[data.offset, data.stride, data.width, data.height]
 				.map(|value| usize::try_from(value).unwrap_or(usize::MAX));
-		let row = width.saturating_mul(SurfacePixels::BYTES_PER_PIXEL);
+		let row = width.saturating_mul(WaylandSurfacePixels::BYTES_PER_PIXEL);
 		let end = height
 			.saturating_sub(1)
 			.saturating_mul(stride)
@@ -401,10 +443,10 @@ impl ShmSource {
 	fn read_row(&self, place: UVec2, row: &mut [u8]) {
 		let line = (place.y * self.scale) as usize * self.stride;
 		for (x, pixel) in (place.x..)
-			.zip(row.chunks_exact_mut(SurfacePixels::BYTES_PER_PIXEL))
+			.zip(row.chunks_exact_mut(WaylandSurfacePixels::BYTES_PER_PIXEL))
 		{
-			let column =
-				(x * self.scale) as usize * SurfacePixels::BYTES_PER_PIXEL;
+			let column = (x * self.scale) as usize
+				* WaylandSurfacePixels::BYTES_PER_PIXEL;
 			// SAFETY: `place` and `row` lie in `Self::size`, all of which
 			// `Self::new` found in the pool, and no reference is made to
 			// memory the client may write
@@ -424,13 +466,11 @@ impl ShmSource {
 mod test {
 	use super::*;
 
-	fn surface(size: UVec2, pixel: [u8; 4]) -> SurfacePixels {
-		SurfacePixels {
+	fn surface(size: UVec2, pixel: [u8; 4]) -> WaylandSurfacePixels {
+		WaylandSurfacePixels {
 			size,
 			pixels: pixel.repeat((size.x * size.y) as usize),
-			damage: default(),
-			// what is given back is this one's own
-			allowance: default(),
+			..default()
 		}
 	}
 
@@ -443,14 +483,16 @@ mod test {
 		surface(UVec2::ONE, [0, 0, 255, 255]).draw_over(
 			IVec2::ZERO,
 			rect,
+			2,
 			&mut pixels,
 		);
 		surface(UVec2::new(2, 1), [128, 0, 0, 128]).draw_over(
 			IVec2::ZERO,
 			rect,
+			2,
 			&mut pixels,
 		);
-		SurfacePixels::straighten(&mut pixels);
+		WaylandSurfacePixels::straighten(&mut pixels);
 		pixels.xpect_eq(vec![128, 0, 127, 255, 255, 0, 0, 128]);
 	}
 
@@ -458,17 +500,33 @@ mod test {
 	#[beet::test]
 	fn draws_what_is_asked() {
 		let rect = IRect::from_corners(IVec2::ONE, IVec2::new(3, 3));
-		let mut pixels = vec![0; 16];
+		let mut pixels = vec![0; 4 * 4 * 4];
 		surface(UVec2::splat(2), [9, 9, 9, 255]).draw_over(
 			IVec2::splat(2),
 			rect,
+			4,
 			&mut pixels,
 		);
 		pixels
 			.chunks_exact(4)
-			.map(|pixel| pixel[3] > 0)
+			.enumerate()
+			.filter(|(_, pixel)| pixel[3] > 0)
+			.map(|(index, _)| index)
 			.collect::<Vec<_>>()
-			.xpect_eq(vec![false, false, false, true]);
+			.xpect_eq(vec![10]);
+	}
+
+	/// What is taken is given back as it drops, and never more than is left.
+	#[beet::test]
+	fn takes_no_more_than_is_left() {
+		let allowance = PixelAllowance::default();
+		allowance.take(UVec2::MAX).xpect_none();
+		let half = UVec2::new(3840 * 8, 2160);
+		let taken = [allowance.take(half), allowance.take(half)];
+		taken.iter().all(Option::is_some).xpect_true();
+		allowance.take(UVec2::ONE).xpect_none();
+		drop(taken);
+		allowance.take(half).xpect_some();
 	}
 
 	/// A buffer a client says is larger than what it shares is refused.

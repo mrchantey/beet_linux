@@ -53,19 +53,20 @@ impl ElementAttributes for WaylandView {
 /// System: answers what `client` has said and shows what it changed.
 pub(super) fn serve_client(
 	client: In<Entity>,
-	mut displays: NonSendMut<ClientDisplays>,
-	mut clients: Query<&mut WaylandClient>,
+	mut clients: Query<(&mut WaylandClient, &mut ClientDisplay)>,
 	mut windows: Query<(&mut WaylandWindow, &mut PixelFrame)>,
 	mut popups: Query<&mut WaylandPopup>,
 	mut commands: Commands,
 ) -> Result {
 	let client = *client;
-	let (Some(display), Ok(mut owner)) =
-		(displays.get_mut(&client), clients.get_mut(client))
-	else {
+	let Ok((mut owner, mut display)) = clients.get_mut(client) else {
 		return OK;
 	};
-	display.dispatch()?;
+	if let Err(err) = display.dispatch() {
+		warn!("a Wayland client is served no longer: {err}");
+		commands.entity(client).try_despawn();
+		return OK;
+	}
 	// 1. what closed goes
 	for closed in display.take_closed() {
 		commands.entity(closed).try_despawn();
@@ -119,10 +120,10 @@ pub(super) fn serve_client(
 pub(super) fn hand_input(
 	ev: On<SubjectInput>,
 	windows: Query<&ChildOf, With<WaylandWindow>>,
-	mut displays: NonSendMut<ClientDisplays>,
+	mut displays: Query<&mut ClientDisplay>,
 ) {
 	if let Ok(client) = windows.get(ev.subject)
-		&& let Some(display) = displays.get_mut(&client.parent())
+		&& let Ok(mut display) = displays.get_mut(client.parent())
 	{
 		display.input(ev.subject, &ev.input);
 	}
@@ -132,10 +133,10 @@ pub(super) fn hand_input(
 pub(super) fn ask_to_close(
 	ev: On<EndSubject>,
 	windows: Query<&ChildOf, With<WaylandWindow>>,
-	mut displays: NonSendMut<ClientDisplays>,
+	mut displays: Query<&mut ClientDisplay>,
 ) {
 	if let Ok(client) = windows.get(ev.subject)
-		&& let Some(display) = displays.get_mut(&client.parent())
+		&& let Ok(mut display) = displays.get_mut(client.parent())
 	{
 		display.close(ev.subject);
 	}
@@ -147,10 +148,10 @@ pub(super) fn resize_windows(
 		(Entity, &ChildOf, &OfferedSize),
 		(With<WaylandWindow>, Changed<OfferedSize>),
 	>,
-	mut displays: NonSendMut<ClientDisplays>,
+	mut displays: Query<&mut ClientDisplay>,
 ) {
 	for (window, client, size) in windows.iter() {
-		if let Some(display) = displays.get_mut(&client.parent()) {
+		if let Ok(mut display) = displays.get_mut(client.parent()) {
 			display.resize(window, size.0);
 		}
 	}
@@ -162,13 +163,13 @@ pub(super) fn resize_windows(
 pub(super) fn focus_windows(
 	windows: Query<(Entity, &ChildOf, &LeaseHolder), With<WaylandWindow>>,
 	focused: Query<(), With<Focus>>,
-	mut displays: NonSendMut<ClientDisplays>,
+	mut displays: Populated<(Entity, &mut ClientDisplay)>,
 ) {
-	for (client, display) in displays.iter_mut() {
+	for (client, mut display) in displays.iter_mut() {
 		let mut focused = windows
 			.iter()
 			.filter(|(_, parent, holder)| {
-				parent.parent() == *client && focused.contains(holder.view())
+				parent.parent() == client && focused.contains(holder.view())
 			})
 			.map(|(window, ..)| window);
 		let current = display.focused();
@@ -190,17 +191,17 @@ pub(super) fn flush_clients(
 		(Entity, &ChildOf),
 		(With<WaylandWindow>, With<SubjectRefs>),
 	>,
-	mut displays: NonSendMut<ClientDisplays>,
+	mut displays: Populated<&mut ClientDisplay>,
 	mut frames: MessageWriter<RequestFrame>,
 ) {
 	for (window, client) in windows.iter() {
-		if let Some(display) = displays.get_mut(&client.parent())
-			&& display.frame_shown(window)
+		if let Ok(mut display) = displays.get_mut(client.parent())
+			&& display.defers_frame(window)
 		{
 			frames.write(RequestFrame);
 		}
 	}
-	for display in displays.values_mut() {
+	for mut display in displays.iter_mut() {
 		display.flush();
 	}
 }

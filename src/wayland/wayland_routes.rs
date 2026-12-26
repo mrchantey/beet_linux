@@ -1,87 +1,136 @@
-//! The routes launching, listing, closing and killing Wayland clients, each
-//! answering the caller who launched them alone.
+//! [`WaylandLauncher`]: a program with windows of its own that a caller
+//! launches, closes and kills over routes.
 use super::*;
 use beet::prelude::*;
 
-/// Launch a program that draws its own windows, answering the key its first
-/// is shown by.
-///
-/// It runs in the environment its route is declared beneath, bounded by what
-/// that declares:
+/// A program that draws its own windows, as the routes launching it, each
+/// launched its caller's alone. It runs in the environment these are declared
+/// beneath, bounded by what that declares.
 ///
 /// ```bsx
 /// <Environment name="editor" {HakoniwaEngine}>
-/// 	<Route path="editor" {LaunchWaylandClient{command:"foot"}}/>
+/// 	<Route path="editor"><WaylandLauncher command="foot" open="members"/></Route>
 /// </Environment>
 /// ```
-#[action]
-#[derive(Debug, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
-pub async fn LaunchWaylandClient(
+///
+/// | Route | Does |
+/// | --- | --- |
+/// | `editor/launch` | launches one, answering its [`WaylandClientInfo`], whose key its first window is shown by |
+/// | `editor/list` | every client the caller launched and its windows, the oldest first |
+/// | `editor/close/<key>` | asks a window to close, which its program may answer with a question of its own |
+/// | `editor/kill/<key>` | kills a client, whatever its windows hold unsaved |
+///
+/// Who may is refused by default and said as [`Shell`](beet::prelude::Shell)
+/// does, by `open`. A caller is told of what they launched alone, by whichever
+/// launcher: another's key is a `404`, the same as one that never was.
+#[template]
+pub fn WaylandLauncher(
 	/// The program.
-	#[field(required)]
 	command: SmolStr,
 	/// What it is given.
-	#[field]
+	#[prop(default)]
 	args: Vec<SmolStr>,
 	/// Who may launch one beside the process's own person, as [`OpenedTo`]
 	/// reads it, ie `members`.
-	#[field]
+	#[prop(default)]
 	open: Option<SmolStr>,
-	cx: ActionContext<Request>,
-) -> Result<Response> {
-	let caller = OpenedTo::parse(open.as_deref())?
-		.admit(&cx.caller, &cx.input)
-		.await?;
+) -> Result<impl Bundle> {
+	let launcher = LauncherDecl {
+		opened_to: OpenedTo::parse(open.as_deref())?,
+		command,
+		args,
+	};
+	children![
+		(PathPartial::new("launch"), LaunchClient, launcher.clone()),
+		(PathPartial::new("list"), ListClients, launcher.clone()),
+		(PathPartial::new("close"), CloseWindow, launcher.clone()),
+		(PathPartial::new("kill"), KillClient, launcher),
+	]
+	.xok()
+}
+
+/// On each route of a [`WaylandLauncher`]: what it was declared with.
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+struct LauncherDecl {
+	opened_to: OpenedTo,
+	command: SmolStr,
+	args: Vec<SmolStr>,
+}
+
+impl LauncherDecl {
+	/// Whoever sends `request` to `route`, as [`OpenedTo::admit`] says.
+	async fn admit(route: &AsyncEntity, request: &Request) -> Result<Caller> {
+		route
+			.get::<Self, _>(|launcher| launcher.opened_to.clone())
+			.await?
+			.admit(route, request)
+			.await
+	}
+
+	/// Whoever sends `request` to `route`, and the `key` they name.
+	///
+	/// # Errors
+	/// Errors as [`admit`](Self::admit) does, and with a `400` where `key` is
+	/// no key.
+	async fn admit_to(
+		route: &AsyncEntity,
+		request: &Request,
+		key: &str,
+	) -> Result<(Caller, Rkey)> {
+		let caller = Self::admit(route, request).await?;
+		let key = Rkey::parse(key)
+			.map_err(|err| HttpError::bad_request(err.to_string()))?;
+		(caller, key).xok()
+	}
+}
+
+/// Launch the program, answering the key its first window is shown by.
+#[action]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+async fn LaunchClient(cx: ActionContext<Request>) -> Result<Response> {
+	let caller = LauncherDecl::admit(&cx.caller, &cx.input).await?;
+	let LauncherDecl { command, args, .. } = cx.caller.get_cloned().await?;
 	let process = ChildProcess::new(command).with_args(args);
-	WaylandClient::launch(&cx.caller, caller, process)
-		.await?
-		.xmap(|client| Response::with_json(&client))
+	let client = WaylandClient::launch(&cx.caller, caller, process).await?;
+	Response::with_json(&client)?
+		.xmap(CacheHeaders::or_no_store)
+		.xok()
 }
 
 /// Every Wayland client you launched and its windows, the oldest first.
 #[action]
-#[derive(Debug, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
-pub async fn ListWaylandClients(
-	/// Who may ask, as [`LaunchWaylandClient::open`].
-	#[field]
-	open: Option<SmolStr>,
-	cx: ActionContext<Request>,
-) -> Result<Response> {
-	let caller = OpenedTo::parse(open.as_deref())?
-		.admit(&cx.caller, &cx.input)
-		.await?;
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+async fn ListClients(cx: ActionContext<Request>) -> Result<Response> {
+	let caller = LauncherDecl::admit(&cx.caller, &cx.input).await?;
 	let clients = cx
 		.caller
 		.with_state::<WaylandClientQuery, _>(move |_, clients| {
 			clients.list(&caller)
 		})
 		.await?;
-	Response::with_json(&clients)
+	Response::with_json(&clients)?
+		.xmap(CacheHeaders::or_no_store)
+		.xok()
 }
 
-/// Ask a window of yours to close, which its program may answer with a
-/// question of its own.
+/// Ask a window of yours to close.
 #[action]
-#[derive(Debug, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
-pub async fn CloseWaylandWindow(
-	/// Who may ask, as [`LaunchWaylandClient::open`].
-	#[field]
-	open: Option<SmolStr>,
-	/// The window's key.
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+async fn CloseWindow(
+	/// What names the window.
 	#[param(path)]
 	key: SmolStr,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let caller = OpenedTo::parse(open.as_deref())?
-		.admit(&cx.caller, &cx.input)
-		.await?;
-	let key = Rkey::parse(&key)?;
+	let (caller, key) =
+		LauncherDecl::admit_to(&cx.caller, &cx.input, &key).await?;
 	cx.caller
 		.with_state::<WaylandClientQuery, _>(move |_, mut clients| {
-			clients.close(&caller, &key)
+			clients.close_window(&caller, &key)
 		})
 		.await??;
 	Response::ok().xok()
@@ -89,24 +138,19 @@ pub async fn CloseWaylandWindow(
 
 /// Kill a program of yours, whatever its windows hold unsaved.
 #[action]
-#[derive(Debug, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
-pub async fn KillWaylandClient(
-	/// Who may, as [`LaunchWaylandClient::open`].
-	#[field]
-	open: Option<SmolStr>,
-	/// The client's key.
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+async fn KillClient(
+	/// What names the client.
 	#[param(path)]
 	key: SmolStr,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let caller = OpenedTo::parse(open.as_deref())?
-		.admit(&cx.caller, &cx.input)
-		.await?;
-	let key = Rkey::parse(&key)?;
+	let (caller, key) =
+		LauncherDecl::admit_to(&cx.caller, &cx.input, &key).await?;
 	cx.caller
 		.with_state::<WaylandClientQuery, _>(move |_, mut clients| {
-			clients.kill(&caller, &key)
+			clients.kill_client(&caller, &key)
 		})
 		.await??;
 	Response::ok().xok()

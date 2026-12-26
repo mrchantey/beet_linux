@@ -22,16 +22,24 @@
 //! | To | Do | Which |
 //! | --- | --- | --- |
 //! | stop looking at a window | despawn its view | ends nothing |
-//! | close a window | [`EndSubject`](beet::prelude::EndSubject), [`CloseWaylandWindow`] | asks its client, which may ask its user first |
-//! | end its client | [`WaylandClientQuery::kill`], [`KillWaylandClient`] | kills the program and all it started |
+//! | close a window | [`EndSubject`](beet::prelude::EndSubject), [`WaylandClientQuery::close_window`] | asks its client, which may ask its user first |
+//! | end its client | [`WaylandClientQuery::kill_client`] | kills the program and all it started |
+//!
+//! The last two are a [`WaylandLauncher`]'s routes too.
 //!
 //! # What a client is kept from
 //!
 //! - Every other client: each has a display, a seat and a selection of its
-//!   own, on a socket in a directory shared with its environment alone.
+//!   own, on a socket in a directory shared with its environment alone, read
+//!   only but by an engine that runs a program on the machine as it is.
 //! - Whatever its user does elsewhere: it is told only of input in a view of
 //!   its window that has focus and holds the lease.
 //! - The page around it: it is painted in its view's box, its menus too.
+//! - This process: its pixels, pools, buffers and connections are each
+//!   counted, a window past what it may have shown empty, and a request the
+//!   protocol's code panics on ends the one client that made it, in a runtime
+//!   built to unwind. How many windows, regions and the like it makes is not
+//!   counted, nor the time answering it takes.
 //! - The machine, as far as its [`Environment`](beet::prelude::Environment)
 //!   says, whose engine starts it.
 //!
@@ -44,7 +52,7 @@
 //! | --- | --- | --- |
 //! | `wl_compositor`, `wl_subcompositor` | 5, 1 | all but `set_buffer_transform`, which is read as none |
 //! | `wl_shm` | 2 | `argb8888` and `xrgb8888` |
-//! | `xdg_wm_base` | 6 | windows and popups; a window is never moved, resized, maximized, minimized or made fullscreen by its client, its view being its size |
+//! | `xdg_wm_base` | 6 | windows and popups; a window is told it is never maximized, minimized, made fullscreen or given a menu, and its client neither moves nor resizes it, its view being its size |
 //! | `zxdg_decoration_manager_v1` | 1 | always server side, so a client draws no title bar |
 //! | `wl_seat` | 9 | a keyboard and a pointer |
 //! | `wl_data_device_manager` | 3 | what a user pastes, and copying and dragging within one client |
@@ -58,7 +66,7 @@
 //! - `zwp_linux_dmabuf_v1` and `wl_drm`: no buffer on a gpu. A client drawing
 //!   by OpenGL or Vulkan falls back to drawing on the cpu, where it can.
 //! - `zwp_text_input_manager_v3` and any input method: a character the
-//!   server's keyboard layout lacks is pasted, not typed.
+//!   server's keyboard layout lacks is typed as nothing, and may be pasted.
 //! - `zwp_primary_selection_device_manager_v1`: no paste by a middle click.
 //! - What a client copies stays with it: pasting it elsewhere in Beet is not
 //!   served.
