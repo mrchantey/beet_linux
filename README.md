@@ -24,6 +24,16 @@ An existing Arch Linux machine installs the runtime as a Pacman package, [`arch/
 
 A runtime takes the seat through seatd, as an account in the `seat` group, or from a login of logind's. One that is refused says why and asks again, and one switched away from with ctrl+alt+F2 keeps its page for the return. The module docs of `src/display` say how it fits together.
 
+The cpu shows the page, or with the `gpu_screen` feature the gpu the screen is plugged into, where the launch names the server:
+
+```sh
+beet-linux --server=screen                      # the gpu, or the cpu where there is none fit
+beet-linux --server=screen --screen-output=gpu  # the gpu, or its reason and no page
+beet-linux --server=screen --screen-output=cpu
+```
+
+It takes a Vulkan driver that shows on a screen itself, ie Mesa's from 26.3; the docs of `GpuScreenPlugin` list what is asked of one. A gpu that is only a program, ie a virtual machine's, is used where it is asked for by name.
+
 ## The runtime
 
 `beet-linux` is one binary for the machine building an image and for the image itself, by its features:
@@ -33,6 +43,7 @@ A runtime takes the seat through seatd, as an account in the `seat` group, or fr
 | `tools`, on by default | what builds an image and drives a board |
 | `cli` | the binary's own entry loading, which every build names |
 | `display` | `<ScreenServer/>`, linking libseat, libinput, libudev and libxkbcommon |
+| `gpu_screen` | `display`, its page drawn and shown by the gpu, opening the Vulkan loader as it starts |
 | `wayland` | `--server=wayland`, linking libxkbcommon |
 
 An image's package names its runtime's features with the defaults off, so `["cli"]` is a runtime with neither, and `["cli", "display"]` one with a screen.

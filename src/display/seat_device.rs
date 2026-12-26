@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet::exports::bevy::input::mouse::MouseScrollUnit;
+use beet::exports::bevy::math::IVec2;
 use beet::exports::bevy::math::UVec2;
 use beet::exports::bevy::math::Vec2;
 use beet::prelude::*;
@@ -142,6 +143,21 @@ pub trait ScreenDevice {
 
 	/// A duplicate of the file that is readable once a flip has completed.
 	fn watched(&self) -> Result<Option<OwnedFd>>;
+
+	/// Draws the pointer over whatever is shown, its tip at `tip`, or hides it,
+	/// without a frame of its own: for a screen shown by a gpu, a
+	/// [`ScreenDriver`] drawing its own.
+	///
+	/// ## Errors
+	/// Errors where the device draws none.
+	fn point(&mut self, tip: Option<IVec2>) -> Result;
+
+	/// What a gpu shows this screen by, once [`Self::start`] has lit it. While
+	/// it does, only [`Self::point`] is of use here.
+	///
+	/// ## Errors
+	/// Errors where nothing is shown on it.
+	fn scanout(&self) -> Result<Scanout>;
 }
 
 /// A screen's size and how often it refreshes.

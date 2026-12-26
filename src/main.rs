@@ -13,9 +13,12 @@ use beet::prelude::*;
 use beet_linux::prelude::*;
 
 fn main() -> AppExit {
+	let plugins = BeetPlugins.build();
+	#[cfg(all(feature = "gpu_screen", target_os = "linux"))]
+	let plugins = plugins.add_after::<LogPlugin>(GpuScreenPlugin);
 	App::new()
 		.add_plugins((
-			BeetPlugins,
+			plugins,
 			LinuxPlugin,
 			LaunchPlugin,
 			// this binary's compiled surface, spawned before the entry loads so

@@ -66,6 +66,17 @@ display = [
 	"dep:udev",
 	"dep:xkbcommon",
 ]
+# That page painted and shown by the gpu (`GpuScreenPlugin`), straight on the
+# screen through Vulkan. Apart from `display`, since it links wgpu and bevy's
+# renderer, which a machine whose gpu has no Vulkan driver never uses.
+gpu_screen = [
+	"display",
+	"beet/surface_render",
+	"dep:ash",
+	"dep:libc",
+	"dep:raw-window-handle",
+	"dep:wgpu",
+]
 
 [dependencies]
 # The local beet checkout, the facade rather than the individual crates so
@@ -116,6 +127,16 @@ libseat = { version = "0.2.4", default-features = false, optional = true }
 input = { version = "0.10", default-features = false, features = ["udev", "libinput_1_21"], optional = true }
 # a seat's screens, and one plugged in or taken away
 udev = { version = "0.9", optional = true }
+# the gpu a screen is shown by, bevy's version, its `drm` a surface on a screen
+# with no window server
+wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "drm"], optional = true }
+# a display checked before wgpu takes it and released after, which wgpu does
+# neither of, wgpu's version
+ash = { version = "0.38", default-features = false, features = ["std"], optional = true }
+# which device a file of a seat's is, smithay's version
+libc = { version = "0.2", default-features = false, optional = true }
+# a screen as the handle bevy makes a surface from, bevy's version
+raw-window-handle = { version = "0.6", optional = true }
 # a keyboard's layout, its modifiers and what each key types, smithay's version
 xkbcommon = { version = "0.8", default-features = false, optional = true }
 

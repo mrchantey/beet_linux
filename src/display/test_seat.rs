@@ -1,9 +1,12 @@
 //! A seat and a screen holding no device, which a case drives.
 use crate::prelude::*;
+use beet::exports::bevy::math::IVec2;
 use beet::exports::bevy::math::UVec2;
 use beet::prelude::*;
 use std::collections::VecDeque;
+use std::fs::File;
 use std::os::fd::OwnedFd;
+use std::sync::Arc;
 
 /// A screen in memory, its rows padded, shared with the driver showing on it.
 #[derive(Clone)]
@@ -21,6 +24,8 @@ struct TestScreenState {
 	starts: usize,
 	refusal: Option<SmolStr>,
 	is_connected: bool,
+	/// Where the device draws the pointer.
+	pointer: Option<IVec2>,
 }
 
 impl TestScreen {
@@ -43,6 +48,7 @@ impl TestScreen {
 			starts: 0,
 			refusal: None,
 			is_connected: true,
+			pointer: None,
 		}))
 	}
 
@@ -91,6 +97,8 @@ impl TestScreen {
 	}
 
 	pub fn shown_buffer(&self) -> Option<usize> { self.0.get().shown }
+
+	pub fn pointer(&self) -> Option<IVec2> { self.0.get().pointer }
 
 	pub fn starts(&self) -> usize { self.0.get().starts }
 
@@ -174,6 +182,89 @@ impl ScreenDevice for TestScreen {
 	fn is_connected(&self) -> bool { self.0.get().is_connected }
 
 	fn watched(&self) -> Result<Option<OwnedFd>> { None.xok() }
+
+	fn point(&mut self, tip: Option<IVec2>) -> Result {
+		self.assert_allowed()?;
+		self.with(|state| state.pointer = tip);
+		OK
+	}
+
+	fn scanout(&self) -> Result<Scanout> {
+		Scanout {
+			card: File::open("/dev/null")?.into(),
+			plane: 1,
+			connector: 2,
+			refresh_millihertz: 60_000,
+		}
+		.xok()
+	}
+}
+
+/// On a surface, the hold of a [`TestGpu`]'s renderer.
+#[derive(Component)]
+#[expect(dead_code, reason = "held for the renderer's hold on it")]
+pub(super) struct DrawnByTestGpu(Arc<()>);
+
+/// A gpu showing nothing, which logs what it is asked in its seat's log.
+#[derive(Clone)]
+pub(super) struct TestGpu {
+	seat: TestSeat,
+	is_software: bool,
+	/// Why it shows no screen, where it does not.
+	refusal: Store<Option<SmolStr>>,
+}
+
+impl TestGpu {
+	pub fn new(seat: &TestSeat) -> Self {
+		Self {
+			seat: seat.clone(),
+			is_software: false,
+			refusal: default(),
+		}
+	}
+
+	pub fn software(seat: &TestSeat) -> Self {
+		Self {
+			is_software: true,
+			..Self::new(seat)
+		}
+	}
+
+	pub fn refuse(&self, reason: Option<&str>) {
+		self.refusal.set(reason.map(SmolStr::new));
+	}
+}
+
+impl ScreenAdapter for TestGpu {
+	fn name(&self) -> SmolStr { "a gpu of a test's".into() }
+
+	fn is_software(&self) -> bool { self.is_software }
+
+	fn show(
+		&self,
+		surface: &mut EntityCommands,
+		_: ScreenMode,
+		_: Scanout,
+	) -> Result<GpuHold> {
+		if let Some(reason) = self.refusal.get() {
+			bevybail!("{reason}");
+		}
+		let drawn = Arc::new(());
+		let hold: Arc<dyn std::any::Any + Send + Sync> = drawn.clone();
+		surface.insert(DrawnByTestGpu(drawn));
+		self.seat.log("shown by the gpu");
+		let seat = self.seat.clone();
+		GpuHold::new(Arc::downgrade(&hold), move || {
+			seat.log("given up by the gpu");
+			OK
+		})
+		.xok()
+	}
+
+	fn hide(&self, surface: &mut EntityCommands) {
+		self.seat.log("hidden by the gpu");
+		surface.try_remove::<DrawnByTestGpu>();
+	}
 }
 
 /// A seat whose events a case writes, shared with whoever takes it.
