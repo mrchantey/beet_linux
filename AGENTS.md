@@ -12,8 +12,13 @@ This repository builds on Beet, which sits beside it at `../beet`. Before workin
 - No implicit writes to hardware. Identify the target, preview the change and require explicit approval before writing media. Keep raw captures, images, identifiers, credentials and recovery material out of Git.
 - Choosing or assessing a device for a new board: the `board-scout` skill.
 
+## Wayland clients
+
+- Programs drawing through Wayland, shown in a page as views, what is served to them and what is not: `src/wayland/mod.rs`. All of it is behind the `wayland` feature, so the host tool builds with no server.
+
 ## Commands
 
 - `just cli <args>`: this repo's beet binary, the stock runner plus `LinuxPlugin`, serving `main.bsx`
-- `just test`: the native suite
+- `just test`: the native suite, the Wayland server's included
+- `just test-wayland-clients`: `foot` and `weston-terminal` in one page, leaving pictures
 - `just fmt`: the pinned nightly format

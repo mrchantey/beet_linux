@@ -55,5 +55,7 @@ impl Plugin for LinuxPlugin {
 			.register_type::<TizenKioskInstall>()
 			.register_type::<TizenKioskLaunch>()
 			.register_type::<TizenKioskCert>();
+		#[cfg(all(feature = "wayland", target_os = "linux"))]
+		app.install_types::<WaylandPlugin>();
 	}
 }

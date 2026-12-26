@@ -1,0 +1,87 @@
+//! Wayland clients in a page: this runtime is their **Wayland server**, and
+//! each of their windows is a [`Subject`](beet::prelude::Subject) a
+//! [`WaylandView`] shows, as a terminal is.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     server["WaylandServer, --server=wayland"] -->|WaylandClients| client
+//!     client["WaylandClient, a program in its environment"]
+//!     client -->|its own socket| display[a display of its own]
+//!     client --> window["WaylandWindow, a Subject"]
+//!     window --> popup["WaylandPopup"]
+//!     view["WaylandView, in a page"] -->|by its key| window
+//! ```
+//!
+//! A Wayland client is a program drawing through the protocol, a Wayland
+//! surface one thing it commits buffers to and a Wayland window a top level
+//! one. The words are always qualified, a bare surface being where a runtime
+//! shows a page.
+//!
+//! # Three ways one goes
+//!
+//! | To | Do | Which |
+//! | --- | --- | --- |
+//! | stop looking at a window | despawn its view | ends nothing |
+//! | close a window | [`EndSubject`](beet::prelude::EndSubject), [`CloseWaylandWindow`] | asks its client, which may ask its user first |
+//! | end its client | [`WaylandClientQuery::kill`], [`KillWaylandClient`] | kills the program and all it started |
+//!
+//! # What a client is kept from
+//!
+//! - Every other client: each has a display, a seat and a selection of its
+//!   own, on a socket in a directory shared with its environment alone.
+//! - Whatever its user does elsewhere: it is told only of input in a view of
+//!   its window that has focus and holds the lease.
+//! - The page around it: it is painted in its view's box, its menus too.
+//! - The machine, as far as its [`Environment`](beet::prelude::Environment)
+//!   says, whose engine starts it.
+//!
+//! A client that forks shares its display with what it starts, being one
+//! program to whoever launched it.
+//!
+//! # What is served
+//!
+//! | Global | Version | Of it |
+//! | --- | --- | --- |
+//! | `wl_compositor`, `wl_subcompositor` | 5, 1 | all but `set_buffer_transform`, which is read as none |
+//! | `wl_shm` | 2 | `argb8888` and `xrgb8888` |
+//! | `xdg_wm_base` | 6 | windows and popups; a window is never moved, resized, maximized, minimized or made fullscreen by its client, its view being its size |
+//! | `zxdg_decoration_manager_v1` | 1 | always server side, so a client draws no title bar |
+//! | `wl_seat` | 9 | a keyboard and a pointer |
+//! | `wl_data_device_manager` | 3 | what a user pastes, and copying and dragging within one client |
+//! | `wl_output` | 4 | one, of scale 1 |
+//!
+//! # What is not
+//!
+//! Each is absent from the registry, so a client asking does without it as it
+//! would on any other server lacking it:
+//!
+//! - `zwp_linux_dmabuf_v1` and `wl_drm`: no buffer on a gpu. A client drawing
+//!   by OpenGL or Vulkan falls back to drawing on the cpu, where it can.
+//! - `zwp_text_input_manager_v3` and any input method: a character the
+//!   server's keyboard layout lacks is pasted, not typed.
+//! - `zwp_primary_selection_device_manager_v1`: no paste by a middle click.
+//! - What a client copies stays with it: pasting it elsewhere in Beet is not
+//!   served.
+//! - `wp_viewporter`, `wp_fractional_scale_manager_v1`: no scale but whole
+//!   ones.
+//! - `wp_cursor_shape_manager_v1`: a cursor a client sets is never shown.
+//! - `zwp_pointer_constraints_v1`, `zwp_relative_pointer_manager_v1`,
+//!   `wl_touch`, tablets and gestures.
+//! - `xdg_activation_v1`: a client never takes focus.
+//! - `zwlr_layer_shell_v1`, `ext_session_lock_v1`, `zwlr_screencopy_manager_v1`
+//!   and whatever else is a desktop's own, none of which a program is given.
+//! - Xwayland, so no X11 program.
+mod protocol;
+#[cfg(test)]
+mod test;
+mod wayland_client;
+mod wayland_plugin;
+mod wayland_routes;
+mod wayland_server;
+mod wayland_window;
+use protocol::*;
+pub use wayland_client::*;
+pub use wayland_plugin::*;
+pub use wayland_routes::*;
+pub use wayland_server::*;
+pub use wayland_window::*;

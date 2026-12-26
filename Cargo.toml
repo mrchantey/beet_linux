@@ -19,6 +19,17 @@ cli = [
 	"beet/style",
 	"beet/template",
 ]
+# Beet as a Wayland server (`src/wayland`), its clients' windows shown by the
+# views of a page. Off by default so the host tools link no server library, and
+# `libxkbcommon`, which this links, is asked of nobody else.
+wayland = [
+	"dep:async-io",
+	"dep:serde",
+	"dep:smithay",
+	# the sandbox its clients run in
+	"beet/env_sandbox",
+	"beet/surface_input",
+]
 
 [dependencies]
 # The local beet checkout, the facade rather than the individual crates so
@@ -58,11 +69,27 @@ rsa = { version = "0.10.0-rc.18", default-features = false, features = ["encodin
 # the certificate requests Samsung's signing service answers, and reading the
 # certificates it issues
 x509-cert = { version = "0.3", default-features = false, features = ["builder", "pem", "std"] }
+# the Wayland protocol's server half, its transport and seat driven from beet's
+# own tasks: none of its backends, renderers or its event loop
+smithay = { version = "0.7.1", optional = true, default-features = false, features = ["wayland_frontend"] }
+# waits on the Wayland socket and its clients, beet's version
+async-io = { version = "2.7", optional = true }
+serde = { version = "1", optional = true, features = ["derive"] }
 # a Tizen package is a zip, its files stored uncompressed
 zip = { version = "9", default-features = false }
 
 [dev-dependencies]
-beet = { path = "../beet", default-features = false, features = ["testing"] }
+beet = { path = "../beet", default-features = false, features = [
+	"testing",
+	"pixel",
+	# `Raster`, a panel kept as a picture
+	"tui",
+] }
+
+# the client the Wayland server's tests script, as smithay's own server crates
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
 
 # the beet harness main is `beet::test_main!()` in `lib.rs`
 [lib]
