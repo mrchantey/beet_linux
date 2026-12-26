@@ -1,47 +1,22 @@
 # what the guest adds past the shared userspace, checked by images/audit.sh
 
+unit beet-drive.service
 unit beet-smoke-broken.service
-unit beet-smoke-guest.service
 
 # its kernel's drivers, all built in
-driver af_packet
 driver amba_pl011
-driver arm_smccc_trng
-driver autofs4
-driver binfmt_script
-driver crc16
-driver crc32
 driver crc32c_generic
 driver crypto
 driver crypto_algapi
 driver crypto_hash
-driver dimlib
-driver exportfs
 driver ext4
-driver firmware_class
 driver fixed_layout
-driver glob
-driver hwmon
-driver inet_diag
-driver input_core
-driver iova
-driver ipv6
 driver jbd2
-driver kyber_iosched
 driver libcryptoutils
-driver libsha1
 driver mbcache
-driver mq_deadline
-driver n_null
 driver pci_host_common
 driver pci_host_generic
-driver rational
-driver rng_core
 driver rtc_pl031
-driver sch_fq_codel
-driver serial_base
-driver tcp_cubic
-driver tcp_diag
 driver virtio
 driver virtio_blk
 driver virtio_mmio

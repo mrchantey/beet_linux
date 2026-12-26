@@ -10,6 +10,7 @@
 #
 # Exit 1 naming each failure.
 set -euo pipefail
+. "$(cd "$(dirname "$0")/../../images" && pwd)/refuse.sh"
 objdir=${1:?usage: audit.sh <objdir> [--self-test]}
 config=$objdir/build/linux-custom/.config
 dtb=$objdir/images/bcm2837-rpi-3-b.dtb
@@ -50,10 +51,7 @@ audit_mounts() {
 }
 
 failures=$(audit_config "$config"; audit_tree "$dtb"; audit_mounts "$fstab")
-if [ -n "$failures" ]; then
-	sed 's/^/audit: /' <<<"$failures" >&2
-	exit 1
-fi
+refuse "$failures"
 echo "audit: the kernel config, device tree and mounts pass"
 [ "${2:-}" = --self-test ] || exit 0
 
@@ -61,16 +59,6 @@ echo "audit: the kernel config, device tree and mounts pass"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-missed=0
-# refuses <name> <expected failure> <audit> <path>
-refuses() {
-	if "$3" "$4" | grep -q -- "$2"; then
-		echo "ok: refuses $1"
-	else
-		echo "MISSED: $1"
-		missed=1
-	fi
-}
 # a config with one more line
 config_with() {
 	{ cat "$config"; echo "$1"; } >"$tmp/config"
@@ -92,4 +80,4 @@ refuses "boot arguments in the device tree" 'has bootargs' audit_tree "$tmp/tree
 
 sed 's/^tmpfs \/data tmpfs/\/dev\/mmcblk0p2 \/data ext4/' "$fstab" >"$tmp/fstab"
 refuses "data on the card" '/data is not in RAM' audit_mounts "$tmp/fstab"
-exit "$missed"
+[ "$missed" = 0 ]

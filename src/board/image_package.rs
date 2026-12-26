@@ -65,9 +65,7 @@ impl ImagePackage {
 			.build(&build, &ExportRuntimes(vec![runtime.clone()]))
 			.await?;
 		let runtime = build.join(runtime.files()[0].as_str());
-		let installed = self.root.join(Self::RUNTIME);
-		fs_ext::create_dir_all(installed.parent().unwrap_or_default())?;
-		fs_ext::copy(&runtime, &installed)?;
+		fs_ext::copy(&runtime, self.root.join(Self::RUNTIME))?;
 		format!("laid out {} in {}\n", self.source, self.root).xok()
 	}
 

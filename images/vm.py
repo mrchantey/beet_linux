@@ -1,10 +1,10 @@
-"""Bounded QEMU boot of a built image, reporting the guest's readiness markers.
+"""Bounded QEMU boot of a built image, reporting the guest's readiness line.
 
 A `QemuDirect` board is QEMU's own `virt` machine. An `RpiNetboot` board is its
 `raspi3b`, given the files the Pi's firmware loads: the same kernel, device tree
 and userspace with no Ethernet, which QEMU does not emulate.
 
-The base images are only ever read: a root disk boots from a throwaway qcow2
+The built images are only ever read: a root disk boots from a throwaway qcow2
 overlay and the data partition from a fresh blank disk, both deleted on exit.
 
 A guest boots with `beet.smoke`, powering off once it reports. Given steps it
@@ -14,14 +14,15 @@ the guest is ready, over QEMU's control channel, and the last one stops it.
 wait:<regex>          until a line of the console matches, from the last one waited for on
 screenshot:<name>     the guest's screen, as <log dir>/<name>.png
 pixel:<x>,<y>=<rrggbb>  refuse the last screenshot unless its pixel is that color
+type:<text>           a line typed on the console, which a recovery shell reads
 key:<qcode>           press and release a key, ie `a` or `ret`
 move:<x>,<y>          the pointer, each from 0 to 32767 across the screen
 
 exit 0: BEET_READY, then a clean power off or every step passed
 exit 3: BEET_FAILED, with the failed units and their journal
-exit 4: no marker before the timeout
-exit 5: QEMU stopped without a marker, ie a kernel panic
-exit 6: a marker, but no clean power off before the timeout
+exit 4: no readiness line before the timeout, with the last serial lines
+exit 5: QEMU stopped before a readiness line, ie a kernel panic
+exit 6: ready, but no clean power off
 exit 7: ready, but a step failed
 """
 
@@ -156,7 +157,7 @@ class Guest:
         self.control_path = control
         self.proc = subprocess.Popen(
             [*cmd, "-qmp", f"unix:{control},server=on,wait=off"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
         self.sel = selectors.DefaultSelector()
         self.sel.register(self.proc.stdout, selectors.EVENT_READ)
@@ -207,6 +208,9 @@ class Guest:
             if verb == "wait":
                 if not any(re.search(value, line) for line in self.lines(time.monotonic() + STEP_TIMEOUT)):
                     raise StepFailed(f"no line matching {value} within {STEP_TIMEOUT}s")
+            elif verb == "type":
+                self.proc.stdin.write(f"{value}\r".encode())
+                self.proc.stdin.flush()
             elif verb == "screenshot":
                 shot = self.log_dir / f"{value}.png"
                 shot.unlink(missing_ok=True)
@@ -243,22 +247,22 @@ def boot(args: argparse.Namespace) -> int:
 
 
 def settle(guest: Guest, steps: list, timeout: int) -> int:
-    """follow the guest to its marker, then through its steps or its power off"""
-    marker = None
+    """follow the guest to its readiness line, then through its steps or its power off"""
+    readiness = None
     seen = []
     for line in guest.lines(time.monotonic() + timeout):
         seen.append(line)
         if line.startswith(("BEET_READY", "BEET_FAILED")):
-            marker = line.split()[0]
+            readiness = line.split()[0]
             break
-    if marker is None:
+    if readiness is None:
         print("last serial lines:\n  " + "\n  ".join(guest.tail))
         if guest.elapsed() >= timeout:
-            print(f"no readiness marker within {timeout}s")
+            print(f"no readiness line within {timeout}s")
             return 4
-        print(f"QEMU exited with {guest.stop()} before a readiness marker")
+        print(f"QEMU exited with {guest.stop()} before a readiness line")
         return 5
-    if marker == "BEET_READY" and steps:
+    if readiness == "BEET_READY" and steps:
         # a step may wait for what the guest said as it started
         guest.pending.extendleft(reversed(seen))
         try:
@@ -270,7 +274,7 @@ def settle(guest: Guest, steps: list, timeout: int) -> int:
     # to its end, so a failed boot's log is whole too
     for _ in guest.lines(time.monotonic() + SHUTDOWN_GRACE):
         pass
-    if marker == "BEET_FAILED":
+    if readiness == "BEET_FAILED":
         return 3
     if guest.stop() != 0 or not any(line.startswith("reboot: Power down") for line in guest.tail):
         print("ready, but the guest did not power off cleanly")
@@ -284,7 +288,7 @@ def main() -> int:
     parser.add_argument("--images", type=Path, required=True)
     parser.add_argument("--log-dir", type=Path, required=True)
     parser.add_argument("--append", default="", help="extra kernel command line arguments")
-    parser.add_argument("--timeout", type=int, default=600, help="seconds before giving up on a marker")
+    parser.add_argument("--timeout", type=int, default=600, help="seconds before giving up on a readiness line")
     parser.add_argument("--device", choices=DEVICES, action="append", default=[], help="a device to give the guest")
     parser.add_argument("--step", action="append", default=[], help="what to do once ready, in order, see above")
     return boot(parser.parse_args())

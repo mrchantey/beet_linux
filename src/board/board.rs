@@ -208,7 +208,7 @@ impl BootMethod {
 		match self {
 			Self::QemuDirect => &[
 				("Image", "the kernel QEMU loads directly"),
-				("rootfs.ext4", "the shared userspace, mounted read only"),
+				("rootfs.ext4", "the root filesystem, mounted read only"),
 			],
 			// served beside the pinned firmware and the board's command line
 			Self::RpiNetboot => &[
@@ -218,7 +218,7 @@ impl BootMethod {
 				),
 				("Image", "the kernel"),
 				("bcm2837-rpi-3-b.dtb", "the kernel's device tree"),
-				("rootfs.cpio.gz", "the shared userspace, unpacked into RAM"),
+				("rootfs.cpio.gz", "the root filesystem, unpacked into RAM"),
 			],
 		}
 	}
@@ -228,12 +228,12 @@ impl BootMethod {
 		match self {
 			Self::QemuDirect => &[
 				"every input hash verified before the build",
-				"the image offers no login and holds nothing its layers do not declare",
+				"the image offers no login and adds no package, driver, unit, account, setuid file or library its layers do not declare",
 				"the guest has no network device",
 			],
 			Self::RpiNetboot => &[
 				"every input hash verified before it is written or served",
-				"the image offers no login and holds nothing its layers do not declare",
+				"the image offers no login and adds no package, driver, unit, account, setuid file or library its layers do not declare",
 				"the card takes bootcode.bin alone, refused on a fixed disk, several partitions or any other file",
 				"DHCP and TFTP on the adapter alone, with no router, DNS or forwarding",
 				"the kernel holds no storage, radio, bridge or NAT driver, and nothing turns forwarding on",

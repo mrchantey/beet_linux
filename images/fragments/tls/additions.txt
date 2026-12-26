@@ -2,3 +2,7 @@
 
 package libopenssl
 package libzlib
+
+# which the runtime links from the image itself
+library libcrypto.so.3
+library libssl.so.3

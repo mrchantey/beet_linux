@@ -21,7 +21,7 @@ impl BoardManifest {
 	/// Validates `board` with `userspace`, their build `containers` and
 	/// `sources`, refusing an unsupported platform, a malformed source or
 	/// container, a role missing or declared twice, or two containers. Its
-	/// image is the board's base with nothing added until
+	/// image is one named [`Image::BASE`] with no fragment and no package until
 	/// [`with_image`](Self::with_image) names another.
 	pub fn new(
 		board: Board,
@@ -205,6 +205,20 @@ impl BoardManifest {
 		devices
 	}
 
+	/// The folders the image is built from in this repository, each over the
+	/// one before: the shared userspace, its board, then its fragments.
+	pub fn layers(&self) -> Vec<String> {
+		["images".to_string(), format!("boards/{}", self.board.name)]
+			.into_iter()
+			.chain(
+				self.image
+					.fragments
+					.iter()
+					.map(|name| format!("images/fragments/{name}")),
+			)
+			.collect()
+	}
+
 	/// The source declared for `role`, one per role once validated.
 	pub fn source(&self, role: SourceRole) -> Option<&ImageSource> {
 		self.sources.iter().find(|source| source.role == role)
@@ -212,11 +226,10 @@ impl BoardManifest {
 
 	/// The environment `images/build.sh`, `vm.sh` and `test.sh` read, every
 	/// pin taken from the board's declaration: the board, its boot method and
-	/// data device, the image, its fragments, package and guest devices, the
-	/// container, and each input's url, version, sha256 and license under its
-	/// role's [`SourceRole::env_prefix`]. Refuses a board
-	/// with an unpinned input, no build container or no data device, since a
-	/// build that fetches whatever is current cannot be rebuilt.
+	/// console, the image, its data device, layers, package and guest devices,
+	/// the container, and each input's url, version, sha256 and license under
+	/// its role's [`SourceRole::env_prefix`]. Refuses a board with an unpinned
+	/// input, no build container or no data device, since a build that fetches whatever is current cannot be rebuilt.
 	pub fn image_env(&self) -> Result<Vec<(SmolStr, SmolStr)>> {
 		let unpinned = self
 			.unpinned()
@@ -241,12 +254,10 @@ impl BoardManifest {
 		let mut env = vec![
 			("BEET_BOARD".into(), self.board.name.clone()),
 			("BEET_BOOT".into(), format!("{:?}", self.board.boot).into()),
+			("BEET_CONSOLE".into(), self.board.console.clone()),
 			("BEET_DATA_DEVICE".into(), data_device.clone()),
 			("BEET_IMAGE".into(), self.image.name.clone()),
-			(
-				"BEET_FRAGMENTS".into(),
-				self.image.fragments.join(" ").into(),
-			),
+			("BEET_LAYERS".into(), self.layers().join(" ").into()),
 			(
 				"BEET_IMAGE_PACKAGE".into(),
 				self.image.package.clone().unwrap_or_default(),
@@ -633,7 +644,8 @@ pub(super) mod test {
 		env_value(&env, "BEET_BOARD").xpect_eq("virt");
 		env_value(&env, "BEET_DATA_DEVICE").xpect_eq("/dev/vdb");
 		env_value(&env, "BEET_IMAGE").xpect_eq("base");
-		env_value(&env, "BEET_FRAGMENTS").xpect_eq("");
+		env_value(&env, "BEET_CONSOLE").xpect_eq("ttyAMA0");
+		env_value(&env, "BEET_LAYERS").xpect_eq("images boards/virt");
 		env_value(&env, "DEBIAN_SNAPSHOT").xpect_eq("20261215T000000Z");
 		env_value(&env, "CONTAINER_BASE")
 			.xpect_eq(format!("docker.io/library/debian@sha256:{DIGEST}"));
@@ -661,7 +673,7 @@ pub(super) mod test {
 		let image = Image {
 			name: "wall".into(),
 			fragments: vec!["screen".into()],
-			package: Some("images/base".into()),
+			package: Some("images/packages/base".into()),
 		};
 		let manifest = virt(pinned_sources())
 			.unwrap()
@@ -669,8 +681,9 @@ pub(super) mod test {
 			.unwrap();
 		let env = manifest.image_env().unwrap();
 		env_value(&env, "BEET_IMAGE").xpect_eq("wall");
-		env_value(&env, "BEET_FRAGMENTS").xpect_eq("screen");
-		env_value(&env, "BEET_IMAGE_PACKAGE").xpect_eq("images/base");
+		env_value(&env, "BEET_LAYERS")
+			.xpect_eq("images boards/virt images/fragments/screen");
+		env_value(&env, "BEET_IMAGE_PACKAGE").xpect_eq("images/packages/base");
 		env_value(&env, "BEET_GUEST_DEVICES").xpect_eq("Screen Keyboard");
 		// each image has a build of its own
 		manifest

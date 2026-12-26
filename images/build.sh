@@ -2,33 +2,33 @@
 # Builds one of a board's images rootless in the pinned container, run by `just cli <board>/build`,
 # which passes every pin and the image's fragments from their declaration as the environment.
 #
-#   images/build.sh <board> <image> packages  its packages and the sysroot its runtime links against
-#   images/build.sh <board> <image> image     the image, its runtime and package staged by the route
+#   images/build.sh <board> <image> sysroot  the libraries its runtime links, its Buildroot packages built
+#   images/build.sh <board> <image> image    the image, its runtime and package laid out by the route
 #
 # An image is its layers in order, each a folder with the same optional parts, `buildroot.config`,
-# `linux.config`, `overlay/` and `additions.txt`: the shared userspace, the board, then each fragment.
+# `linux.config`, `overlay/` and `additions.txt`, a later one's over an earlier's: the shared
+# userspace, the board, then each fragment.
 #
-# exit 2: unknown board or a missing pin, 3: an input failed its pin, 4: a fragment or kernel symbol did not survive kconfig
+# exit 2: an unknown layer or a missing pin, 3: an input failed its pin, 4: a layer's symbol did not
+# survive kconfig, 5: the image was not audited
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-usage="usage: images/build.sh <board> <image> packages|image"
+usage="usage: images/build.sh <board> <image> sysroot|image"
 board=${1:?$usage} image=${2:?$usage} stage=${3:?$usage}
 . "$repo/images/container.sh"
-require_pins BEET_BOARD BEET_IMAGE BEET_DATA_DEVICE BUILDROOT_URL BUILDROOT_VERSION BUILDROOT_SHA256 \
+require_pins BEET_BOARD BEET_IMAGE BEET_LAYERS BEET_DATA_DEVICE BUILDROOT_URL BUILDROOT_VERSION BUILDROOT_SHA256 \
 	BEET_KERNEL_URL BEET_KERNEL_VERSION BEET_KERNEL_SHA256
 [ "$BEET_BOARD/$BEET_IMAGE" = "$board/$image" ] ||
 	{ echo "refused: pins are for $BEET_BOARD/$BEET_IMAGE, not $board/$image" >&2; exit 2; }
-[ -f "$repo/boards/$board/buildroot.config" ] || { echo "refused: unknown board $board" >&2; exit 2; }
-layers=(images "boards/$board")
-for fragment in ${BEET_FRAGMENTS:-}; do
-	[ -d "$repo/images/fragments/$fragment" ] || { echo "refused: unknown fragment $fragment" >&2; exit 2; }
-	layers+=("images/fragments/$fragment")
+read -ra layers <<<"$BEET_LAYERS"
+for layer in "${layers[@]}"; do
+	[ -d "$repo/$layer" ] || { echo "refused: no layer $layer" >&2; exit 2; }
 done
 
 out=$repo/out
 src=$out/src/buildroot-$BUILDROOT_VERSION
 objdir=$out/buildroot/$board/$image
-# the image's runtime and package, staged by the route
+# the image's runtime and package, laid out by the route
 package=$objdir/package
 mkdir -p "$out/src" "$out/dl" "$out/ccache" "$objdir"
 
@@ -76,24 +76,44 @@ ensure_container
 in_container() {
 	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$out/dl" \
 		-e "BR2_CCACHE_DIR=$out/ccache" -e CCACHE_RECACHE -e "GIT_CEILING_DIRECTORIES=$out/src" \
-		-e BEET_BOARD -e BEET_FRAGMENTS -e BEET_DATA_DEVICE -e BEET_BUILD \
+		-e BEET_BOARD -e BEET_LAYERS -e BEET_IMAGE_PACKAGE -e BEET_DATA_DEVICE -e BEET_BUILD \
 		-v "$repo:$repo" -w "$src" "$container_image" "$@"
 }
 
+# print each symbol the config $1 asks for, at the last value it gives, that kconfig resolved
+# otherwise in $2, since it drops a symbol whose dependencies fail
+dropped() {
+	awk '
+		{ symbol = "" }
+		/^# [A-Za-z0-9_]+ is not set$/ { symbol = $2; value = "not set" }
+		/^[A-Za-z0-9_]+=/ { equals = index($0, "="); symbol = substr($0, 1, equals - 1); value = substr($0, equals + 1) }
+		symbol == "" { next }
+		FILENAME == ARGV[1] { asked[symbol] = value; next }
+		{ resolved[symbol] = value }
+		END {
+			for (symbol in asked) {
+				held = symbol in resolved ? resolved[symbol] : "not set"
+				if (held != asked[symbol]) print "did not survive kconfig: " symbol " asked for as " asked[symbol] ", resolved as " held
+			}
+		}' "$1" "$2" | sort
+}
+# exit 4 naming every symbol the config $1 lost in $2
+require_survived() {
+	local lost
+	lost=$(dropped "$1" "$2")
+	[ -z "$lost" ] || { echo "$lost" >&2; exit 4; }
+}
+
 # every layer's Buildroot config and overlay in order, then the pinned inputs, every path through a
-# Buildroot variable so the configuration, and with it the marker, is the same in any checkout
+# Buildroot variable so the configuration, and with it the build marker, is the same in any checkout
 defconfig=$objdir/beet_defconfig
 external='$(BR2_EXTERNAL_BEET_LINUX_PATH)/..'
 kernel_config=$objdir/linux.config.next
 : >"$kernel_config"
-overlays=() kernel_fragments=()
+overlays=()
 for layer in "${layers[@]}"; do
 	[ ! -d "$repo/$layer/overlay" ] || overlays+=("$external/$layer/overlay")
-	if [ -f "$repo/$layer/linux.config" ]; then
-		cat "$repo/$layer/linux.config" >>"$kernel_config"
-		# the board's own is the base the fragments' merge over
-		[ "$layer" = "boards/$board" ] || kernel_fragments+=("$external/$layer/linux.config")
-	fi
+	[ ! -f "$repo/$layer/linux.config" ] || cat "$repo/$layer/linux.config" >>"$kernel_config"
 done
 {
 	for layer in "${layers[@]}"; do
@@ -101,58 +121,46 @@ done
 	done
 	printf 'BR2_GLOBAL_PATCH_DIR="%s"\n' '$(BASE_DIR)/pins'
 	printf 'BR2_LINUX_KERNEL_CUSTOM_TARBALL=y\nBR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="%s"\n' "$BEET_KERNEL_URL"
-	[ "${#kernel_fragments[@]}" = 0 ] ||
-		printf 'BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="%s"\n' "${kernel_fragments[*]}"
+	printf 'BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y\nBR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="%s"\n' '$(BASE_DIR)/linux.config'
 	[ -z "${BEET_IMAGE_PACKAGE:-}" ] || overlays+=('$(BASE_DIR)/package')
 	printf 'BR2_ROOTFS_OVERLAY="%s"\n' "${overlays[*]}"
 } >"$defconfig"
 in_container make -s O="$objdir" BR2_EXTERNAL="$repo/images" BR2_DEFCONFIG="$defconfig" defconfig
+require_survived "$defconfig" "$objdir/.config"
 
-# kconfig drops symbols whose dependencies fail, so check every one survived
-missing=0
-while IFS= read -r line; do
-	if [[ $line =~ ^BR2_ ]] && ! grep -Fxq -- "$line" "$objdir/.config"; then
-		echo "fragment symbol not in .config: $line" >&2
-		missing=1
-	elif [[ $line =~ ^#\ (BR2_[A-Z0-9_]+)\ is\ not\ set$ ]] && grep -q "^${BASH_REMATCH[1]}=" "$objdir/.config"; then
-		echo "fragment disables ${BASH_REMATCH[1]} but .config sets it" >&2
-		missing=1
-	fi
-done <"$defconfig"
-[ "$missing" = 0 ] || exit 4
-
-# Buildroot rebuilds no package whose options changed and removes none a config dropped, so another
-# config starts over, from the compiler cache
-if [ -d "$objdir/build" ] && ! cmp -s "$objdir/.config" "$objdir/built.config"; then
-	rm -rf "$objdir/build" "$objdir/host" "$objdir/staging" "$objdir/target" "$objdir/images"
-fi
+# build the image from the compiler cache alone
+start_over() { rm -rf "$objdir/build" "$objdir/host" "$objdir/staging" "$objdir/target" "$objdir/images"; }
+# Buildroot rebuilds no package whose options changed and removes none a config dropped
+if [ -d "$objdir/build" ] && ! cmp -s "$objdir/.config" "$objdir/built.config"; then start_over; fi
 cp "$objdir/.config" "$objdir/built.config"
 
 # every download checked against its hash before anything builds
 in_container make -s O="$objdir" source
-# nor a kernel whose configuration file changed
-if ! cmp -s "$kernel_config" "$objdir/linux.config" && [ -d "$objdir/build" ]; then
-	in_container make -s O="$objdir" linux-dirclean
+# nor does Buildroot rebuild a kernel whose configuration file changed
+if cmp -s "$kernel_config" "$objdir/linux.config"; then
+	rm "$kernel_config"
+else
+	[ ! -d "$objdir/build" ] || in_container make -s O="$objdir" linux-dirclean
+	mv "$kernel_config" "$objdir/linux.config"
 fi
-mv "$kernel_config" "$objdir/linux.config"
 
-if [ "$stage" = packages ]; then
+if [ "$stage" = sysroot ]; then
 	# one target per package, then `staging`, the link to the sysroot
 	# shellcheck disable=SC2046
 	in_container make O="$objdir" $(in_container make -s O="$objdir" show-targets | tr ' ' '\n' | grep -v '^rootfs-') staging-finalize
-	echo "built the packages of $board/$image"
+	echo "built the sysroot of $board/$image"
 	exit
 fi
 [ "$stage" = image ] || { echo "$usage" >&2; exit 2; }
 [ -z "${BEET_IMAGE_PACKAGE:-}" ] || [ -x "$package/usr/bin/beet" ] ||
-	{ echo "refused: the runtime of $BEET_IMAGE_PACKAGE is not staged in $package" >&2; exit 2; }
+	{ echo "refused: the runtime of $BEET_IMAGE_PACKAGE is not laid out in $package" >&2; exit 2; }
 
 # the build marker, a content hash of the configuration and every file the image is made from: each
 # layer's parts, the scripts that assemble them, and the image's runtime and package
-inputs=(images/{users.table,Config.in,external.desc,external.mk,build.sh,post-build.sh,audit.sh})
+inputs=(images/{users.table,Config.in,external.desc,external.mk,build.sh,post-build.sh,audit.sh,refuse.sh})
 for layer in "${layers[@]}"; do
 	if [ "$layer" = images ]; then
-		inputs+=(images/{buildroot.config,additions.txt,overlay})
+		inputs+=(images/{buildroot.config,linux.config,additions.txt,overlay})
 	else
 		mapfile -t -O "${#inputs[@]}" inputs < <(cd "$repo" && find "$layer" -mindepth 1 -maxdepth 1 ! -name '*.md' ! -name '*.bsx')
 	fi
@@ -168,8 +176,9 @@ BEET_BUILD=$(
 )
 export BEET_BUILD
 
-# nor does Buildroot remove what an earlier overlay left, so one that lost a file installs its
-# packages again into an empty target
+# nor does Buildroot remove what an earlier overlay left. One of its files goes by itself, unless it
+# lay over a package's own: installing that package again loses Buildroot's list of what it holds,
+# which the audit reads
 overlay_files() {
 	for layer in "${layers[@]}"; do
 		[ ! -d "$repo/$layer/overlay" ] || (cd "$repo/$layer/overlay" && find . ! -type d)
@@ -177,27 +186,22 @@ overlay_files() {
 	[ -z "${BEET_IMAGE_PACKAGE:-}" ] || (cd "$package" && find . ! -type d)
 }
 overlay_files | LC_ALL=C sort -u >"$objdir/overlay.next"
-if [ -f "$objdir/overlay.txt" ] && LC_ALL=C comm -23 "$objdir/overlay.txt" "$objdir/overlay.next" | grep -q .; then
-	rm -rf "$objdir/target"
-	find "$objdir/build" -maxdepth 2 -name .stamp_target_installed -delete
-	rm -f "$objdir"/build/host-gcc-final-*/.stamp_host_installed
+if [ -f "$objdir/overlay.txt" ] && [ -d "$objdir/target" ]; then
+	LC_ALL=C comm -23 "$objdir/overlay.txt" "$objdir/overlay.next" >"$objdir/overlay.lost"
+	if cut -d, -f2- "$objdir"/build/*/.files-list.txt | grep -Fx -f "$objdir/overlay.lost" >/dev/null; then
+		start_over
+	else
+		(cd "$objdir/target" && xargs -rd '\n' rm -f -- <"$objdir/overlay.lost")
+	fi
+	rm "$objdir/overlay.lost"
 fi
 mv "$objdir/overlay.next" "$objdir/overlay.txt"
 
+# written by the audit of this build alone
+rm -f "$objdir/inventory.txt"
 in_container make O="$objdir"
-
-# as for Buildroot's own symbols, every one a layer's kernel config asks for survived
-while IFS= read -r line; do
-	if [[ $line =~ ^CONFIG_ ]] && ! grep -Fxq -- "$line" "$objdir/build/linux-custom/.config"; then
-		echo "kernel symbol not in .config: $line" >&2
-		missing=1
-	elif [[ $line =~ ^#\ (CONFIG_[A-Z0-9_]+)\ is\ not\ set$ ]] &&
-		grep -q "^${BASH_REMATCH[1]}=" "$objdir/build/linux-custom/.config"; then
-		echo "a kernel config disables ${BASH_REMATCH[1]} but .config sets it" >&2
-		missing=1
-	fi
-done <"$objdir/linux.config"
-[ "$missing" = 0 ] || exit 4
+require_survived "$objdir/linux.config" "$objdir/build/linux-custom/.config"
+[ -s "$objdir/inventory.txt" ] || { echo "refused: $board/$image was built and never audited" >&2; exit 5; }
 
 # record what was resolved, fetched and produced, the marker beside the images it names
 echo "$BEET_BUILD" >"$objdir/images/beet-build"

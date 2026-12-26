@@ -6,7 +6,7 @@ After=multi-user.target
 # simple, so startup can finish while the script waits on it
 Type=simple
 ExecStart=/usr/libexec/beet/ready
-# straight to the console, so markers carry no journal prefix
+# straight to the console, so the readiness line carries no journal prefix
 StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/console

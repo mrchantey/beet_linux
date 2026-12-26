@@ -1,2 +1,2 @@
 name: BEET_LINUX
-desc: Beet Linux images, the shared userspace and board fragments
+desc: Beet Linux images, built from layers over one shared userspace
