@@ -3,6 +3,8 @@
 target
 # the local tofu state backend a deploy entry defaults to
 .beet/infra
+# what the desktop example keeps, ie its layout
+.beet/desktop
 # a source directory's compiled form, every launch's, and what each file last synced at
 **/.beet/pds
 **/.beet/pds.lock

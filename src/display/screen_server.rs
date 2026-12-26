@@ -35,19 +35,20 @@ impl ScreenServer {
 	pub const LABEL: &'static str = "screen";
 
 	fn add_facet(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
-		let Self {
-			default_boot,
-			connector,
-		} = self.clone();
+		let declared = self.clone();
 		move |entity: &mut EntityCommands| {
 			cfg_if! {
 				if #[cfg(all(feature = "display", target_os = "linux"))] {
 					LocalSurface::add_server(
 						entity,
 						Self::LABEL,
-						default_boot,
+						declared.default_boot,
 						move |world, server| {
-							Self::spawn_surface(world, server, &connector)
+							Self::spawn_surface(
+								world,
+								server,
+								&declared.connector,
+							)
 						},
 					);
 				} else {
@@ -58,7 +59,7 @@ impl ScreenServer {
 							ServerFilter::selects(
 								request.params(),
 								Self::LABEL,
-								default_boot,
+								declared.default_boot,
 							)
 						},
 						|_entity, _request, _shutdown| {

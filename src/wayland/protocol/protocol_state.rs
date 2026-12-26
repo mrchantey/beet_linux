@@ -108,8 +108,12 @@ pub(super) struct WindowState {
 	pub entity: Option<Entity>,
 	/// What it was last painted from.
 	pub layers: Vec<WaylandSurfaceLayer>,
-	/// The size it was last painted at, and the room that takes.
-	pub painted: (UVec2, Option<TakenPixels>),
+	/// How many pixels of its frame are across and down each unit its client
+	/// counts in.
+	pub scale: u32,
+	/// The size in those units and the scale it was last painted at, and the
+	/// room that takes.
+	pub painted: (UVec2, u32, Option<TakenPixels>),
 	/// Told once a frame is shown.
 	pub callbacks: Vec<WlCallback>,
 	/// When it was last told.
@@ -292,6 +296,26 @@ impl ProtocolState {
 			.iter()
 			.filter(|popup| popup.is_in(Some(window)))
 			.filter_map(|popup| (popup, self.place(popup)?).xsome())
+	}
+
+	/// The scale the screen its client is on has, for it to draw at.
+	pub fn scale(&self) -> u32 {
+		self.output.current_scale().integer_scale() as u32
+	}
+
+	/// Tells the client its screen has the largest scale any of its windows
+	/// has, so none is drawn too coarse for the surface showing it. With none
+	/// open it is the last there was.
+	pub fn rescale(&mut self) {
+		let scale = self.windows.iter().map(|window| window.scale).max();
+		if let Some(scale) = scale.filter(|scale| *scale != self.scale()) {
+			self.output.change_current_state(
+				None,
+				None,
+				Some(Scale::Integer(scale as i32)),
+				None,
+			);
+		}
 	}
 
 	/// Each surface `window` shows, the lowest first, and the window's size.
@@ -642,6 +666,7 @@ impl XdgShellHandler for ProtocolState {
 		});
 		self.windows.push(WindowState {
 			surface,
+			scale: self.scale(),
 			entity: None,
 			layers: default(),
 			painted: default(),

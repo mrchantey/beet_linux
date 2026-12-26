@@ -18,20 +18,27 @@ pub struct Desk {
 	pub panel: Entity,
 	/// Where clients are launched from.
 	pub room: Entity,
-	/// Each scripted client that has connected.
-	clients: Arc<Mutex<Vec<TestClient>>>,
+	engine: TestEngine,
 }
 
 /// Starts [`TestClient`]s in this process and any other program on the
 /// machine as it is, neither in a unit of its own.
-#[derive(Clone)]
-struct TestEngine {
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[component(on_insert = EnvironmentEngine::on_insert::<Self>)]
+pub struct TestEngine {
+	#[reflect(ignore)]
 	clients: Arc<Mutex<Vec<TestClient>>>,
 }
 
 impl TestEngine {
 	/// The command a [`TestClient`] is, given its title and its color.
 	const SCRIPTED: &'static str = "scripted";
+
+	/// The last scripted client started, held by whoever takes it.
+	pub fn take_client(&self) -> Option<TestClient> {
+		self.clients.lock().unwrap().pop()
+	}
 }
 
 impl EnvironmentEngineProvider for TestEngine {
@@ -108,10 +115,15 @@ impl Desk {
 	pub fn new() -> Self { Self::sized(Self::PANEL) }
 
 	pub fn sized(panel: UVec2) -> Self {
-		let clients = Arc::<Mutex<Vec<_>>>::default();
 		let mut app = App::new();
-		app.add_plugins((
-			MinimalPlugins,
+		app.add_plugins(MinimalPlugins);
+		Self::of(app, panel, PixelFormat::Rgb888)
+	}
+
+	/// The desk in `app`, which has whatever runs and shows it.
+	pub fn of(mut app: App, panel: UVec2, format: PixelFormat) -> Self {
+		let engine = TestEngine::default();
+		app.install_types::<(
 			RealtimeParsePlugin,
 			SurfaceInputPlugin,
 			PixelPlugin,
@@ -119,7 +131,9 @@ impl Desk {
 			BsxDefaultsPlugin,
 			RouterPlugin,
 			WaylandPlugin,
-		));
+		)>();
+		app.finish();
+		app.cleanup();
 		let world = app.world_mut();
 		// two panes in a row, each filled by its view
 		world
@@ -137,7 +151,7 @@ impl Desk {
 					)
 					.with_value(
 						style::properties::Height,
-						style::Length::Px(panel.y as f32),
+						style::Length::ViewportHeight(100.),
 					),
 				Rule::new()
 					.with_selector(Selector::state(View::ANY))
@@ -155,19 +169,10 @@ impl Desk {
 			.spawn((
 				Environment::new("room", AbsPath::new_unchecked("/tmp"))
 					.with_inherit("PATH"),
-				EnvironmentEngine::new(TestEngine {
-					clients: clients.clone(),
-				}),
+				engine.clone(),
 			))
 			.id();
-		let panel = world
-			.spawn((
-				PixelBuffer::new(panel, PixelFormat::Rgb888),
-				Pointer::default(),
-				SurfaceRef::self_referential(),
-				SurfaceCaller(Caller::Package),
-			))
-			.id();
+		let panel = Self::spawn_panel(world, panel, format);
 		world.entity_mut(server).run_async_local(async |server| {
 			server.call::<Request, Response>(Request::get("/")).await?;
 			OK
@@ -176,7 +181,7 @@ impl Desk {
 			app,
 			panel,
 			room,
-			clients,
+			engine,
 		};
 		desk.until("the server serves", |desk| {
 			desk.world().get::<ServesWayland>(server).is_some()
@@ -184,11 +189,42 @@ impl Desk {
 		desk
 	}
 
+	/// A panel with its person at it.
+	fn spawn_panel(
+		world: &mut World,
+		size: UVec2,
+		format: PixelFormat,
+	) -> Entity {
+		world
+			.spawn((
+				PixelBuffer::new(size, format),
+				Pointer::default(),
+				SurfaceRef::self_referential(),
+				SurfaceCaller(Caller::Package),
+			))
+			.id()
+	}
+
+	/// Turns to a panel beside the one it was at, which is returned, of
+	/// `scale` pixels to the css pixel. Whatever opens and takes what is typed
+	/// from here on is on that.
+	pub fn turn_to_another(&mut self, scale: f32) -> Entity {
+		let another =
+			Self::spawn_panel(self.world(), Self::PANEL, PixelFormat::Rgb888);
+		let before = core::mem::replace(&mut self.panel, another);
+		self.rescale(scale);
+		before
+	}
+
 	pub fn world(&mut self) -> &mut World { self.app.world_mut() }
 
 	/// Updates until `func` holds.
 	#[track_caller]
-	pub fn until(&mut self, what: &str, func: impl Fn(&mut Self) -> bool) {
+	pub fn until(
+		&mut self,
+		what: &str,
+		mut func: impl FnMut(&mut Self) -> bool,
+	) {
 		let started = Instant::now();
 		while !func(self) {
 			if started.elapsed() > Duration::from_secs(10) {
@@ -272,7 +308,7 @@ impl Desk {
 		Scripted {
 			key,
 			window,
-			client: self.clients.lock().unwrap().pop().unwrap(),
+			client: self.engine.take_client().unwrap(),
 		}
 	}
 
@@ -363,24 +399,33 @@ impl Desk {
 
 	/// Points at `position` of the panel.
 	pub fn hover(&mut self, position: Vec2) {
-		let window = self.panel;
-		self.world().with_state::<PointerWriter, _>(|mut pointer| {
-			pointer.moved(window, position);
+		let panel = self.panel;
+		self.world().with_state::<PointerWriter, _>(|mut writer| {
+			writer.moved(panel, position);
 		});
 		self.settle();
 	}
 
 	/// Clicks `button` at `position` of the panel.
 	pub fn click(&mut self, position: Vec2, button: MouseButton) {
-		let window = self.panel;
+		let panel = self.panel;
 		self.hover(position);
-		self.world().with_state::<PointerWriter, _>(|mut pointer| {
-			pointer.button(window, button, ButtonState::Pressed).button(
-				window,
+		self.world().with_state::<PointerWriter, _>(|mut writer| {
+			writer.button(panel, button, ButtonState::Pressed).button(
+				panel,
 				button,
 				ButtonState::Released,
 			);
 		});
+		self.settle();
+	}
+
+	/// Makes the panel a screen of `scale` pixels to the css pixel.
+	pub fn rescale(&mut self, scale: f32) {
+		let panel = self.panel;
+		self.world()
+			.entity_mut(panel)
+			.insert(PixelBuffer::metrics(scale));
 		self.settle();
 	}
 
@@ -436,17 +481,10 @@ impl Scripted {
 		desk: &mut Desk,
 		is_last: impl Fn(&Heard) -> bool,
 	) -> Vec<Heard> {
-		let all = Mutex::<Vec<Heard>>::default();
+		let mut all = Vec::new();
 		desk.until("the client hears", |_| {
-			let mut all = all.lock().unwrap();
-			while let Some(heard) = self.client.next_heard() {
-				all.push(heard);
-				if is_last(all.last().unwrap()) {
-					return true;
-				}
-			}
-			false
+			self.client.hear_until(&mut all, &is_last)
 		});
-		all.into_inner().unwrap()
+		all
 	}
 }
