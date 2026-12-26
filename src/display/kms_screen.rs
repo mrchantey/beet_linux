@@ -1,7 +1,10 @@
 use super::linux_seat::*;
+use super::screen_driver::PointerShape;
 use crate::prelude::*;
+use beet::exports::bevy::math::IVec2;
 use beet::exports::bevy::math::UVec2;
 use beet::prelude::*;
+use drm::ClientCapability;
 use drm::Device;
 use drm::DriverCapability;
 use drm::buffer::Buffer;
@@ -15,6 +18,7 @@ use drm::control::connector;
 use drm::control::crtc;
 use drm::control::dumbbuffer::DumbBuffer;
 use drm::control::framebuffer;
+use drm::control::plane;
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
 use std::os::fd::BorrowedFd;
@@ -28,6 +32,9 @@ pub(super) struct KmsScreen {
 	crtc: crtc::Handle,
 	mode: Mode,
 	millimeters: UVec2,
+	/// The pointer's arrow, in the part of the device that draws one over
+	/// whatever is shown, once it is asked for.
+	pointer: Option<DumbBuffer>,
 	// dropped last, the buffers being its own
 	card: Card,
 }
@@ -125,9 +132,65 @@ impl KmsScreen {
 			crtc,
 			mode: *mode,
 			millimeters: UVec2::new(width, height),
+			pointer: None,
 			card,
 		}
 		.xok()
+	}
+
+	/// The arrow, in memory the size the device draws a pointer at.
+	fn draw_pointer(&self) -> Result<DumbBuffer> {
+		let size = UVec2::new(
+			self.card
+				.get_driver_capability(DriverCapability::CursorWidth)? as u32,
+			self.card
+				.get_driver_capability(DriverCapability::CursorHeight)? as u32,
+		);
+		let mut memory = self.card.create_dumb_buffer(
+			(size.x, size.y),
+			DrmFourcc::Argb8888,
+			32,
+		)?;
+		let stride = memory.pitch() as usize;
+		// as large as the page's own scale where the device's pointer is
+		let fits = size.as_ivec2() / PointerShape::SIZE;
+		let scale = (self.mode().scale() as i32).min(fits.min_element()).max(1);
+		self.card.map_dumb_buffer(&mut memory).map(|mut bytes| {
+			bytes.as_mut().fill(0);
+			PointerShape::draw(&mut bytes, stride, size, IVec2::ZERO, scale);
+		})?;
+		memory.xok()
+	}
+
+	#[expect(
+		deprecated,
+		reason = "the one way to draw a pointer that waits on no refresh and \
+		          takes no part in the commits of a driver showing the rest"
+	)]
+	fn set_pointer(&self, pointer: Option<&DumbBuffer>) -> Result {
+		self.card.set_cursor(self.crtc, pointer)?.xok()
+	}
+
+	#[expect(deprecated, reason = "as `set_pointer`")]
+	fn move_pointer(&self, tip: IVec2) -> Result {
+		self.card.move_cursor(self.crtc, tip.into())?.xok()
+	}
+
+	/// The plane showing on this screen, which every kind of plane is asked
+	/// for to find.
+	fn plane(&self) -> Result<plane::Handle> {
+		self.card
+			.set_client_capability(ClientCapability::UniversalPlanes, true)?;
+		self.card
+			.plane_handles()?
+			.into_iter()
+			.find(|plane| {
+				self.card.get_plane(*plane).is_ok_and(|plane| {
+					plane.crtc() == Some(self.crtc)
+						&& plane.framebuffer().is_some()
+				})
+			})
+			.ok_or_else(|| bevyhow!("nothing is shown on the screen"))
 	}
 }
 
@@ -162,6 +225,10 @@ impl Drop for KmsScreen {
 		for buffer in &self.buffers {
 			self.card.destroy_framebuffer(buffer.framebuffer).ok();
 			self.card.destroy_dumb_buffer(buffer.memory).ok();
+		}
+		if let Some(pointer) = self.pointer.take() {
+			self.set_pointer(None).ok();
+			self.card.destroy_dumb_buffer(pointer).ok();
 		}
 	}
 }
@@ -235,5 +302,40 @@ impl ScreenDevice for KmsScreen {
 
 	fn watched(&self) -> Result<Option<OwnedFd>> {
 		self.card.as_fd().try_clone_to_owned()?.xsome().xok()
+	}
+
+	fn point(&mut self, tip: Option<IVec2>) -> Result {
+		let is_shown = self.pointer.is_some();
+		match tip {
+			Some(tip) if is_shown => self.move_pointer(tip)?,
+			Some(tip) => {
+				let pointer = self.draw_pointer()?;
+				self.set_pointer(Some(&pointer))?;
+				self.pointer = Some(pointer);
+				self.move_pointer(tip)?;
+			}
+			None => {
+				self.set_pointer(None)?;
+				if let Some(pointer) = self.pointer.take() {
+					self.card.destroy_dumb_buffer(pointer)?;
+				}
+			}
+		}
+		OK
+	}
+
+	fn scanout(&self) -> Result<Scanout> {
+		let ((.., columns), (.., rows)) =
+			(self.mode.hsync(), self.mode.vsync());
+		let pixels = columns as f64 * rows as f64;
+		Scanout {
+			card: self.card.as_fd().try_clone_to_owned()?,
+			plane: self.plane()?.into(),
+			connector: self.connector.into(),
+			// the clock is in thousands of pixels a second
+			refresh_millihertz: (self.mode.clock() as f64 * 1e6 / pixels)
+				.round() as u32,
+		}
+		.xok()
 	}
 }

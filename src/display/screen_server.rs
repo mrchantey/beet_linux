@@ -16,6 +16,8 @@ use beet::prelude::*;
 /// ```sh
 /// beet-linux --server=screen --color-scheme=dark
 /// ```
+///
+/// A gpu or the cpu shows it, as `--screen-output` says ([`ScreenOutput`]).
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Default, Component)]
 #[require(Seat)]
@@ -76,6 +78,7 @@ impl ScreenServer {
 			.spawn((
 				PageHost::bundle(Screen::buffer()),
 				Screen::default(),
+				ScreenOutput::of_launch()?,
 				SeatRef(server),
 			))
 			.id()

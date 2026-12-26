@@ -3,7 +3,6 @@ use crate::prelude::*;
 use beet::exports::bevy::input::ButtonState;
 use beet::exports::bevy::input::keyboard::KeyboardInput;
 use beet::exports::bevy::input::mouse::MouseButton;
-use beet::exports::bevy::input::mouse::MouseButtonInput;
 use beet::exports::bevy::input::mouse::MouseScrollUnit;
 use beet::exports::bevy::input::mouse::MouseWheel;
 use beet::exports::bevy::input::touch::TouchPhase;
@@ -14,9 +13,7 @@ use beet::prelude::*;
 #[derive(SystemParam)]
 pub(super) struct InputMessages<'w> {
 	keyboard: MessageWriter<'w, KeyboardInput>,
-	button: MessageWriter<'w, MouseButtonInput>,
-	cursor: MessageWriter<'w, CursorMoved>,
-	wheel: MessageWriter<'w, MouseWheel>,
+	pointer: PointerWriter<'w>,
 }
 
 /// A seat's keyboards and pointers as one of each: which keys are held, on
@@ -96,18 +93,18 @@ impl SeatInput {
 					true => self.buttons.push(button),
 					false => self.buttons.retain(|held| *held != button),
 				}
-				messages.button.write(MouseButtonInput {
+				messages.pointer.button(
+					surface.entity,
 					button,
-					state: Self::state(pressed),
-					window: surface.entity,
-				});
+					Self::state(pressed),
+				);
 			}
 			SeatEvent::Wheel(unit, delta) => {
 				let delta = match unit {
 					MouseScrollUnit::Line => delta,
 					MouseScrollUnit::Pixel => delta * surface.scale,
 				};
-				messages.wheel.write(MouseWheel {
+				messages.pointer.wheel(MouseWheel {
 					unit,
 					x: delta.x,
 					y: delta.y,
@@ -157,11 +154,11 @@ impl SeatInput {
 			self.key(code, false, surface.entity, now, messages);
 		}
 		for button in core::mem::take(&mut self.buttons) {
-			messages.button.write(MouseButtonInput {
+			messages.pointer.button(
+				surface.entity,
 				button,
-				state: ButtonState::Released,
-				window: surface.entity,
-			});
+				ButtonState::Released,
+			);
 		}
 	}
 
@@ -220,13 +217,11 @@ impl SeatInput {
 		messages: &mut InputMessages,
 	) {
 		let position = position.clamp(Vec2::ZERO, surface.size - Vec2::ONE);
-		let from = self.pointer.replace(position);
-		messages.cursor.write(CursorMoved {
-			window: surface.entity,
-			// a surface's messages are in its logical pixels
-			position: position / surface.scale,
-			delta: from.map(|from| (position - from) / surface.scale),
-		});
+		self.pointer = Some(position);
+		// a surface's messages are in its logical pixels
+		messages
+			.pointer
+			.moved(surface.entity, position / surface.scale);
 	}
 
 	fn state(pressed: bool) -> ButtonState {
