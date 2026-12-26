@@ -78,7 +78,7 @@ impl WaylandServer {
 	/// Takes clients until `shutdown`, then ends each.
 	async fn serve(entity: AsyncEntity, shutdown: OnceValueRx<()>) -> Result {
 		entity.insert(ServesWayland).await?;
-		shutdown.wait().await;
+		AsyncSpawner::idle(shutdown.wait()).await;
 		entity
 			.with(|mut entity| {
 				entity

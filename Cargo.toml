@@ -65,6 +65,15 @@ display = [
 	"dep:udev",
 	"dep:xkbcommon",
 ]
+# A desktop in a window (`examples/desktop`): a workspace of pages, terminals and
+# programs with windows of their own. Opt-in, since a window links wgpu.
+desktop = [
+	"cli",
+	"wayland",
+	"beet/window",
+	"beet/workspace",
+	"beet/shell",
+]
 
 [dependencies]
 # The local beet checkout, the facade rather than the individual crates so
@@ -140,6 +149,13 @@ harness = false
 name = "beet-linux"
 path = "src/main.rs"
 required-features = ["cli"]
+
+# the binary above in a window, a process of its own
+[[test]]
+name = "desktop_window"
+path = "tests/desktop_window.rs"
+harness = false
+required-features = ["desktop"]
 
 # profiles mirror beet's: fast test builds, lightly optimized dev, optimized deps
 [profile.test]

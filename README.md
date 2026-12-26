@@ -34,6 +34,7 @@ A runtime takes the seat through seatd, as an account in the `seat` group, or fr
 | `cli` | the binary's own entry loading, which every build names |
 | `display` | `<ScreenServer/>`, linking libseat, libinput, libudev and libxkbcommon |
 | `wayland` | `--server=wayland`, linking libxkbcommon |
+| `desktop` | [a desktop in a window](examples/desktop/main.bsx), `just desktop`: `cli`, `wayland`, a workspace and its shells, linking wgpu |
 
 An image's package names its runtime's features with the defaults off, so `["cli"]` is a runtime with neither, and `["cli", "display"]` one with a screen.
 
