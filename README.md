@@ -27,4 +27,6 @@ just cli --help
 just test
 ```
 
+`just test` includes the Wayland server's tests, which link `libxkbcommon`. The host CLI is built without it.
+
 `main.bsx` is the host CLI entry. The `beet-linux` binary adds `LinuxPlugin` to the Beet runner.
