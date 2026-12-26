@@ -36,6 +36,17 @@ pub(super) struct LinuxSeat {
 	has_input: bool,
 }
 
+/// Shows virtual terminal `terminal`, asked of the one this process runs on.
+fn activate_terminal(terminal: i32) -> std::io::Result<()> {
+	const VT_ACTIVATE: libc::c_ulong = 0x5606;
+	let own = std::fs::File::open("/dev/tty")?;
+	// safety: the file is open for the call, which takes a number
+	match unsafe { libc::ioctl(own.as_raw_fd(), VT_ACTIVATE as _, terminal) } {
+		-1 => Err(std::io::Error::last_os_error()),
+		_ => Ok(()),
+	}
+}
+
 /// The libseat seat, shared by everything opening a device through it.
 #[derive(Clone)]
 pub(super) struct SeatHandle {
@@ -196,8 +207,18 @@ impl SeatDevice for LinuxSeat {
 	}
 
 	fn switch_to(&mut self, terminal: i32) -> Result {
-		self.seat.seat.borrow_mut().switch_session(terminal)?;
-		OK
+		let asked = self.seat.seat.borrow_mut().switch_session(terminal);
+		let Err(refusal) = asked else {
+			return OK;
+		};
+		// logind has polkit vouch for whoever asks, and a machine may have
+		// none. The kernel takes the word of a process on the terminal shown
+		activate_terminal(terminal).map_err(|err| {
+			bevyhow!(
+				"the seat refused, {refusal}, and so did the terminal this \
+				 process runs on, {err}"
+			)
+		})
 	}
 
 	fn open_screen(
@@ -284,7 +305,7 @@ impl SeatHandle {
 		core::mem::take(&mut *self.events.borrow_mut()).xok()
 	}
 
-	fn watched(&self) -> Result<OwnedFd> {
+	pub fn watched(&self) -> Result<OwnedFd> {
 		self.seat.borrow_mut().get_fd()?.try_clone_to_owned()?.xok()
 	}
 
@@ -326,6 +347,11 @@ pub(super) struct SeatFile {
 	file: OwnedFd,
 	device: Option<libseat::Device>,
 	seat: SeatHandle,
+}
+
+impl SeatFile {
+	/// The seat it was opened through.
+	pub fn seat(&self) -> &SeatHandle { &self.seat }
 }
 
 impl AsFd for SeatFile {

@@ -1,3 +1,4 @@
+use super::screen_gpu::*;
 use super::seat_input::*;
 use crate::prelude::*;
 use async_io::Async;
@@ -18,23 +19,30 @@ impl Plugin for SeatPlugin {
 		app.install_types::<SurfaceInputPlugin>()
 			.init_resource::<SeatProvider>()
 			.init_non_send::<OpenSeats>()
+			.init_non_send::<LeavingScreens>()
 			.add_systems(
 				PreUpdate,
-				(give_seats_back, take_seats, read_seats)
+				(let_screens_go, give_seats_back, take_seats, read_seats)
 					.chain()
 					.in_set(DriverInputSet),
 			);
 	}
 }
 
-/// Shows each surface holding a [`Screen`] on its seat's.
+/// Shows each surface holding a [`Screen`] on its seat's, by the cpu or, where
+/// the runtime holds a [`ScreenGpu`], as its [`ScreenOutput`] says.
 #[derive(Default)]
 pub struct ScreenPlugin;
 
 impl Plugin for ScreenPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(SeatPlugin, PixelSurfacePlugin)>()
-			.add_systems(PreUpdate, open_screens.after(DriverInputSet))
+			.add_systems(
+				PreUpdate,
+				(open_screens, wait_for_screens)
+					.chain()
+					.after(DriverInputSet),
+			)
 			.add_systems(PostParseTree, show_screens.after(PixelRenderSet));
 	}
 }
@@ -50,11 +58,40 @@ struct OpenSeat {
 	device: Box<dyn SeatDevice>,
 	input: SeatInput,
 	wake: FileWake,
+	/// Whether another login session waits on this one to let the seat go.
+	is_release_owed: bool,
 }
 
 struct OpenScreen {
-	driver: ScreenDriver,
+	driver: OutputDriver,
 	wake: FileWake,
+}
+
+/// Screens a gpu still draws to, by the seat each is of: hidden, and given up
+/// once the renderer has let go, which is the update after.
+#[derive(Default)]
+struct LeavingScreens(Vec<(Entity, GpuScreen)>);
+
+impl LeavingScreens {
+	/// Whether a screen of `seat` is yet to be given up.
+	fn is_of(&self, seat: Entity) -> bool {
+		self.0.iter().any(|(leaving, _)| *leaving == seat)
+	}
+
+	/// Closes `screen` of `seat`, which showed `surface`.
+	fn close(
+		&mut self,
+		seat: Entity,
+		surface: Entity,
+		screen: OpenScreen,
+		commands: &mut Commands,
+	) {
+		let OutputDriver::Gpu(screen) = screen.driver else {
+			return;
+		};
+		screen.hide(commands.get_entity(surface).ok().as_mut());
+		self.0.push((seat, screen));
+	}
 }
 
 /// On a seat, the task waking this process as its devices have something to say
@@ -69,15 +106,45 @@ struct SeatWatch(AsyncTask);
 #[expect(dead_code, reason = "held to be cancelled with its component")]
 struct ScreenWatch(AsyncTask);
 
+/// System: each screen a gpu has let go of is given up.
+fn let_screens_go(mut leaving: NonSendMut<LeavingScreens>) {
+	if leaving.0.is_empty() {
+		return;
+	}
+	leaving.0 = core::mem::take(&mut leaving.0)
+		.into_iter()
+		.filter_map(|(seat, screen)| {
+			screen.try_release().map(|screen| (seat, screen))
+		})
+		.collect();
+}
+
+/// System: a screen yet to be given up is asked after again.
+fn wait_for_screens(
+	leaving: NonSend<LeavingScreens>,
+	mut frames: MessageWriter<RequestFrame>,
+) {
+	if !leaving.0.is_empty() {
+		frames.write(RequestFrame);
+	}
+}
+
 /// System: a seat no surface names, or whose entity is gone, is given back.
 fn give_seats_back(
 	mut open: NonSendMut<OpenSeats>,
+	mut leaving: NonSendMut<LeavingScreens>,
 	mut seats: Query<&mut SeatState, With<SeatRefs>>,
 	mut unnamed: Query<&mut SeatState, Without<SeatRefs>>,
 	mut commands: Commands,
 ) {
-	open.0.retain(|entity, _| {
+	open.0.retain(|entity, seat| {
 		if seats.get_mut(*entity).is_ok() {
+			return true;
+		}
+		for (surface, screen) in seat.screens.drain() {
+			leaving.close(*entity, surface, screen, &mut commands);
+		}
+		if leaving.is_of(*entity) {
 			return true;
 		}
 		if let Ok(mut state) = unnamed.get_mut(*entity) {
@@ -113,6 +180,7 @@ fn take_seats(
 					device,
 					input,
 					wake,
+					is_release_owed: false,
 				});
 				commands
 					.entity(entity)
@@ -161,6 +229,7 @@ fn refuse<State: 'static + PartialEq, Watch: Component>(
 /// messages of the surface it works.
 fn read_seats(
 	mut open: NonSendMut<OpenSeats>,
+	mut leaving: NonSendMut<LeavingScreens>,
 	provider: Res<SeatProvider>,
 	mut seats: Query<(&SeatRefs, &mut SeatState)>,
 	surfaces: Query<WorkedSurfaceQuery>,
@@ -179,6 +248,8 @@ fn read_seats(
 			.and_then(|surface| surfaces.get(surface).ok())
 			.map(|surface| surface.worked());
 		let read = seat.read(
+			entity,
+			&mut leaving,
 			surface,
 			now,
 			&mut state,
@@ -195,7 +266,13 @@ fn read_seats(
 				if let Some(surface) = surface {
 					seat.input.release(surface, now, &mut messages);
 				}
-				seat.close_screens(&mut screens, &mut commands);
+				seat.close_screens(
+					entity,
+					&mut leaving,
+					|_| true,
+					&mut screens,
+					&mut commands,
+				);
 				refuse(
 					entity,
 					&mut *state,
@@ -233,6 +310,8 @@ impl OpenSeat {
 	/// Answers everything the seat has to say.
 	fn read(
 		&mut self,
+		seat: Entity,
+		leaving: &mut LeavingScreens,
 		surface: Option<WorkedSurface>,
 		now: Instant,
 		state: &mut Mut<SeatState>,
@@ -247,7 +326,9 @@ impl OpenSeat {
 				SeatEvent::Held => {
 					// another login session has used its screens since
 					for screen in self.screens.values_mut() {
-						screen.driver.restart();
+						if let OutputDriver::Cpu(driver) = &mut screen.driver {
+							driver.restart();
+						}
 					}
 					state.set_if_neq(SeatState::Held);
 				}
@@ -256,10 +337,19 @@ impl OpenSeat {
 						self.input.release(surface, now, messages);
 					}
 					state.set_if_neq(SeatState::Away);
-					self.device.release()?;
+					// a gpu's frame shown to a screen it has lost waits on it
+					// forever, so its screens are closed until the seat is back
+					self.close_screens(
+						seat,
+						leaving,
+						|driver| matches!(driver, OutputDriver::Gpu(_)),
+						screens,
+						commands,
+					);
+					self.is_release_owed = true;
 				}
 				SeatEvent::ScreensChanged => {
-					self.follow_screens(screens, commands)
+					self.follow_screens(seat, leaving, screens, commands)
 				}
 				event => {
 					let asked = surface.and_then(|surface| {
@@ -280,22 +370,28 @@ impl OpenSeat {
 		if let Some(surface) = surface {
 			self.input.repeat(surface.entity, now, messages);
 		}
+		if self.is_release_owed && !leaving.is_of(seat) {
+			self.is_release_owed = false;
+			self.device.release()?;
+		}
 		OK
 	}
 
 	/// Closes each screen taken away, and has each refused tried again.
 	fn follow_screens(
 		&mut self,
+		seat: Entity,
+		leaving: &mut LeavingScreens,
 		screens: &mut Query<(Entity, &mut ScreenState)>,
 		commands: &mut Commands,
 	) {
-		self.screens.retain(|surface, screen| {
-			let is_connected = screen.driver.device().is_connected();
-			if !is_connected {
-				Self::close_screen(*surface, screens, commands);
-			}
-			is_connected
-		});
+		self.close_screens(
+			seat,
+			leaving,
+			|driver| !driver.device().is_connected(),
+			screens,
+			commands,
+		);
 		for (surface, state) in screens.iter() {
 			if matches!(state, ScreenState::Refused(_)) {
 				commands.entity(surface).try_remove::<ScreenWatch>();
@@ -303,24 +399,24 @@ impl OpenSeat {
 		}
 	}
 
+	/// Closes each screen `is_closed` holds of.
 	fn close_screens(
 		&mut self,
+		seat: Entity,
+		leaving: &mut LeavingScreens,
+		is_closed: impl Fn(&OutputDriver) -> bool,
 		screens: &mut Query<(Entity, &mut ScreenState)>,
 		commands: &mut Commands,
 	) {
-		for (surface, _) in self.screens.drain() {
-			Self::close_screen(surface, screens, commands);
-		}
-	}
-
-	fn close_screen(
-		surface: Entity,
-		screens: &mut Query<(Entity, &mut ScreenState)>,
-		commands: &mut Commands,
-	) {
-		if let Ok((_, mut state)) = screens.get_mut(surface) {
-			*state = ScreenState::Closed;
-			commands.entity(surface).try_remove::<ScreenWatch>();
+		for (surface, screen) in self
+			.screens
+			.extract_if(|_, screen| is_closed(&screen.driver))
+		{
+			leaving.close(seat, surface, screen, commands);
+			if let Ok((_, mut state)) = screens.get_mut(surface) {
+				*state = ScreenState::Closed;
+				commands.entity(surface).try_remove::<ScreenWatch>();
+			}
 		}
 	}
 }
@@ -329,7 +425,9 @@ impl OpenSeat {
 /// taking its size and scale, and given up with the surface.
 fn open_screens(
 	mut open: NonSendMut<OpenSeats>,
+	mut leaving: NonSendMut<LeavingScreens>,
 	provider: Res<SeatProvider>,
+	gpu: Option<Res<ScreenGpu>>,
 	seats: Query<&SeatState>,
 	mut surfaces: Query<(
 		Entity,
@@ -338,16 +436,19 @@ fn open_screens(
 		&mut ScreenState,
 		&mut PixelBuffer,
 		&mut SurfaceMetrics,
+		Option<&ScreenOutput>,
 		Has<ScreenWatch>,
 	)>,
 	mut commands: Commands,
 ) {
 	for (entity, seat) in open.0.iter_mut() {
-		seat.screens.retain(|surface, _| {
-			surfaces
+		for (surface, screen) in seat.screens.extract_if(|surface, _| {
+			!surfaces
 				.get(*surface)
 				.is_ok_and(|(_, _, named, ..)| named.0 == *entity)
-		});
+		}) {
+			leaving.close(*entity, surface, screen, &mut commands);
+		}
 	}
 	for (
 		entity,
@@ -356,25 +457,40 @@ fn open_screens(
 		mut state,
 		mut buffer,
 		mut metrics,
+		output,
 		is_watched,
 	) in surfaces.iter_mut()
 	{
-		if is_watched || seats.get(seat.0) != Ok(&SeatState::Held) {
+		if is_watched
+			|| leaving.is_of(seat.0)
+			|| seats.get(seat.0) != Ok(&SeatState::Held)
+		{
 			continue;
 		}
 		let Some(seat) = open.0.get_mut(&seat.0) else {
 			continue;
 		};
 		let opened = seat.device.open_screen(screen).and_then(|device| {
-			let watched = device.watched()?;
-			(ScreenDriver::new(device), watched).xok()
+			let (mode, watched) = (device.mode(), device.watched()?);
+			let driver = OutputDriver::open(
+				device,
+				output.copied().unwrap_or_default(),
+				gpu.as_deref(),
+				&mut commands.entity(entity),
+			)?;
+			// a gpu reads of its own flips
+			let watched =
+				watched.filter(|_| matches!(driver, OutputDriver::Cpu(_)));
+			(driver, mode, watched).xok()
 		});
 		match opened {
-			Ok((driver, watched)) => {
-				let mode = driver.mode();
+			Ok((driver, mode, watched)) => {
 				info!(
-					"the page is on a {}x{} screen at {} Hz",
-					mode.size.x, mode.size.y, mode.refresh_hz
+					"the page is on a {}x{} screen at {} Hz, shown by {}",
+					mode.size.x,
+					mode.size.y,
+					mode.refresh_hz,
+					driver.shown_by()
 				);
 				buffer.resize(mode.size);
 				metrics.set_if_neq(PixelBuffer::metrics(mode.scale()));
@@ -402,6 +518,7 @@ fn open_screens(
 /// System: what each surface repainted, and its pointer, shown on its screen.
 fn show_screens(
 	mut open: NonSendMut<OpenSeats>,
+	mut leaving: NonSendMut<LeavingScreens>,
 	provider: Res<SeatProvider>,
 	seats: Query<&SeatState>,
 	mut surfaces: Query<(&mut PixelBuffer, Option<&Pointer>, &mut ScreenState)>,
@@ -411,45 +528,59 @@ fn show_screens(
 		if seats.get(*entity) != Ok(&SeatState::Held) {
 			continue;
 		}
-		seat.screens.retain(|surface, OpenScreen { driver, wake }| {
+		let refused = seat.screens.extract_if(|surface, screen| {
 			let Ok((mut buffer, pointer, mut state)) =
 				surfaces.get_mut(*surface)
 			else {
-				return true;
+				return false;
 			};
-			let started = Instant::now();
 			let pointer = pointer
 				.and_then(|pointer| pointer.position)
 				.map(|position| position.as_ivec2());
-			// taking its damage is no change to the page
-			let buffer = buffer.bypass_change_detection();
-			let shown = driver.show(buffer, pointer);
-			wake.answered();
-			match shown {
-				Ok(true) => {
-					debug!(
-						"frame {} shown in {:?}",
-						driver.frame_count(),
-						started.elapsed()
-					);
-					true
-				}
-				Ok(false) => true,
-				Err(err) => {
-					refuse(
-						*surface,
-						&mut *state,
-						ScreenState::Refused,
-						ScreenWatch,
-						err,
-						provider.retry(),
-						&mut commands,
-					);
-					false
-				}
-			}
+			let shown = match &mut screen.driver {
+				OutputDriver::Gpu(gpu) => gpu.point(pointer),
+				// taking its damage is no change to the page
+				OutputDriver::Cpu(driver) => show_by_cpu(
+					driver,
+					buffer.bypass_change_detection(),
+					pointer,
+				),
+			};
+			screen.wake.answered();
+			let Err(err) = shown else {
+				return false;
+			};
+			refuse(
+				*surface,
+				&mut *state,
+				ScreenState::Refused,
+				ScreenWatch,
+				err,
+				provider.retry(),
+				&mut commands,
+			);
+			true
 		});
+		for (surface, screen) in refused.collect::<Vec<_>>() {
+			leaving.close(*entity, surface, screen, &mut commands);
+		}
 	}
+}
+
+fn show_by_cpu(
+	driver: &mut ScreenDriver,
+	buffer: &mut PixelBuffer,
+	pointer: Option<beet::exports::bevy::math::IVec2>,
+) -> Result {
+	let started = Instant::now();
+	if driver.show(buffer, pointer)? {
+		debug!(
+			"frame {} shown in {:?}",
+			driver.frame_count(),
+			started.elapsed()
+		);
+	}
+	OK
 }
 
 /// Brings an update each time a device has something to say, whose systems
@@ -501,6 +632,13 @@ mod test {
 	use beet::exports::bevy::math::IVec2;
 	use beet::exports::bevy::math::UVec2;
 	use beet::exports::bevy::math::Vec2;
+	use std::sync::Arc;
+	use std::sync::atomic::AtomicUsize;
+	use std::sync::atomic::Ordering;
+	use std::task::Context;
+	use std::task::Poll;
+	use std::task::Wake;
+	use std::task::Waker;
 
 	/// The kernel's numbers for what a case presses.
 	const KEY_ENTER: u32 = 28;
@@ -823,6 +961,19 @@ mod test {
 		case.is_shown().xpect_true();
 	}
 
+	/// Counts the wakes of one future, passing each on to its task's.
+	struct CountedWake {
+		count: AtomicUsize,
+		task: Waker,
+	}
+
+	impl Wake for CountedWake {
+		fn wake(self: Arc<Self>) {
+			self.count.fetch_add(1, Ordering::SeqCst);
+			self.task.wake_by_ref();
+		}
+	}
+
 	/// A device yet to be read is waited on once, and again once it is.
 	#[beet::test]
 	async fn wakes_once_for_what_is_not_yet_read() {
@@ -832,22 +983,28 @@ mod test {
 			std::os::unix::net::UnixStream::pair().unwrap();
 		let watched = file.try_clone().unwrap().into();
 		let (wake, woken) = FileWake::new(vec![watched]);
-		let polls = Store::new(0);
+		// its own wakes, the steps' timers waking the task they share
+		let task =
+			std::future::poll_fn(|cx| Poll::Ready(cx.waker().clone())).await;
+		let wakes = Arc::new(CountedWake {
+			count: default(),
+			task,
+		});
+		let waker = Waker::from(wakes.clone());
 		let mut woken = Box::pin(woken);
-		let counted = std::future::poll_fn(move |cx| {
-			polls.set(polls.get() + 1);
-			woken.as_mut().poll(cx)
+		let counted = std::future::poll_fn(move |_| {
+			woken.as_mut().poll(&mut Context::from_waker(&waker))
 		});
 		let steps = async {
 			for _ in 0..2 {
-				polls.set(0);
+				wakes.count.store(0, Ordering::SeqCst);
 				device.write_all(b"a").unwrap();
-				while polls.get() == 0 {
+				while wakes.count.load(Ordering::SeqCst) == 0 {
 					time_ext::sleep(Duration::from_millis(1)).await;
 				}
 				// unread for a while, where a wait on it would spin
 				time_ext::sleep(Duration::from_millis(50)).await;
-				polls.get().xpect_less_than(5);
+				wakes.count.load(Ordering::SeqCst).xpect_less_than(5);
 				file.read_exact(&mut [0]).unwrap();
 				wake.answered();
 			}
@@ -939,7 +1096,7 @@ mod test {
 			},
 		);
 		// updates until the last entry logged is `entry`
-		let mut until = async |entry: &str, app: &mut App| {
+		let until = async |entry: &str, app: &mut App| {
 			for _ in 0..200 {
 				app.update();
 				seat.screen.refresh();
@@ -1021,5 +1178,163 @@ mod test {
 		moved(Vec2::new(10., -20.)).xpect_eq(IVec2::new(330, 220));
 		moved(Vec2::splat(-5000.)).xpect_eq(IVec2::ZERO);
 		moved(Vec2::splat(5000.)).xpect_eq(SIZE.as_ivec2() - 1);
+	}
+
+	/// A gpu shows the page, the pointer is the device's own to draw, and the
+	/// two buffers the cpu would fill are never flipped between.
+	#[beet::test]
+	async fn a_gpu_shows_the_page() {
+		let seat = TestSeat::new(UVec2::new(320, 240));
+		let mut case = Case::new(seat.clone());
+		case.app
+			.insert_resource(ScreenGpu::new(TestGpu::new(&seat)));
+		case.until_open().await;
+		seat.take_log().xpect_eq(vec![
+			"taken",
+			"screen opened",
+			"shown by the gpu",
+		]);
+		case.send([SeatEvent::PointerAt(Vec2::splat(0.5))]);
+		seat.screen.pointer().xpect_eq(Some(IVec2::new(160, 120)));
+		seat.screen.starts().xpect_eq(1);
+		seat.screen.shown_buffer().xpect_eq(Some(1));
+		// worked by the same seat
+		case.press(KEY_TAB);
+		case.press(KEY_ENTER);
+		case.is_unfolded().xpect_true();
+	}
+
+	/// The gpu gives a screen up before the seat goes to another session, and
+	/// takes it again on return.
+	#[beet::test]
+	async fn a_gpu_lets_go_before_the_seat_does() {
+		let seat = TestSeat::new(UVec2::new(320, 240));
+		let mut case = Case::new(seat.clone());
+		case.app
+			.insert_resource(ScreenGpu::new(TestGpu::new(&seat)));
+		case.until_open().await;
+		seat.take_log();
+		case.send([SeatEvent::Away]);
+		case.seat_state().xpect_eq(SeatState::Away);
+		case.screen_state().xpect_eq(ScreenState::Closed);
+		seat.take_log().xpect_eq(vec![
+			"hidden by the gpu",
+			"given up by the gpu",
+			"released",
+		]);
+		seat.push(SeatEvent::Held);
+		case.until_open().await;
+		seat.take_log()
+			.xpect_eq(vec!["screen opened", "shown by the gpu"]);
+		// and before it is given back
+		case.app.world_mut().entity_mut(case.surface).despawn();
+		case.rest();
+		seat.take_log()
+			.xpect_eq(vec!["given up by the gpu", "given back"]);
+	}
+
+	/// A screen plugged in again is the gpu's again.
+	#[beet::test]
+	async fn a_gpu_follows_a_screen_unplugged() {
+		let seat = TestSeat::new(UVec2::new(320, 240));
+		let mut case = Case::new(seat.clone());
+		case.app
+			.insert_resource(ScreenGpu::new(TestGpu::new(&seat)));
+		case.until_open().await;
+		seat.take_log();
+		seat.screen.plug(false);
+		case.send([SeatEvent::ScreensChanged]);
+		seat.take_log()
+			.xpect_eq(vec!["hidden by the gpu", "given up by the gpu"]);
+		seat.screen.plug(true);
+		seat.push(SeatEvent::ScreensChanged);
+		case.until_open().await;
+		seat.take_log()
+			.xpect_eq(vec!["screen opened", "shown by the gpu"]);
+	}
+
+	/// A mode the kernel refuses is said whichever shows the page, and asked
+	/// for again.
+	#[beet::test]
+	async fn a_refused_mode_is_said_and_asked_for_again() {
+		for output in [ScreenOutput::Gpu, ScreenOutput::Auto, ScreenOutput::Cpu]
+		{
+			let seat = TestSeat::new(UVec2::new(320, 240));
+			seat.screen.refuse(Some("the mode is out of its range"));
+			let mut case = Case::new(seat.clone());
+			case.app
+				.insert_resource(ScreenGpu::new(TestGpu::new(&seat)));
+			let surface = case.surface;
+			case.app.world_mut().entity_mut(surface).insert(output);
+			case.until(|world| {
+				matches!(
+					world.get::<ScreenState>(surface),
+					Some(ScreenState::Refused(reason))
+						if reason.contains("out of its range")
+				)
+			})
+			.await;
+			case.seat_state().xpect_eq(SeatState::Held);
+			seat.screen.refuse(None);
+			case.until_open().await;
+			case.app
+				.world()
+				.entity(surface)
+				.contains::<DrawnByTestGpu>()
+				.xpect_eq(output != ScreenOutput::Cpu);
+		}
+	}
+
+	/// The cpu takes over from a gpu refused or only a program, unless the gpu
+	/// is what was asked for.
+	#[beet::test]
+	async fn the_cpu_takes_over_from_a_refused_gpu() {
+		let opened = async |gpu: fn(&TestSeat) -> ScreenGpu, output| {
+			let seat = TestSeat::new(UVec2::new(320, 240));
+			let mut case = Case::new(seat.clone());
+			case.app.insert_resource(gpu(&seat));
+			let surface = case.surface;
+			case.app.world_mut().entity_mut(surface).insert(output);
+			case.until(|world| {
+				!matches!(
+					world.get::<ScreenState>(surface),
+					Some(ScreenState::Closed)
+				)
+			})
+			.await;
+			let is_gpu = case
+				.app
+				.world()
+				.entity(surface)
+				.contains::<DrawnByTestGpu>();
+			(case.screen_state(), is_gpu)
+		};
+		let refused: fn(&TestSeat) -> ScreenGpu = |seat| {
+			let gpu = TestGpu::new(seat);
+			gpu.refuse(Some("the display is another's"));
+			ScreenGpu::new(gpu)
+		};
+		let software: fn(&TestSeat) -> ScreenGpu =
+			|seat| ScreenGpu::new(TestGpu::software(seat));
+		let absent: fn(&TestSeat) -> ScreenGpu =
+			|_| ScreenGpu::refused("no driver");
+		for gpu in [refused, software, absent] {
+			for output in [ScreenOutput::Auto, ScreenOutput::Cpu] {
+				let (state, is_gpu) = opened(gpu, output).await;
+				matches!(state, ScreenState::Open(_)).xpect_true();
+				is_gpu.xpect_false();
+			}
+		}
+		opened(software, ScreenOutput::Gpu).await.1.xpect_true();
+		for (gpu, reason) in
+			[(refused, "the display is another's"), (absent, "no driver")]
+		{
+			let (state, is_gpu) = opened(gpu, ScreenOutput::Gpu).await;
+			is_gpu.xpect_false();
+			let ScreenState::Refused(said) = state else {
+				panic!("the screen is {state:?}");
+			};
+			said.xpect_contains(reason);
+		}
 	}
 }
