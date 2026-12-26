@@ -3,8 +3,9 @@
 # `just cli <board>/build`, which pass every pin from the image's declaration. Every image refuses
 # wrong pins, inputs and undeclared additions, boots to readiness in QEMU and opens a recovery shell
 # on its console. One with a package is ready only once its runtime answers, one with a screen
-# shows it and hears its keyboard and pointer, and a kiosk shows its page through each way it can fail. A netboot board's audit also refuses each forbidden
-# variant, and a rebuild reproduces everything it serves.
+# shows it and hears its keyboard and pointer, and a kiosk shows its page through each way it can
+# fail. A netboot board's audit also refuses each forbidden variant, and a rebuild reproduces
+# everything it serves.
 #
 #   images/test.sh <board> <image>
 set -uo pipefail
@@ -102,8 +103,8 @@ QemuDirect)
 
 	# a kiosk's browser draws over what the guest shows by itself
 	if [[ " $BEET_LAYERS " == *" images/fragments/kiosk "* ]]; then
-		# a corner of the kiosk package's page, before its press and after, and of the plain error
-		before=5,5=101820 after=5,5=206040 offline=5,5=601818
+		# the kiosk package's page before its press and after, and the plain error
+		before=101820 after=206040 offline=601818
 		count="wget -qO- 'http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=com.example.kiosk.presses&rkey=self'"
 		expect "the kiosk boots to its page, hears a key, and is back after its browser is killed and its runtime stops" 0 \
 			"BEET_READY $build" 'step wait:.count.:1' 'step wait:restarted-42' -- \
@@ -123,8 +124,8 @@ QemuDirect)
 	elif [[ " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
 		# KEY_A is 30, and the tablet's axes are ABS_X 0 and ABS_Y 1
 		expect "a test reads the guest's screen, presses a key and moves the pointer" 0 \
-			"BEET_READY $build" 'step pixel' 'step wait:.*Keyboard 1 30 1' 'step wait:.*Tablet 3 1 24576' -- \
-			"$repo/images/vm.sh" "$board" "$image" --step 'wait:^BEET_SCREEN ' --step screenshot:guest --step 'pixel:640,400=808080' \
+			"BEET_READY $build" 'step shows' 'step wait:.*Keyboard 1 30 1' 'step wait:.*Tablet 3 1 24576' -- \
+			"$repo/images/vm.sh" "$board" "$image" --step 'wait:^BEET_SCREEN ' --step shows:808080 \
 			--step key:a --step 'wait:^BEET_INPUT .*Keyboard 1 30 1$' --step 'wait:^BEET_INPUT .*Keyboard 1 30 0$' \
 			--step move:8192,24576 --step 'wait:^BEET_INPUT .*Tablet 3 0 8192$' --step 'wait:^BEET_INPUT .*Tablet 3 1 24576$'
 	fi

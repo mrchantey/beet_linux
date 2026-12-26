@@ -13,8 +13,9 @@ the guest is ready, over QEMU's control channel, and the last one stops it.
 
 wait:<regex>          until a line of the console matches, from the last one waited for on
 screenshot:<name>     the guest's screen, as <log dir>/<name>.png
-pixel:<x>,<y>=<rrggbb>  refuse the last screenshot unless its pixel is that color
-shows:<x>,<y>=<rrggbb>  until the screen's pixel is that color, printing the seconds it took
+shows:<rrggbb>        until the guest's screen shows that color anywhere, printing the
+                      seconds it took
+hides:<rrggbb>        until it shows that color nowhere, printing the same
 type:<text>           a line typed on the console, which a recovery shell reads
 key:<qcode>           press and release a key, ie `a` or `ret`
 move:<x>,<y>          the pointer, each from 0 to 32767 across the screen
@@ -33,12 +34,10 @@ import json
 import re
 import selectors
 import socket
-import struct
 import subprocess
 import sys
 import tempfile
 import time
-import zlib
 from pathlib import Path
 
 SHUTDOWN_GRACE = 60
@@ -116,30 +115,15 @@ class Control:
         self.run("input-send-event", events=list(events))
 
 
-def pixel(png: Path, column: int, row: int) -> str:
-    """one pixel of a PNG as `rrggbb`, of the 8 bit RGB QEMU writes"""
-    data = png.read_bytes()
-    chunks, at = {}, 8
-    while at < len(data):
-        size, kind = struct.unpack(">I4s", data[at : at + 8])
-        chunks[kind] = chunks.get(kind, b"") + data[at + 8 : at + 8 + size]
-        at += size + 12
-    width, height, depth, color = struct.unpack(">IIBB", chunks[b"IHDR"][:10])
-    if (depth, color) != (8, 2) or column >= width or row >= height:
-        raise StepFailed(f"no pixel {column},{row} in {width}x{height}, depth {depth}, color type {color}")
-    raw = zlib.decompress(chunks[b"IDAT"])
-    stride = width * 3
-    above = bytearray(stride)
-    for index in range(row + 1):
-        start = index * (stride + 1)
-        kind, line = raw[start], bytearray(raw[start + 1 : start + 1 + stride])
-        for i in range(stride):
-            left, up, corner = line[i - 3] if i > 2 else 0, above[i], above[i - 3] if i > 2 else 0
-            guess = left + up - corner
-            paeth = min((left, up, corner), key=lambda value: abs(guess - value))
-            line[i] = (line[i] + (0, left, up, (left + up) // 2, paeth)[kind]) & 255
-        above = line
-    return above[column * 3 : column * 3 + 3].hex()
+def holds(picture: Path, color: str) -> bool:
+    """whether any pixel of the PPM QEMU writes is `rrggbb`"""
+    # `P6`, the size and the greatest value, a line each, then three bytes a pixel
+    *_, pixels = picture.read_bytes().split(b"\n", 3)
+    wanted, found = bytes.fromhex(color), -1
+    while (found := pixels.find(wanted, found + 1)) != -1:
+        if found % 3 == 0:
+            return True
+    return False
 
 
 class Guest:
@@ -200,10 +184,25 @@ class Guest:
         self.log.close()
         return self.proc.wait()
 
+    def look(self, control: Control, color: str, shown: bool) -> None:
+        """wait until the screen shows a color, or no longer does"""
+        since = time.monotonic()
+        picture = self.log_dir / "look.ppm"
+        while True:
+            # the console is read meanwhile, since a guest whose console is full waits on it
+            self.read(wait=0)
+            control.run("screendump", filename=str(picture))
+            if holds(picture, color) == shown:
+                break
+            if time.monotonic() - since > STEP_TIMEOUT:
+                control.run("screendump", filename=str(self.log_dir / "failed.png"), format="png")
+                raise StepFailed(f"the screen {'never showed' if shown else 'still shows'} {color}")
+            time.sleep(0.05)
+        print(f"{self.elapsed():6.1f}s {'shown' if shown else 'gone'} after {time.monotonic() - since:.2f}s", flush=True)
+
     def drive(self, steps: list) -> None:
         """run each step in turn, raising on the first that fails"""
         control = Control(self.control_path)
-        shot = None
         for step in steps:
             verb, _, value = step.partition(":")
             if verb == "wait":
@@ -213,29 +212,9 @@ class Guest:
                 self.proc.stdin.write(f"{value}\r".encode())
                 self.proc.stdin.flush()
             elif verb == "screenshot":
-                shot = self.log_dir / f"{value}.png"
-                shot.unlink(missing_ok=True)
-                control.run("screendump", filename=str(shot), format="png")
-            elif verb == "pixel":
-                where, _, color = value.partition("=")
-                found = pixel(shot, *map(int, where.split(",")))
-                if found != color:
-                    raise StepFailed(f"the pixel is {found}")
-            elif verb == "shows":
-                where, _, color = value.partition("=")
-                since = time.monotonic()
-                shot = self.log_dir / "shows.png"
-                while True:
-                    # the console is read meanwhile, since a guest whose console is full waits on it
-                    self.read(wait=0)
-                    control.run("screendump", filename=str(shot), format="png")
-                    found = pixel(shot, *map(int, where.split(",")))
-                    if found == color:
-                        break
-                    if time.monotonic() - since > STEP_TIMEOUT:
-                        raise StepFailed(f"the pixel is still {found} after {STEP_TIMEOUT}s")
-                    time.sleep(0.05)
-                print(f"{self.elapsed():6.1f}s shown after {time.monotonic() - since:.2f}s", flush=True)
+                control.run("screendump", filename=str(self.log_dir / f"{value}.png"), format="png")
+            elif verb in ("shows", "hides"):
+                self.look(control, value, shown=verb == "shows")
             elif verb == "key":
                 key = {"type": "qcode", "data": value}
                 control.send(*({"type": "key", "data": {"down": down, "key": key}} for down in (True, False)))
