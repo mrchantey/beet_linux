@@ -54,10 +54,8 @@ impl ImagePackage {
 	/// that does not compile from its own files alone is refused, since the
 	/// image holds no other.
 	pub async fn lay_out(&self, world: &AsyncWorld) -> Result<String> {
-		let parsers =
-			world.with(|world: &mut World| DocParsers::of(world)).await;
 		// 1. the package's files and its pages' runtimes, and those alone
-		let runtime = self.lay_out_package(parsers).await?;
+		let runtime = self.lay_out_package(world).await?;
 		// 2. the runtime, built elsewhere so it never becomes a package file
 		let build = self.root.join("../runtime");
 		RuntimeBuild::default()
@@ -71,7 +69,9 @@ impl ImagePackage {
 	}
 
 	/// Lays out the package, answering the runtime it declares for the board.
-	async fn lay_out_package(&self, parsers: DocParsers) -> Result<Runtime> {
+	async fn lay_out_package(&self, world: &AsyncWorld) -> Result<Runtime> {
+		let parsers =
+			world.with(|world: &mut World| DocParsers::of(world)).await;
 		if fs_ext::exists(&self.root)? {
 			fs_ext::remove(&self.root)?;
 		}
@@ -96,7 +96,7 @@ impl ImagePackage {
 
 		// a page's runtime is a file of the package, which serves it
 		let (_, runtimes) =
-			PackageCompiler::buildable_runtimes(&parsers, &laid_out, &entry)
+			PackageCompiler::buildable_runtimes(world, &laid_out, &entry)
 				.await?;
 		let (web, native): (Vec<_>, Vec<_>) = runtimes
 			.0
@@ -151,16 +151,18 @@ mod test {
 		for (path, text) in files {
 			fs_ext::write(source.join(path), text)?;
 		}
-		let parsers = DocParsers::of(&ScenePlugin::world());
-		ImagePackage {
+		let package = ImagePackage {
 			source,
 			root: dir.join("package"),
 			platform,
 			workspace: dir.join("beet"),
 			sysroot: dir.join("staging"),
-		}
-		.lay_out_package(parsers)
-		.await
+		};
+		<(AsyncPlugin, ScenePlugin)>::world()
+			.run_async_local_then(async move |world| {
+				package.lay_out_package(&world).await
+			})
+			.await
 	}
 
 	const ENTRY: &str = r#"<Package name="wall">
