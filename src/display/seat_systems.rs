@@ -336,8 +336,11 @@ impl HeldSeat {
 					let asked = surface.and_then(|surface| {
 						self.input.write(event, surface, now, messages)
 					});
-					if let Some(terminal) = asked {
-						self.device.switch_to(terminal)?;
+					// refused, the seat is still this one's
+					if let Some(Err(err)) =
+						asked.map(|terminal| self.device.switch_to(terminal))
+					{
+						warn!("{err}");
 					}
 				}
 			}
@@ -918,6 +921,24 @@ mod test {
 		case.seat
 			.take_log()
 			.xpect_eq(vec![SmolStr::new("switch to 2")]);
+	}
+
+	/// One refused costs the page nothing.
+	#[beet::test]
+	async fn stays_where_another_terminal_is_refused() {
+		let (left_ctrl, left_alt, f2) = (29, 56, 60);
+		let mut case = Case::new(TestSeat::new(SIZE));
+		case.until_open().await;
+		case.seat.take_log();
+		case.seat.refuse_switch("permission denied");
+		case.send([left_ctrl, left_alt, f2].map(|code| SeatEvent::Key {
+			code,
+			pressed: true,
+		}));
+		case.seat
+			.take_log()
+			.xpect_eq(vec![SmolStr::new("switch to 2")]);
+		case.seat_state().xpect_eq(SeatState::Held);
 	}
 
 	/// A screen unplugged is closed and one plugged in is opened, the seat held

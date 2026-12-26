@@ -41,6 +41,9 @@ pub trait ScreenAdapter: 'static + Send + Sync {
 pub struct Scanout {
 	/// The screen's device, opened by its seat.
 	pub card: OwnedFd,
+	/// Readable once that seat has something to say, the screen's loss among
+	/// it.
+	pub seat: OwnedFd,
 	/// The kernel's number for the plane showing on it.
 	pub plane: u32,
 	/// The kernel's number for its connector.

@@ -28,14 +28,15 @@ DEVICES = (
     "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci",
 )
 
-# what the terminal's own shell runs: whatever the console hands it
+# what the person runs at the terminal: whatever the console hands it
 DESK = "while :; do . /tmp/desk; done\n"
 
-# typed once: `page` starts a runtime there and waits for what it says, `ended` stops it as ctrl+c does
+# typed once: `page` starts a runtime there and waits for what it says, `ended` interrupts it
 SHELL = r"""
 said() { for try in $(seq 1200); do grep -Eqs "$1" /tmp/page.log && return 0; sleep 0.1; done; tail -20 /tmp/page.log; return 1; }
-page() { local waits=$1; shift; rm -f /tmp/page.log; echo "env $BEFORE /mnt/beet-linux --server=screen --entry=main.bsx --package=fs:$HOME/page $* >/tmp/page.log 2>&1" >/tmp/desk; said "$waits"; }
-ended() { kill -INT $(pidof beet-linux); for try in $(seq 100); do pidof beet-linux >/dev/null || return 0; sleep 0.1; done; return 1; }
+page() { local waits=$1; shift; rm -f /tmp/page.log; echo "env $BEFORE /mnt/beet-linux --server=screen --entry=main.bsx --package=fs:$HOME/page $* >/tmp/page.log 2>&1; echo exited \$? >>/tmp/page.log" >/tmp/desk; said "$waits"; }
+ended() { kill -INT $(pidof beet-linux); gone; }
+gone() { for try in $(seq 100); do pidof beet-linux >/dev/null || return 0; sleep 0.1; done; return 1; }
 held() { sudo ls -l /proc/$(pidof beet-linux)/fd | grep -c dri/card; }
 picture() { sudo python3 /mnt/picture.py $1; }
 """
@@ -62,6 +63,12 @@ class Desk:
         for down in ways or (True, False):
             self.run("input-send-event", events=[
                 {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}])
+
+    def chord(self, *keys: str):
+        for key in keys:
+            self.key(key, True)
+        for key in reversed(keys):
+            self.key(key, False)
 
     def type(self, text: str):
         """a line of lowercase words and paths"""
@@ -93,7 +100,7 @@ def prove(proof: Proof, desk: Desk):
         "ls /dev/dri; ! pgrep -l 'Xorg|weston|sway'", "pacman -Q linux vulkan-virtio vulkan-icd-loader seatd"]),
         shows=("card0",))
     proof.guest.run(SHELL)
-    for line, wait in (("ann\n", 5), ("beets\n", 20), (". /mnt/desk\n", 2)):
+    for line, wait in (("ann\n", 5), ("beets\n", 20), ("bash /mnt/desk\n", 2)):
         desk.type(line)
         time.sleep(wait)
     proof.expect("the person logs in at its own terminal, which has a seat", "loginctl --no-pager", shows=(r"ann +seat0",))
@@ -121,22 +128,27 @@ def prove(proof: Proof, desk: Desk):
         output = shows("..a click where the pointer is drawn opens the other", "click", "orange", hides=("blue",))
         proof.report("..the pointer drawn by the device", "pointer drawn" in output, output, time.monotonic())
 
-    # left and returned to
-    away = "sudo chvt 3; sleep 3; test $(held) = 0 && sudo chvt 1 && sleep 6"
+    # left and returned to, by the keys a person has for it
+    def leaves(name: str):
+        desk.chord("ctrl", "alt", "f3")
+        proof.expect(name, "sleep 3; cat /sys/class/tty/tty0/active; held; test $(held) = 0", shows=("tty3",))
+        desk.chord("alt", "f1")
+
     for turn in ("first", "second"):
-        proof.expect(f"another terminal takes the screen a {turn} time, and gives it back", f"{away}; test $(held) -gt 0")
-        shows("..the page as it was", f"back-{turn}", "orange", hides=("blue",))
-    desk.key("ret", True)
-    proof.expect("..taken while each frame changes, a key held down", away)
-    desk.key("ret", False)
-    desk.key("tab")
-    proof.expect("..the page still worked", "sleep 2; pidof beet-linux && ! grep -i panicked /tmp/page.log; picture held")
+        leaves(f"ctrl+alt+F3 leaves for another terminal a {turn} time, the screen given up")
+        shows("..and alt+F1 returns to the page as it was", f"back-{turn}", "orange", hides=("blue",), before="sleep 6")
+    # a frame is then on its way as the screen is taken
+    desk.key("tab", True)
+    leaves("..it is given up while each frame changes, a key held down")
+    desk.key("tab", False)
+    proof.expect("..the page still worked", "sleep 6; cat /sys/class/tty/tty0/active; pidof beet-linux && test $(held) -gt 0 && ! grep -i panicked /tmp/page.log; picture held")
     proof.expect("at rest it takes under a tenth of a second of cpu in ten",
                  "ticks() { awk '{print $14+$15}' /proc/$(pidof beet-linux)/stat; }\nsleep 5; from=$(ticks); sleep 10; "
                  "took=$(($(ticks) - from)); echo \"$took hundredths\"; test $took -lt 10")
 
     # ended, and taken by another
-    proof.expect("it ends by ctrl+c, saying nothing went wrong", "ended && ! grep -Ei 'error|panicked' /tmp/page.log")
+    proof.expect("it ends when interrupted, having said nothing went wrong", "ended && sleep 1; tail -1 /tmp/page.log; "
+                 "! grep -Ei 'error|panicked' /tmp/page.log", shows=("exited",))
     proof.expect("a second run takes the seat", f"page '{by_gpu}' --screen-output=gpu")
     shows("..its page on the screen", "second-run", "green", hides=("blue", "orange"), before="sleep 4")
     proof.expect("..and ends", "ended; sudo sync")

@@ -63,6 +63,9 @@ pub trait SeatDevice {
 
 	/// Asks for the session on virtual terminal `terminal`, whose user is then
 	/// at this seat in this one's place.
+	///
+	/// ## Errors
+	/// Errors where nothing lets this process ask, the seat still held.
 	fn switch_to(&mut self, terminal: i32) -> Result;
 
 	/// Opens the screen `screen` names.

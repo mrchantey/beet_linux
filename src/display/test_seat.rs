@@ -192,6 +192,7 @@ impl ScreenDevice for TestScreen {
 	fn scanout(&self) -> Result<Scanout> {
 		Scanout {
 			card: File::open("/dev/null")?.into(),
+			seat: File::open("/dev/null")?.into(),
 			plane: 1,
 			connector: 2,
 			refresh_millihertz: 60_000,
@@ -277,6 +278,8 @@ pub(super) struct TestSeat {
 	refusal: Store<Option<SmolStr>>,
 	/// Why the seat was lost.
 	loss: Store<Option<SmolStr>>,
+	/// Why another terminal is refused, where one is.
+	switch_refusal: Store<Option<SmolStr>>,
 }
 
 impl TestSeat {
@@ -287,6 +290,7 @@ impl TestSeat {
 			log: default(),
 			refusal: default(),
 			loss: default(),
+			switch_refusal: default(),
 		}
 	}
 
@@ -312,6 +316,11 @@ impl TestSeat {
 
 	pub fn refuse(&self, reason: Option<&str>) {
 		self.refusal.set(reason.map(SmolStr::new));
+	}
+
+	/// Refuses every other terminal asked for.
+	pub fn refuse_switch(&self, reason: &str) {
+		self.switch_refusal.set(Some(reason.into()));
 	}
 
 	/// The seat is lost once, as its daemon stopping does.
@@ -355,7 +364,10 @@ impl SeatDevice for HeldTestSeat {
 
 	fn switch_to(&mut self, terminal: i32) -> Result {
 		self.0.log(format!("switch to {terminal}"));
-		OK
+		match self.0.switch_refusal.get() {
+			Some(reason) => bevybail!("{reason}"),
+			None => OK,
+		}
 	}
 
 	fn open_screen(&mut self, _: &Screen) -> Result<Box<dyn ScreenDevice>> {

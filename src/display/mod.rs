@@ -44,6 +44,8 @@ mod screen;
 mod screen_driver;
 #[cfg(all(feature = "display", target_os = "linux"))]
 mod screen_gpu;
+#[cfg(all(feature = "gpu_screen", target_os = "linux"))]
+mod screen_guard;
 mod screen_output;
 mod screen_server;
 mod seat;

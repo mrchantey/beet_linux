@@ -1,3 +1,4 @@
+use super::screen_guard::*;
 use crate::prelude::*;
 use ash::vk;
 use beet::exports::bevy::render::renderer::RenderAdapter;
@@ -335,8 +336,14 @@ impl ScreenAdapter for GpuAdapter {
 		scanout: Scanout,
 	) -> Result<GpuHold> {
 		self.check(mode, &scanout)?;
+		let card = scanout.card.try_clone()?.into_raw_fd();
+		let guard = ScreenGuard::new(
+			scanout.card.try_clone()?,
+			scanout.seat.try_clone()?,
+			card,
+		)?;
 		let drawn = Arc::new(ScreenHandle {
-			card: scanout.card.try_clone()?.into_raw_fd(),
+			card,
 			plane: scanout.plane,
 		});
 		let hold: Arc<dyn Any + Send + Sync> = drawn.clone();
@@ -347,7 +354,7 @@ impl ScreenAdapter for GpuAdapter {
 				.with_scale_factor_override(mode.scale()),
 			decorations: false,
 			// two buffers, so a frame is presented only once the one before is
-			// on the screen: Mesa's driver shows one queued behind another
+			// on the screen: Mesa's driver may show one queued behind another
 			// only as a third is drawn, which a page at rest never does
 			desired_maximum_frame_latency: NonZero::new(1),
 			resizable: false,
@@ -358,9 +365,16 @@ impl ScreenAdapter for GpuAdapter {
 			true => SurfacePainter::Gpu,
 			false => SurfacePainter::Auto,
 		};
-		surface.insert((window, handle, SurfacePresenter::default(), painter));
+		surface.insert((
+			window,
+			handle,
+			SurfacePresenter::with_first_frames(FIRST_FRAMES),
+			painter,
+		));
 		let gpu = self.clone();
 		GpuHold::new(Arc::downgrade(&hold), move || {
+			// before the driver closes the descriptor, its number then anyone's
+			drop(guard);
 			gpu.with_display(&scanout, |display| display.release())
 		})
 		.xok()
@@ -372,6 +386,12 @@ impl ScreenAdapter for GpuAdapter {
 		});
 	}
 }
+
+/// Frames drawn as a screen is first shown on: one more than the buffers a
+/// driver may insist on, as Mesa's reads that a frame has reached the screen, and
+/// shows the one queued behind it, only once drawing has had to wait for a
+/// buffer.
+const FIRST_FRAMES: u64 = 4;
 
 /// A screen's display as Vulkan names it.
 struct RawDisplay<'a> {

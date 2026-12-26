@@ -62,6 +62,7 @@ display = [
 	"dep:drm",
 	"dep:futures-lite",
 	"dep:input",
+	"dep:libc",
 	"dep:libseat",
 	"dep:udev",
 	"dep:xkbcommon",
@@ -73,7 +74,6 @@ gpu_screen = [
 	"display",
 	"beet/surface_render",
 	"dep:ash",
-	"dep:libc",
 	"dep:raw-window-handle",
 	"dep:wgpu",
 ]
@@ -133,7 +133,8 @@ wgpu = { version = "30", default-features = false, features = ["std", "vulkan", 
 # a display checked before wgpu takes it and released after, which wgpu does
 # neither of, wgpu's version
 ash = { version = "0.38", default-features = false, features = ["std"], optional = true }
-# which device a file of a seat's is, smithay's version
+# which device a file of a seat's is, and what the kernel is asked of a terminal
+# or a screen that no crate above asks, smithay's version
 libc = { version = "0.2", default-features = false, optional = true }
 # a screen as the handle bevy makes a surface from, bevy's version
 raw-window-handle = { version = "0.6", optional = true }
