@@ -16,7 +16,19 @@ RUN pacman -S --needed --noconfirm --disable-sandbox linux mkinitcpio sudo \
 	&& systemctl enable serial-getty@ttyS0.service \
 	&& rm -rf /var/cache/pacman/pkg/* /etc/machine-id && touch /etc/machine-id
 
-FROM arch
+FROM arch AS tools
 RUN pacman -S --needed --noconfirm --disable-sandbox e2fsprogs namcap pacman-contrib python qemu-img qemu-system-x86 \
 	&& rm -rf /var/cache/pacman/pkg/* && useradd -m builder
 COPY --from=guest / /guest/
+
+# a virtual gpu for the guest, drawn by this container's cpu: the emulator needs a window to give a
+# guest one, so it opens on a screen of its own that nobody sees
+FROM tools AS screen
+RUN pacman -S --needed --noconfirm --disable-sandbox mesa vulkan-swrast qemu-ui-gtk \
+		qemu-hw-display-virtio-gpu{,-gl,-pci,-pci-gl} virglrenderer xorg-server-xvfb \
+	&& rm -rf /var/cache/pacman/pkg/*
+# what a page on a screen needs of the guest, its gpu's Vulkan driver among them
+RUN mkdir /packages && pacman --root /guest --cachedir /packages -Sw --noconfirm --disable-sandbox \
+		seatd libinput libxkbcommon vulkan-icd-loader vulkan-virtio python
+
+FROM tools
