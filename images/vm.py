@@ -8,15 +8,20 @@ The built images are only ever read: a root disk boots from a throwaway qcow2
 overlay and the data partition from a fresh blank disk, both deleted on exit.
 
 A guest boots with `beet.smoke`, powering off once it reports. Given steps it
-boots with `beet.drive` in its place and stays up: each step runs in turn once
-the guest is ready, over QEMU's control channel, and the last one stops it.
+boots without and stays up: each step runs in turn once the guest is ready, over
+QEMU's control channel, and the last one stops it.
 
 wait:<regex>          until a line of the console matches, from the last one waited for on
 screenshot:<name>     the guest's screen, as <log dir>/<name>.png
-pixel:<x>,<y>=<rrggbb>  refuse the last screenshot unless its pixel is that color
+shows:<rrggbb>        until the guest's screen shows that color anywhere, kept as
+                      <log dir>/shows-<rrggbb>.png
+hides:<rrggbb>        until it shows that color nowhere
 type:<text>           a line typed on the console, which a recovery shell reads
-key:<qcode>           press and release a key, ie `a` or `ret`
+key:<qcode>[-<qcode>..]  press keys together and release them, ie `a` or
+                      `ctrl-alt-f2`
 move:<x>,<y>          the pointer, each from 0 to 32767 across the screen
+point:<rrggbb>        the pointer, at the middle of that color on the screen
+click:<button>        press and release a pointer's button, ie `left`
 
 exit 0: BEET_READY, then a clean power off or every step passed
 exit 3: BEET_FAILED, with the failed units and their journal
@@ -115,30 +120,56 @@ class Control:
         self.run("input-send-event", events=list(events))
 
 
-def pixel(png: Path, column: int, row: int) -> str:
-    """one pixel of a PNG as `rrggbb`, of the 8 bit RGB QEMU writes"""
-    data = png.read_bytes()
-    chunks, at = {}, 8
-    while at < len(data):
-        size, kind = struct.unpack(">I4s", data[at : at + 8])
-        chunks[kind] = chunks.get(kind, b"") + data[at + 8 : at + 8 + size]
-        at += size + 12
-    width, height, depth, color = struct.unpack(">IIBB", chunks[b"IHDR"][:10])
-    if (depth, color) != (8, 2) or column >= width or row >= height:
-        raise StepFailed(f"no pixel {column},{row} in {width}x{height}, depth {depth}, color type {color}")
-    raw = zlib.decompress(chunks[b"IDAT"])
-    stride = width * 3
-    above = bytearray(stride)
-    for index in range(row + 1):
-        start = index * (stride + 1)
-        kind, line = raw[start], bytearray(raw[start + 1 : start + 1 + stride])
-        for i in range(stride):
+class Picture:
+    """the 8 bit RGB PNG QEMU writes of a guest's screen"""
+
+    def __init__(self, png: Path):
+        data = png.read_bytes()
+        chunks, at = {}, 8
+        while at < len(data):
+            size, kind = struct.unpack(">I4s", data[at : at + 8])
+            chunks[kind] = chunks.get(kind, b"") + data[at + 8 : at + 8 + size]
+            at += size + 12
+        self.width, self.height, depth, color = struct.unpack(">IIBB", chunks[b"IHDR"][:10])
+        if (depth, color) != (8, 2):
+            raise StepFailed(f"a screenshot of depth {depth}, color type {color}")
+        raw = zlib.decompress(chunks[b"IDAT"])
+        stride = self.width * 3
+        self.rows = []
+        above = bytearray(stride)
+        for start in range(0, self.height * (stride + 1), stride + 1):
+            above = self.unfiltered(raw[start], bytearray(raw[start + 1 : start + 1 + stride]), above)
+            self.rows.append(above)
+
+    @staticmethod
+    def unfiltered(kind: int, line: bytearray, above: bytearray) -> bytearray:
+        """a row's bytes from the guess `kind` each was written as a difference from"""
+        if kind == 0:
+            return line
+        for i in range(len(line)):
             left, up, corner = line[i - 3] if i > 2 else 0, above[i], above[i - 3] if i > 2 else 0
             guess = left + up - corner
             paeth = min((left, up, corner), key=lambda value: abs(guess - value))
             line[i] = (line[i] + (0, left, up, (left + up) // 2, paeth)[kind]) & 255
-        above = line
-    return above[column * 3 : column * 3 + 3].hex()
+        return line
+
+    def middle_of(self, color: str):
+        """the middle of every pixel of `rrggbb`, `None` where there is none"""
+        wanted = bytes.fromhex(color)
+        columns, lines = [], []
+        for index, row in enumerate(self.rows):
+            at = row.find(wanted)
+            while at % 3 and at != -1:
+                at = row.find(wanted, at + 1)
+            if at != -1:
+                last = row.rfind(wanted)
+                while last % 3:
+                    last = row.rfind(wanted, 0, last + 2)
+                columns += [at // 3, last // 3]
+                lines.append(index)
+        if not lines:
+            return None
+        return (min(columns) + max(columns)) // 2, (lines[0] + lines[-1]) // 2
 
 
 class Guest:
@@ -199,10 +230,22 @@ class Guest:
         self.log.close()
         return self.proc.wait()
 
+    def picture(self, control: Control, name: str) -> Picture:
+        """the guest's screen as it is, kept as a file"""
+        png = self.log_dir / f"{name}.png"
+        png.unlink(missing_ok=True)
+        control.run("screendump", filename=str(png), format="png")
+        return Picture(png)
+
+    def move(self, control: Control, x: int, y: int) -> None:
+        """put the pointer at a part of the screen"""
+        control.send(*(
+            {"type": "abs", "data": {"axis": axis, "value": position}} for axis, position in (("x", x), ("y", y))
+        ))
+
     def drive(self, steps: list) -> None:
         """run each step in turn, raising on the first that fails"""
         control = Control(self.control_path)
-        shot = None
         for step in steps:
             verb, _, value = step.partition(":")
             if verb == "wait":
@@ -212,22 +255,31 @@ class Guest:
                 self.proc.stdin.write(f"{value}\r".encode())
                 self.proc.stdin.flush()
             elif verb == "screenshot":
-                shot = self.log_dir / f"{value}.png"
-                shot.unlink(missing_ok=True)
-                control.run("screendump", filename=str(shot), format="png")
-            elif verb == "pixel":
-                where, _, color = value.partition("=")
-                found = pixel(shot, *map(int, where.split(",")))
-                if found != color:
-                    raise StepFailed(f"the pixel is {found}")
+                self.picture(control, value)
+            elif verb in ("shows", "hides"):
+                deadline = time.monotonic() + STEP_TIMEOUT
+                while (self.picture(control, f"{verb}-{value}").middle_of(value) is None) == (verb == "shows"):
+                    if time.monotonic() > deadline:
+                        raise StepFailed(f"the screen {'never showed' if verb == 'shows' else 'still shows'} {value}")
+                    time.sleep(1)
             elif verb == "key":
-                key = {"type": "qcode", "data": value}
-                control.send(*({"type": "key", "data": {"down": down, "key": key}} for down in (True, False)))
-            elif verb == "move":
-                control.send(*(
-                    {"type": "abs", "data": {"axis": axis, "value": int(position)}}
-                    for axis, position in zip("xy", value.split(","))
+                keys = [{"type": "qcode", "data": key} for key in value.split("-")]
+                control.send(*({"type": "key", "data": {"down": True, "key": key}} for key in keys))
+                control.send(*({"type": "key", "data": {"down": False, "key": key}} for key in reversed(keys)))
+            elif verb == "click":
+                for down in (True, False):
+                    control.send({"type": "btn", "data": {"down": down, "button": value}})
+            elif verb == "point":
+                picture = self.picture(control, "point")
+                middle = picture.middle_of(value)
+                if middle is None:
+                    raise StepFailed(f"the screen shows no {value}")
+                self.move(control, *(
+                    round(position * 32767 / extent)
+                    for position, extent in zip(middle, (picture.width, picture.height))
                 ))
+            elif verb == "move":
+                self.move(control, *map(int, value.split(",")))
             else:
                 raise StepFailed("no such step")
             print(f"{self.elapsed():6.1f}s step {step}", flush=True)
@@ -235,7 +287,7 @@ class Guest:
 
 def boot(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory() as tmp:
-        append = f"{'beet.drive' if args.step else 'beet.smoke'} {args.append}".strip()
+        append = f"{'' if args.step else 'beet.smoke '}{args.append}".strip()
         cmd = MACHINES[args.boot](args.images, append, args.device, Path(tmp))
         args.log_dir.mkdir(parents=True, exist_ok=True)
         guest = Guest(cmd, args.log_dir, Path(tmp) / "qmp")

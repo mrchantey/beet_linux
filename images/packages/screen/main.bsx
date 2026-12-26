@@ -1,0 +1,34 @@
+<!--
+The screen image's package: a page on the machine's own screen, worked by its
+keyboard and pointer, beside the build marker every image answers with. Each
+group opens a block of its own color, so a test reads which was opened, and the
+second is marked with one, which a test points at.
+-->
+<Package name="beet-screen" version="0.1.0">
+	<Runtime name="beet" platform="linux-arm64" features=["cli", "display"]/>
+</Package>
+<CallOnReady {(HttpServer, ScreenServer{default_boot:true})}>
+	<Router {RequestLogger}>
+		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
+		<Route path="">
+			<h1>This screen is Beet's</h1>
+			<details>
+				<summary>Opened with the keyboard</summary>
+				<svg viewBox="0 0 400 100" width="400" height="100">
+					<rect x="0" y="0" width="400" height="100" fill="#2060C0"/>
+				</svg>
+			</details>
+			<details>
+				<summary>
+					<svg viewBox="0 0 16 16" width="16" height="16">
+						<rect x="0" y="0" width="16" height="16" fill="#20A060"/>
+					</svg>
+					Opened with the pointer
+				</summary>
+				<svg viewBox="0 0 400 100" width="400" height="100">
+					<rect x="0" y="0" width="400" height="100" fill="#C06020"/>
+				</svg>
+			</details>
+		</Route>
+	</Router>
+</CallOnReady>

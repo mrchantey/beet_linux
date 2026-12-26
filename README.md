@@ -1,6 +1,6 @@
 # beet_linux
 
-Linux image and board tooling for [Beet](https://github.com/mrchantey/beet), an OS for homegrown technology.
+Linux image and board tooling for [Beet](https://github.com/mrchantey/beet), an OS for homegrown technology, and the runtime an image runs.
 
 A board describes the hardware an image boots on, and an image the software: a Linux userspace, a Beet runtime and the package it runs. The runtime runs BSX scenes independently of the board.
 
@@ -18,6 +18,25 @@ A board describes the hardware an image boots on, and an image the software: a L
 
 An existing Arch Linux machine installs the runtime as a Pacman package, [`arch/`](arch/README.md).
 
+## A page on a machine's screen
+
+`--server=screen` shows an entry's pages on the machine's own screen, worked by its keyboard and pointer, with no window server beneath it. An entry declares it as `<ScreenServer/>`, whose entity is the seat it takes, and an image whose screen is its page's sets `default_boot`, as [`images/packages/screen`](images/packages/screen/main.bsx) does. A desktop's session already holds its machine's seat, so a page there wants a window, `--server=window`.
+
+A runtime takes the seat through seatd, as an account in the `seat` group, or from a login of logind's. One that is refused says why and asks again, and one switched away from with ctrl+alt+F2 keeps its page for the return. The module docs of `src/display` say how it fits together.
+
+## The runtime
+
+`beet-linux` is one binary for the machine building an image and for the image itself, by its features:
+
+| Feature | What it holds |
+| --- | --- |
+| `tools`, on by default | what builds an image and drives a board |
+| `cli` | the binary's own entry loading, which every build names |
+| `display` | `<ScreenServer/>`, linking libseat, libinput, libudev and libxkbcommon |
+| `wayland` | `--server=wayland`, linking libxkbcommon |
+
+An image's package names its runtime's features with the defaults off, so `["cli"]` is a runtime with neither, and `["cli", "display"]` one with a screen.
+
 ## Development
 
 The Rust package depends on the Beet facade by path. Check out `beet` and `beet_linux` side by side. With Rust and `just` installed, run these commands from `beet_linux`.
@@ -25,6 +44,7 @@ The Rust package depends on the Beet facade by path. Check out `beet` and `beet_
 ```sh
 just cli --help
 just test
+just test-display # a page on a screen, needing the development files of the `display` feature's libraries
 ```
 
 `just test` includes the Wayland server's tests, which link `libxkbcommon`. The host CLI is built without it.

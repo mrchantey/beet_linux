@@ -3,7 +3,7 @@ The tls image's package: the base image's, over a runtime linking OpenSSL from
 the image it boots in.
 -->
 <Package name="beet-tls" version="0.1.0">
-	<Runtime name="beet" platform="linux-arm64" features=["scene", "beet/ureq", "beet/native-tls"]/>
+	<Runtime name="beet" platform="linux-arm64" features=["cli", "beet/ureq", "beet/native-tls"]/>
 </Package>
 <HttpServer {CallOnReady}>
 	<Router {RequestLogger}>

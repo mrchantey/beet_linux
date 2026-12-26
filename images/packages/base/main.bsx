@@ -5,7 +5,7 @@ package of its own names that in its place, answering `/image/build` as this one
 does, which is what the image's readiness waits for.
 -->
 <Package name="beet-base" version="0.1.0">
-	<Runtime name="beet" platform="linux-arm64" features=["scene"]/>
+	<Runtime name="beet" platform="linux-arm64" features=["cli"]/>
 </Package>
 <HttpServer {CallOnReady}>
 	<Router {RequestLogger}>

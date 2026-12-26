@@ -1,6 +1,5 @@
 # what the guest adds past the shared userspace, checked by images/audit.sh
 
-unit beet-drive.service
 unit beet-smoke-broken.service
 
 # its kernel's drivers, all built in

@@ -3,11 +3,27 @@
 use crate::prelude::*;
 use beet::prelude::*;
 
-/// This crate's types, registered so an entry resolves them by tag.
+/// This crate's types, registered so an entry resolves them by tag: a page on
+/// a machine's screen ([`DisplayPlugin`]) and, with the `tools` feature, what
+/// builds an image and drives a board.
 #[derive(Default)]
 pub struct LinuxPlugin;
 
 impl Plugin for LinuxPlugin {
+	fn build(&self, app: &mut App) {
+		app.add_plugins(DisplayPlugin);
+		#[cfg(feature = "tools")]
+		app.add_plugins(ToolsPlugin);
+	}
+}
+
+/// What runs on the machine building an image or driving a board.
+#[cfg(feature = "tools")]
+#[derive(Default)]
+pub struct ToolsPlugin;
+
+#[cfg(feature = "tools")]
+impl Plugin for ToolsPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<Board>()
 			.register_type::<Userspace>()

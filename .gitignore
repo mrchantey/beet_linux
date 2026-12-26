@@ -6,6 +6,7 @@ target
 # a source directory's compiled form, every launch's, and what each file last synced at
 **/.beet/pds
 **/.beet/pds.lock
+**/.beet/entries
 **/.beet/sync
 .env
 dump.*

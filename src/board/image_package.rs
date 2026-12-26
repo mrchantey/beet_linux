@@ -13,10 +13,10 @@ pub struct ImagePackage {
 	root: AbsPath,
 	/// The board's platform, which the runtime is built for.
 	platform: Platform,
-	/// The cargo workspace the runtime is a build of.
-	workspace: AbsPath,
 	/// The image's own C libraries and headers, which the runtime links.
 	sysroot: AbsPath,
+	/// This repository, whose own binary the runtime is a build of.
+	repository: AbsPath,
 }
 
 impl ImagePackage {
@@ -37,11 +37,8 @@ impl ImagePackage {
 			source: AbsPath::new(repository.join(package.as_str()))?,
 			root: build.join("package"),
 			platform: manifest.board().platform,
-			workspace: AbsPath::new(
-				repository
-					.join(manifest.userspace().runtime_workspace.as_str()),
-			)?,
 			sysroot: build.join("staging"),
+			repository,
 		}
 		.xsome()
 		.xok()
@@ -60,7 +57,10 @@ impl ImagePackage {
 		// 2. the runtime, built elsewhere so it never becomes a package file
 		let build = self.root.join("../runtime");
 		RuntimeBuild::default()
-			.with_workspace_dir(self.workspace.clone())
+			.with_cargo_package("beet_linux")
+			.with_bin("beet-linux")
+			.with_native_profile("image-release")
+			.with_workspace_dir(self.repository.clone())
 			.with_sysroot(self.sysroot.clone())
 			.build(&build, &ExportRuntimes(vec![runtime.clone()]))
 			.await?;
@@ -147,8 +147,8 @@ mod test {
 			source,
 			root: dir.join("package"),
 			platform,
-			workspace: dir.join("beet"),
 			sysroot: dir.join("staging"),
+			repository: dir.join("repository"),
 		}
 		.lay_out_package(parsers)
 		.await

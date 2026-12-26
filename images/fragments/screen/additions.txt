@@ -16,3 +16,18 @@ driver sysimgblt
 driver virtio_dma_buf
 driver virtio_gpu
 driver virtio_input
+
+# what gives a seat's devices to a runtime and reads them
+package libevdev
+package libinput
+package libxkbcommon
+package mtdev
+package seatd
+package xkeyboard-config
+unit seatd.service
+
+# which the runtime links from the image itself
+library libinput.so.10
+library libseat.so.1
+library libudev.so.1
+library libxkbcommon.so.0

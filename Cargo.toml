@@ -7,12 +7,13 @@ repository = "https://github.com/mrchantey/beet_linux"
 license = "MIT OR Apache-2.0"
 
 [features]
-default = []
+# the tooling on by default, which a runtime in an image leaves off
+default = ["tools"]
 # This repo's own beet binary: `BeetPlugins` + `LinuxPlugin` + `LaunchPlugin`,
-# so `main.bsx` resolves the types defined here. Off by default so a library
-# consumer never links the runner; the `[[bin]]` below requires it, which is
-# what makes a flagless `cargo run` fail with cargo's own guidance. The CLI features
-# enable scene loading and help rendering.
+# so `main.bsx`, or an image's package, resolves the types defined here. Off by
+# default so a library consumer never links the runner; the `[[bin]]` below
+# requires it, which is what makes a flagless `cargo run` fail with cargo's own
+# guidance. The features enable scene loading and help rendering.
 cli = [
 	"beet/serde_plain",
 	"beet/markdown",
@@ -30,6 +31,41 @@ wayland = [
 	"beet/env_sandbox",
 	"beet/surface_input",
 ]
+# What runs on the machine building an image or driving a board, never in one.
+tools = [
+	# ImageSource::fetch, the pinned files a route writes or serves itself
+	"beet/ureq",
+	"beet/rustls-tls",
+	# `<Secrets/>`, `secrets/..` and `kiosk-cert`: an entry's sealed records, ie
+	# the kiosk's signing key or a device's token
+	"beet/vault",
+	# `kiosk-proxy`, beet's forward proxy on this machine for the kiosk
+	"beet/proxy",
+	"beet/byte_stream",
+	# a netboot board's kernel log, sent to this host by netconsole
+	"beet/udp",
+	# an image's runtime built
+	"beet/infra",
+	"dep:sha2",
+	"dep:base64",
+	"dep:rsa",
+	"dep:x509-cert",
+	"dep:zip",
+]
+# A page on this machine's own screen (`ScreenServer`), worked by its keyboard
+# and pointer with no window server beneath it. Links libseat, libinput, libudev
+# and libxkbcommon.
+display = [
+	"beet/pixel",
+	"beet/surface_input",
+	"dep:async-io",
+	"dep:drm",
+	"dep:futures-lite",
+	"dep:input",
+	"dep:libseat",
+	"dep:udev",
+	"dep:xkbcommon",
+]
 
 [dependencies]
 # The local beet checkout, the facade rather than the individual crates so
@@ -39,44 +75,49 @@ beet = { path = "../beet", default-features = false, features = [
 	"serde",
 	"json",
 	"router",
-	# ChildProcess runs adb and rkdeveloptool
+	# an image's package read from its folder, and what runs adb and rkdeveloptool
 	"fs",
-	# ImageSource::fetch, the pinned files a route writes or serves itself
-	"ureq",
-	"rustls-tls",
-	# `<Secrets/>`, `secrets/..` and `kiosk-cert`: an entry's sealed records, ie
-	# the kiosk's signing key or a device's token
-	"vault",
-	# `kiosk-proxy`, beet's forward proxy on this machine for the kiosk
-	"proxy",
-	"byte_stream",
-	# a netboot board's kernel log, sent to this host by netconsole
-	"udp",
-	# an image's package, compiled from its own files, and its runtime built
+	# an image's package, compiled from its own files as it is laid out and as
+	# its runtime boots
 	"scene",
 	"compile",
-	"infra",
 ] }
 # sha256 of pinned sources, netboot files and the box network's SSID, beet's
 # version
-sha2 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false, optional = true }
 # the digests, signatures and certificates a signature document holds, beet's
 # version
-base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+base64 = { version = "0.22", default-features = false, features = ["alloc"], optional = true }
 # a Tizen package's signing keys and its RSA-SHA512 signatures, the only
 # algorithm Samsung's signing service certifies for a TV
-rsa = { version = "0.10.0-rc.18", default-features = false, features = ["encoding", "sha2"] }
+rsa = { version = "0.10.0-rc.18", default-features = false, features = ["encoding", "sha2"], optional = true }
 # the certificate requests Samsung's signing service answers, and reading the
 # certificates it issues
-x509-cert = { version = "0.3", default-features = false, features = ["builder", "pem", "std"] }
+x509-cert = { version = "0.3", default-features = false, features = ["builder", "pem", "std"], optional = true }
 # the Wayland protocol's server half, its transport and seat driven from beet's
 # own tasks: none of its backends, renderers or its event loop
 smithay = { version = "0.7.1", optional = true, default-features = false, features = ["wayland_frontend"] }
-# waits on the Wayland socket and its clients, beet's version
-async-io = { version = "2.7", optional = true }
 serde = { version = "1", optional = true, features = ["derive"] }
 # a Tizen package is a zip, its files stored uncompressed
-zip = { version = "9", default-features = false }
+zip = { version = "9", default-features = false, optional = true }
+# waits on a seat's devices, and on a Wayland socket and its clients, without a
+# thread each, beet's versions
+async-io = { version = "2.7", optional = true }
+futures-lite = { version = "2", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# a screen's modes, its buffers and their page flips, over the kernel's ioctls
+drm = { version = "0.15", optional = true }
+# a seat taken from whichever of seatd and logind runs, its log left to its own
+# handler, whose C shim wants a compiler
+libseat = { version = "0.2.4", default-features = false, optional = true }
+# the keyboards and pointers of a seat, their quirks and acceleration. Its
+# bindings are for the oldest libinput they are asked to run on
+input = { version = "0.10", default-features = false, features = ["udev", "libinput_1_21"], optional = true }
+# a seat's screens, and one plugged in or taken away
+udev = { version = "0.9", optional = true }
+# a keyboard's layout, its modifiers and what each key types, smithay's version
+xkbcommon = { version = "0.8", default-features = false, optional = true }
 
 [dev-dependencies]
 beet = { path = "../beet", default-features = false, features = [
@@ -112,3 +153,12 @@ split-debuginfo = "unpacked"
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# An image's runtime, which every board loads and some within a size: half its
+# `release` size
+[profile.image-release]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
