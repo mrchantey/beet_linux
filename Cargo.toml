@@ -30,6 +30,15 @@ wayland = [
 	"beet/env_sandbox",
 	"beet/surface_input",
 ]
+# A desktop in a window (`examples/desktop`): a workspace of pages, terminals and
+# programs with windows of their own. Opt-in, since a window links wgpu.
+desktop = [
+	"cli",
+	"wayland",
+	"beet/window",
+	"beet/workspace",
+	"beet/shell",
+]
 
 [dependencies]
 # The local beet checkout, the facade rather than the individual crates so

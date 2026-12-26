@@ -18,7 +18,7 @@ use std::os::unix::net::UnixListener;
 /// exiting and as its server stops. Despawning it kills its program with all
 /// that started, and its windows go with it. That is not closing a window,
 /// which asks ([`EndSubject`]), nor closing a view, which ends nothing.
-#[derive(Debug, Clone, Component)]
+#[derive(Debug, Component)]
 pub struct WaylandClient {
 	/// What names it, and the first window it opens, so whoever launched it
 	/// shows that window by a key known before it opens.
@@ -29,6 +29,8 @@ pub struct WaylandClient {
 	command: SmolStr,
 	/// Whether the first window has taken the key.
 	has_opened: bool,
+	/// Who waits for the first window ([`WaylandClient::until_open`]).
+	waiting: Vec<OnceValue<()>>,
 }
 
 /// A [`WaylandClient`] as its owner is told of it.
@@ -97,6 +99,7 @@ impl WaylandClient {
 			owner,
 			command: info.command.clone(),
 			has_opened: false,
+			waiting: default(),
 		};
 		let (client, directory) = place
 			.world()
@@ -258,6 +261,32 @@ impl WaylandClient {
 		}
 	}
 
+	/// Waits for the client `key` names to open its first window.
+	///
+	/// # Errors
+	/// Errors where it goes before it opens one.
+	pub async fn until_open(world: &AsyncWorld, key: &Rkey) -> Result {
+		let (opened, until_open) = OnceValue::oneshot();
+		let client = key.clone();
+		world
+			.with(move |world: &mut World| {
+				let client = world
+					.query::<&mut Self>()
+					.iter_mut(world)
+					.find(|other| other.key == client);
+				match client {
+					Some(client) if client.has_opened => opened.signal(()),
+					Some(mut client) => client.waiting.push(opened),
+					// dropped, which answers with nothing
+					None => {}
+				}
+			})
+			.await;
+		until_open.answer().await.ok_or_else(|| {
+			bevyhow!("the program exited before it opened a window")
+		})
+	}
+
 	/// What names it.
 	pub fn key(&self) -> &Rkey { &self.key }
 
@@ -270,7 +299,12 @@ impl WaylandClient {
 	/// The key of the next window it opens, its own for the first alone.
 	pub(super) fn window_key(&mut self) -> Rkey {
 		match core::mem::replace(&mut self.has_opened, true) {
-			false => self.key.clone(),
+			false => {
+				for waiting in self.waiting.drain(..) {
+					waiting.signal(());
+				}
+				self.key.clone()
+			}
 			true => Tid::now().into(),
 		}
 	}

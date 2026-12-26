@@ -1,0 +1,33 @@
+<!--
+A desktop in a window: a workspace of pages, terminals and programs that draw
+windows of their own, each opened from the menu, arranged by keys and found
+where it was on the next launch.
+
+    just desktop
+
+It opens one page, a shell of this machine, and a program Beet did not build.
+What it opens is what it mounts, so another program is another launcher: a route
+that starts one and a page showing it by its key.
+
+Whoever is at the window runs the process, so a shell and a program are theirs
+alone. The shell is the machine's own, the program is sandboxed: it reads the
+machine's tools and no file of a person's, and reaches no network.
+-->
+<Package name="desktop" version="0.1.0">
+	<Dependency path="../../../beet/packages/workspace"/>
+</Package>
+<Collection name="org.beet.ui.pane"/>
+<CallOnReady {(WindowServer, WaylandServer, SweepDescendants)}>
+	<RequireCfg cfg="feature:desktop"/>
+	<FsStore path=".beet/desktop" {(JsonTableStore{path:"records"}, UserTableStore)}/>
+	<Router {Layout(Document("workspace/Shell.bsx"))}>
+		<Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
+		<Route path="shell"><Shell page="/terminal" label="Terminal"/></Route>
+		<Environment name="programs" home="/tmp" inherit=["PATH"] envs={LC_ALL:"C.UTF-8"} {HakoniwaEngine}>
+			<Route path="program"><WaylandLauncher command="foot" page="/window" label="Program"/></Route>
+		</Environment>
+		<Route path="terminal/:key" {ScenePage{document:"Terminal.bsx"}}/>
+		<Route path="window/:key" {ScenePage{document:"Window.bsx"}}/>
+		<RoutesFolder src="routes"/>
+	</Router>
+</CallOnReady>

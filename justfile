@@ -15,6 +15,11 @@ default:
 cli *args:
 	cargo run --features=cli -- {{args}}
 
+# The desktop, `examples/desktop`, in a window: terminals, pages and programs
+# with windows of their own.
+desktop *args:
+	cargo run --features=desktop -- --entry=examples/desktop --server=window,wayland {{args}}
+
 # Format with the pinned nightly. Never `cargo fmt`.
 fmt *args:
 	#!/usr/bin/env bash

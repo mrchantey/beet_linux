@@ -1,0 +1,2 @@
+<!-- the page of one window, read by the key its url gives -->
+<Instance document="WindowOf.bsx" {RequestProps}/>

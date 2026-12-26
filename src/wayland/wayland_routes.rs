@@ -20,6 +20,16 @@ use beet::prelude::*;
 /// | `editor/close/<key>` | asks a window to close, which its program may answer with a question of its own |
 /// | `editor/kill/<key>` | kills a client, whatever its windows hold unsaved |
 ///
+/// A page shows a window with [`WaylandView`], and with `page` naming that
+/// page's route `launch` sends its caller there once the first window is open,
+/// the key at its end. Such a launcher is what a workspace opens in a pane,
+/// under its `label`:
+///
+/// ```bsx
+/// <Route path="editor"><WaylandLauncher command="foot" page="/window"/></Route>
+/// <Route path="window/:key" {ScenePage{document:"Window.bsx"}}/>
+/// ```
+///
 /// Who may is refused by default and said as [`Shell`](beet::prelude::Shell)
 /// does, by `open`. A caller is told of what they launched alone, by whichever
 /// launcher: another's key is a `404`, the same as one that never was.
@@ -34,14 +44,42 @@ pub fn WaylandLauncher(
 	/// reads it, ie `members`.
 	#[prop(default)]
 	open: Option<SmolStr>,
+	/// The url `launch` sends its caller to, the key of the first window after
+	/// it, in place of answering with it.
+	#[prop(default)]
+	page: Option<SmolStr>,
+	/// What a workspace calls it, its command unless given.
+	#[prop(default)]
+	label: Option<SmolStr>,
 ) -> Result<impl Bundle> {
+	// what a workspace offers leads to a page
+	#[cfg(feature = "desktop")]
+	let opener = page.is_some().then(|| {
+		(PaneOpener, RouteMeta {
+			sidebar_label: Some(
+				label.unwrap_or_else(|| command.clone()).into(),
+			),
+			..default()
+		})
+	});
+	#[cfg(not(feature = "desktop"))]
+	let opener = {
+		let _ = label;
+		None::<()>
+	};
 	let launcher = LauncherDecl {
 		opened_to: OpenedTo::parse(open.as_deref())?,
 		command,
 		args,
+		page,
 	};
 	children![
-		(PathPartial::new("launch"), LaunchClient, launcher.clone()),
+		(
+			PathPartial::new("launch"),
+			LaunchClient,
+			launcher.clone(),
+			OnSpawn::insert_option(opener)
+		),
 		(PathPartial::new("list"), ListClients, launcher.clone()),
 		(PathPartial::new("close"), CloseWindow, launcher.clone()),
 		(PathPartial::new("kill"), KillClient, launcher),
@@ -56,6 +94,7 @@ struct LauncherDecl {
 	opened_to: OpenedTo,
 	command: SmolStr,
 	args: Vec<SmolStr>,
+	page: Option<SmolStr>,
 }
 
 impl LauncherDecl {
@@ -85,18 +124,34 @@ impl LauncherDecl {
 	}
 }
 
-/// Launch the program, answering the key its first window is shown by.
+/// Launch the program, answering the key its first window is shown by or
+/// sending you to its page.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 async fn LaunchClient(cx: ActionContext<Request>) -> Result<Response> {
 	let caller = LauncherDecl::admit(&cx.caller, &cx.input).await?;
-	let LauncherDecl { command, args, .. } = cx.caller.get_cloned().await?;
+	let LauncherDecl {
+		command,
+		args,
+		page,
+		..
+	} = cx.caller.get_cloned().await?;
 	let process = ChildProcess::new(command).with_args(args);
 	let client = WaylandClient::launch(&cx.caller, caller, process).await?;
-	Response::with_json(&client)?
-		.xmap(CacheHeaders::or_no_store)
-		.xok()
+	match page {
+		Some(page) => {
+			WaylandClient::until_open(cx.caller.world(), &client.key).await?;
+			Response::see_other(format!(
+				"{}/{}",
+				page.trim_end_matches('/'),
+				client.key
+			))
+		}
+		None => Response::with_json(&client)?,
+	}
+	.xmap(CacheHeaders::or_no_store)
+	.xok()
 }
 
 /// Every Wayland client you launched and its windows, the oldest first.
