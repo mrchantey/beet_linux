@@ -1,0 +1,22 @@
+# Arch as it stood on one day, twice: `guest`, the disposable machine a package is proved in, and
+# the tools that build a package and boot that guest. Pinned by the base's digest and the day.
+ARG ARCH_BASE
+FROM ${ARCH_BASE} AS arch
+ARG ARCH_DAY
+RUN printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' "$ARCH_DAY" >/etc/pacman.d/mirrorlist \
+	&& pacman -Syyuu --noconfirm --disable-sandbox
+
+# a login on the serial line and nothing of Beet's: `ann` is the person whose machine it is. The
+# container image turns off the check of free space an installed Arch makes before each change
+FROM arch AS guest
+COPY guest/ /
+RUN pacman -S --needed --noconfirm --disable-sandbox linux mkinitcpio sudo \
+	&& useradd -m -G wheel ann && echo 'ann:beets' | chpasswd \
+	&& sed -i 's/^#CheckSpace/CheckSpace/' /etc/pacman.conf && grep -q ^CheckSpace /etc/pacman.conf \
+	&& systemctl enable serial-getty@ttyS0.service \
+	&& rm -rf /var/cache/pacman/pkg/* /etc/machine-id && touch /etc/machine-id
+
+FROM arch
+RUN pacman -S --needed --noconfirm --disable-sandbox e2fsprogs namcap pacman-contrib python qemu-img qemu-system-x86 \
+	&& rm -rf /var/cache/pacman/pkg/* && useradd -m builder
+COPY --from=guest / /guest/

@@ -20,7 +20,8 @@ to run, and `serve` fills its TFTP root, follows the boot and passes only once
 the board answers with the build served. The pidgeot verbs
 sit within the kiosk APK's declaration, `android/kiosk/kiosk.bsx`:
 `kiosk-build` builds and signs it in its pinned container, printing the command
-with `--dry-run`. The kiosk's signing key is a record of this directory's sealed
+with `--dry-run`. The arch verbs sit within the Pacman package's declaration,
+`arch/arch.bsx`, and print their command with `--dry-run` too. The kiosk's signing key is a record of this directory's sealed
 `secrets.toml`, which `<Secrets/>` loads and `secrets/..` manages. A frame's own
 credentials, the box's network and the kiosk's proxy password, are its
 operator's, sealed beside their own entry, which depends on this package and
@@ -36,6 +37,9 @@ mapping and restarting only with `--execute`.
     just cli pidgeot/inspect         # read the frame's stock Android over USB ADB
     just cli pidgeot/kiosk-build --twice     # the kiosk APK, built twice and compared
     just cli pidgeot/usb-stage --until=Maskrom --timeout=30
+    just cli arch/pin --night=2026-12-27     # move the Arch package to a released night, for review
+    just cli arch/build              # build it, rootless in its pinned container
+    just cli arch/test               # install, upgrade, roll back and remove it in an Arch guest
     just cli rpi3/inspect            # the adapter, the netboot unit and the card, read only
     just cli rpi3/netboot-card       # write bootcode.bin to the card, dry run
     just cli rpi3/setup              # print the one-time root setup for the adapter
@@ -50,6 +54,7 @@ mapping and restarting only with `--execute`.
 	<Export path="boards/"/>
 	<Export path="images/"/>
 	<Export path="android/"/>
+	<Export path="arch/"/>
 </Package>
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
@@ -63,6 +68,13 @@ mapping and restarting only with `--execute`.
 				<Route path="usb-stage" {UsbStageCheck}/>
 				<Route path="kiosk-build" {KioskBuild}/>
 			</Instance>
+		</Instance>
+	</Route>
+	<Route path="arch">
+		<Instance document="arch/arch.bsx">
+			<Route path="pin" {PinArchPackage}/>
+			<Route path="build" {BuildArchPackage}/>
+			<Route path="test" {TestArchPackage}/>
 		</Instance>
 	</Route>
 	<Instance document="images/userspace.bsx">

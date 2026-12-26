@@ -59,8 +59,8 @@ pub struct Userspace {
 }
 
 /// The container every image builds and boots in, pinned so a later build
-/// resolves the same tools: its base image by digest, its packages by a
-/// snapshot.debian.org timestamp.
+/// resolves the same tools: its base image by digest, its packages by the
+/// moment of its distribution's archive they come from.
 ///
 /// ```bsx
 /// <BuildContainer image="docker.io/library/debian" digest="sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d" snapshot="20261215T000000Z"/>
@@ -72,8 +72,8 @@ pub struct BuildContainer {
 	pub image: SmolStr,
 	/// The base image's `sha256:` digest.
 	pub digest: SmolStr,
-	/// The snapshot.debian.org timestamp apt resolves against, ie
-	/// `20261215T000000Z`.
+	/// The moment its packages resolve against, ie `20261215T000000Z`: a
+	/// snapshot.debian.org timestamp, or a day of archive.archlinux.org.
 	pub snapshot: SmolStr,
 }
 

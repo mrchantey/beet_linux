@@ -1,0 +1,14 @@
+<!--
+Beet as Arch Linux installs it, and the only place its build's pins live but
+for the night it wraps, which `beet-bin/PKGBUILD` pins by checksum so that the
+folder alone builds with `makepkg`. The entry slots the verbs beneath it.
+-->
+<ArchPackage name="beet-bin">
+	<!-- archlinux:base-devel as pulled on 2026-12-26; pacman resolves against
+	     archive.archlinux.org's day, its packages verified by the base's keyring -->
+	<BuildContainer
+		image="docker.io/archlinux/archlinux"
+		digest="sha256:613150716391086bf7646b7d88e1db59ce11b4f608cb9f78c5b0ea1a77431181"
+		snapshot="20261225T000000Z"/>
+	<slot/>
+</ArchPackage>

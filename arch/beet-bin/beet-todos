@@ -1,0 +1,5 @@
+#!/bin/sh
+# Opens Beet's example todo list in this terminal. The page is the package's, read only, and what
+# is written on it is the user's own, kept in their data folder over the page.
+exec beet --entry=dynamic_view.bsx --server=tui --package=fs:/usr/share/beet-bin/todos \
+	--replica="fs:${XDG_DATA_HOME:-$HOME/.local/share}/beet/todos" "$@"

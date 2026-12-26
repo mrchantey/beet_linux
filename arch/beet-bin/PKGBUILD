@@ -1,0 +1,40 @@
+# Maintainer: the Beet project <https://github.com/mrchantey/beet_linux>
+# Wraps the beet a green night built and tested, so nothing compiles here. `just cli arch/pin`
+# moves it to another night, writing the three values below and the checksums.
+_night=
+_version=
+pkgname=beet-bin
+# empty until a night is pinned, which makepkg refuses
+pkgver=${_night:+$_version.${_night//-/}}
+pkgrel=1
+pkgdesc='The Beet runtime, for pages, sites and tools declared in markup (prebuilt nightly)'
+arch=(x86_64)
+url=https://github.com/mrchantey/beet
+license=('MIT OR Apache-2.0')
+depends=(alsa-lib glibc libgcc libpipewire systemd-libs)
+provides=("beet=$pkgver")
+# `beets`, the music library manager, owns `/usr/bin/beet` too
+conflicts=(beet beets)
+install=$pkgname.install
+# the file installed is the file that passed, byte for byte
+options=(!strip !debug)
+source=("beet-$_night.zst::$url/releases/download/nightly-$_night/beet-$CARCH-unknown-linux-gnu.zst"
+	"beet-$_night.tar.gz::$url/archive/refs/tags/nightly-$_night.tar.gz"
+	beet-todos)
+noextract=("beet-$_night.zst")
+sha256sums=()
+
+package() {
+	local page=$pkgdir/usr/share/$pkgname/todos licenses=$pkgdir/usr/share/licenses/$pkgname
+	install -d "$pkgdir/usr/bin" "$page/dynamic_view" "$page/templates" "$licenses"
+	# by redirect, since makepkg links its sources and zstd reads no link
+	zstd -dqc <"beet-$_night.zst" >"$pkgdir/usr/bin/beet"
+	chmod 755 "$pkgdir/usr/bin/beet"
+	install -m755 beet-todos "$pkgdir/usr/bin"
+	cd "beet-nightly-$_night"
+	install -m644 LICENSE-MIT.txt LICENSE-APACHE.txt "$licenses"
+	cd examples/ui
+	install -m644 dynamic_view.bsx "$page"
+	install -m644 dynamic_view/{TodoItem.bsx,todos.json} "$page/dynamic_view"
+	install -m644 templates/TodoShell.bsx "$page/templates"
+}

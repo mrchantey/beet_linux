@@ -1,0 +1,22 @@
+# Pacman cannot be stopped from here, so where arch-config's `beet-release.sh` or cargo has put a
+# beet of its own in somebody's home, say so: whichever `PATH` finds first is the one that runs.
+_other_beets() {
+	local home beet
+	while IFS=: read -r _ _ _ _ _ home _; do
+		beet=$home/.cargo/bin/beet
+		[[ -e $beet || -L $beet ]] || continue
+		echo "==> another beet is installed at $beet, which this package leaves alone"
+		if [[ -e $home/.local/state/beet-release/installed ]]; then
+			echo "    beet-release.sh keeps it up to date: disable beet-release.timer there, or remove beet-bin"
+		fi
+		echo "    keep one of the two, so an upgrade is the upgrade of the beet that runs"
+	done < <(getent passwd | sort -u -t: -k6,6)
+}
+
+post_install() {
+	_other_beets
+}
+
+post_upgrade() {
+	_other_beets
+}

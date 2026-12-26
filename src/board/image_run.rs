@@ -2,7 +2,7 @@ use crate::prelude::*;
 use beet::prelude::*;
 
 /// A host workflow script, driven by the pins its declaration holds: a
-/// board's under `images/`, or the kiosk APK's.
+/// board's under `images/`, the kiosk APK's or the Arch package's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageScript {
 	/// `images/build.sh`, the board's image built rootless in the pinned
@@ -17,6 +17,9 @@ pub enum ImageScript {
 	/// `android/kiosk/build.sh`, the kiosk APK built and signed rootless in
 	/// its pinned container.
 	KioskApk,
+	/// `arch/package.sh`, the Pacman package pinned, built or proved in its
+	/// pinned container.
+	ArchPackage,
 }
 
 impl ImageScript {
@@ -27,6 +30,7 @@ impl ImageScript {
 			Self::Vm => "images/vm.sh",
 			Self::Test => "images/test.sh",
 			Self::KioskApk => "android/kiosk/build.sh",
+			Self::ArchPackage => "arch/package.sh",
 		}
 	}
 }

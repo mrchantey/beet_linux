@@ -5,6 +5,7 @@
 beet::test_main!();
 
 mod android;
+mod arch;
 mod board;
 mod host;
 mod plugin;
@@ -16,6 +17,7 @@ mod usb;
 /// Exports the most commonly used items.
 pub mod prelude {
 	pub use crate::android::*;
+	pub use crate::arch::*;
 	pub use crate::board::*;
 	pub use crate::host::*;
 	pub use crate::plugin::*;

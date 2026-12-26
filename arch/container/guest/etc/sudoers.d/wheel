@@ -1,0 +1,2 @@
+# the test types as ann, who installs packages
+%wheel ALL=(ALL) NOPASSWD: ALL
