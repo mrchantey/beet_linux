@@ -1,0 +1,81 @@
+drm: Keep the modeset renderer beside a buffer, not in its resource
+
+The user data of a wl_buffer resource belongs to whoever created it. For a
+shared memory buffer that is libwayland, which keeps its wl_shm_buffer there,
+so storing the renderer in it made wl_shm_buffer_get() return the renderer as
+a wl_shm_buffer the second time a buffer was shown, and the copy from it
+crash. A client drawing in software reuses its buffers from its third or
+fourth frame on.
+
+---
+--- a/platform/drm/cog-drm-modeset-renderer.c
++++ b/platform/drm/cog-drm-modeset-renderer.c
+@@ -67,10 +67,14 @@
+     return &self->base;
+ }
+ 
++typedef struct _CogDrmModesetRenderer CogDrmModesetRenderer;
++
+ struct buffer_object {
+     struct wl_list     link;
+     struct wl_listener destroy_listener;
+ 
++    CogDrmModesetRenderer *renderer;
++
+     uint32_t            fb_id;
+     struct gbm_bo      *bo;
+     struct wl_resource *buffer_resource;
+@@ -81,7 +85,7 @@
+     } export;
+ };
+ 
+-typedef struct {
++struct _CogDrmModesetRenderer {
+     CogDrmRenderer base;
+ 
+     GSource *drm_source;
+@@ -104,7 +108,7 @@
+         drmModeObjectProperties *props;
+         drmModePropertyRes     **props_info;
+     } connector_props, crtc_props, plane_props;
+-} CogDrmModesetRenderer;
++};
+ 
+ static inline int
+ get_drm_fd(CogDrmModesetRenderer *self)
+@@ -137,14 +141,13 @@
+ destroy_buffer_notify(struct wl_listener *listener, void *data)
+ {
+     struct buffer_object  *buffer = wl_container_of(listener, buffer, destroy_listener);
+-    CogDrmModesetRenderer *renderer = wl_resource_get_user_data(buffer->buffer_resource);
++    CogDrmModesetRenderer *renderer = buffer->renderer;
+ 
+     if (renderer->committed_buffer == buffer)
+         renderer->committed_buffer = NULL;
+ 
+     wl_list_remove(&buffer->link);
+ 
+-    wl_resource_set_user_data(buffer->buffer_resource, NULL);
+     destroy_buffer(renderer, buffer);
+ }
+ 
+@@ -216,8 +219,8 @@
+     wl_list_insert(&self->buffer_list, &buffer->link);
+     buffer->destroy_listener.notify = destroy_buffer_notify;
+     wl_resource_add_destroy_listener(buffer_resource, &buffer->destroy_listener);
+-    wl_resource_set_user_data(buffer_resource, self);
+ 
++    buffer->renderer = self;
+     buffer->fb_id = fb_id;
+     buffer->bo = bo;
+     buffer->buffer_resource = buffer_resource;
+@@ -271,8 +274,8 @@
+     wl_list_insert(&self->buffer_list, &buffer->link);
+     buffer->destroy_listener.notify = destroy_buffer_notify;
+     wl_resource_add_destroy_listener(buffer_resource, &buffer->destroy_listener);
+-    wl_resource_set_user_data(buffer_resource, self);
+ 
++    buffer->renderer = self;
+     buffer->fb_id = fb_id;
+     buffer->bo = bo;
+     buffer->buffer_resource = buffer_resource;

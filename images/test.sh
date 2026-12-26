@@ -105,16 +105,25 @@ QemuDirect)
 	if [[ " $BEET_LAYERS " == *" images/fragments/kiosk "* ]]; then
 		# the kiosk package's page before its press and after, and the plain error
 		before=101820 after=206040 offline=601818
-		count="wget -qO- 'http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=com.example.kiosk.presses&rkey=self'"
-		expect "the kiosk boots to its page, hears a key, and is back after its browser is killed and its runtime stops" 0 \
+		# read back through the runtime's own records, whose answer ends no line
+		count="wget -qO- 'http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=com.example.kiosk.presses&rkey=self'; echo"
+		# the page's process filtered and in a namespace of its own, by the browser
+		isolated='w=$(pidof -s WPEWebProcess); grep Seccomp: /proc/$w/status; [ $(readlink /proc/$w/ns/pid) = $(readlink /proc/1/ns/pid) ] || echo apart-$((40 + 2))'
+		# a host off the device, asked for as the browser's own user, on the bus only it has
+		away='systemd-run -q --wait -p User=kiosk -p PrivateTmp=yes -p JoinsNamespaceOf=beet-kiosk.service -E "$(tr "\0" "\n" </proc/$(pidof cog)/environ | grep ^DBUS_SESSION_BUS_ADDRESS)" cogctl open http://192.0.2.1/'
+		# killed, and back as itself, its unit having started it once more and no more than once
+		killed='killall -9 cog; until systemctl show -P NRestarts beet-kiosk | grep -qx 1; do sleep 1; done; echo restarted-$((40 + 2))'
+		expect "the kiosk boots to its page, hears a key, goes nowhere else, and is back after its browser is killed and its runtime stops" 0 \
 			"BEET_READY $build" 'step wait:.count.:1' 'step wait:restarted-42' -- \
 			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
 			--step "shows:$before" --step screenshot:kiosk --step key:ret --step "shows:$after" \
-			--step "type:$count" --step 'wait:.count.:1' \
-			--step 'type:pkill -x cog; until systemctl show -P NRestarts beet-kiosk | grep -qx 1; do sleep 1; done; echo restarted-$((40 + 2))' \
-			--step 'wait:restarted-42' --step "shows:$after" --step key:ret --step "shows:$before" \
+			--step "type:$count" --step 'wait:.count.:1' --step key:ret --step "shows:$before" \
+			--step "type:$isolated" --step 'wait:Seccomp:.2' --step 'wait:apart-42' \
+			--step "type:$away" --step "hides:$before" --step "shows:$before" \
+			--step "type:$killed" --step 'wait:restarted-42' --step "hides:$before" --step "shows:$before" \
+			--step key:ret --step "shows:$after" \
 			--step 'type:systemctl stop beet-runtime' --step "shows:$offline" --step screenshot:offline \
-			--step 'type:systemctl start beet-runtime' --step "shows:$before"
+			--step 'type:systemctl start beet-runtime' --step "shows:$after"
 
 		late=$(printf '[Service]\nExecStartPre=/bin/sleep 60\nTimeoutStartSec=120\n' | base64 -w0)
 		expect "the kiosk's page appears once a runtime that starts late answers" 0 \

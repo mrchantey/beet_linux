@@ -6,8 +6,8 @@
 #   images/build.sh <board> <image> image    the image, its runtime and package laid out by the route
 #
 # An image is its layers in order, each a folder with the same optional parts, `buildroot.config`,
-# `linux.config`, `overlay/` and `additions.txt`, a later one's over an earlier's: the shared
-# userspace, the board, then each fragment.
+# `linux.config`, `patches/<package>/`, `overlay/` and `additions.txt`, a later one's over an
+# earlier's: the shared userspace, the board, then each fragment.
 #
 # exit 2: an unknown layer or a missing pin, 3: an input failed its pin, 4: a layer's symbol did not
 # survive kconfig, 5: the image was not audited
@@ -63,10 +63,14 @@ if grep -Eq " $kernel\$" "$src/linux/linux.hash" &&
 	exit 3
 fi
 
-# the pins as Buildroot hash files, so Buildroot checks every download against them too
+# what Buildroot reads beside its own packages: the pins as its hash files, so it checks every
+# download against them too, and each layer's patches
 pins=$objdir/pins
 rm -rf "$pins"
 mkdir -p "$pins/linux"
+for layer in "${layers[@]}"; do
+	[ ! -d "$repo/$layer/patches" ] || cp -r "$repo/$layer/patches/." "$pins"
+done
 printf 'sha256  %s  %s\n' "$BEET_KERNEL_SHA256" "$kernel" >"$pins/linux/linux.hash"
 
 ensure_container
@@ -145,6 +149,16 @@ else
 	mv "$kernel_config" "$objdir/linux.config"
 fi
 
+# nor a package whose patches changed
+(cd "$pins" && find . -name '*.patch' -exec sha256sum {} +) | LC_ALL=C sort >"$objdir/patches.next"
+if [ -d "$objdir/build" ]; then
+	touch "$objdir/patches.txt"
+	for patched in $(LC_ALL=C comm -3 "$objdir/patches.txt" "$objdir/patches.next" | sed -E 's#.* \./([^/]+)/.*#\1#' | sort -u); do
+		in_container make -s O="$objdir" "$patched-dirclean"
+	done
+fi
+mv "$objdir/patches.next" "$objdir/patches.txt"
+
 if [ "$stage" = sysroot ]; then
 	# one target per package, then `staging`, the link to the sysroot
 	# shellcheck disable=SC2046
@@ -171,6 +185,7 @@ BEET_BUILD=$(
 	{
 		printf '%s\n' "$container_image" "$BUILDROOT_SHA256" "$BEET_KERNEL_SHA256" "$BEET_DATA_DEVICE" "${layers[@]}"
 		sha256sum <"$objdir/.config"
+		cd "$pins" && hash_files .
 		cd "$repo" && hash_files "${inputs[@]}"
 		[ -z "${BEET_IMAGE_PACKAGE:-}" ] || { cd "$package" && hash_files .; }
 	} | sha256sum | cut -c1-12

@@ -1,0 +1,47 @@
+# what a full screen browser adds, checked by images/audit.sh
+
+# the browser, its sandbox, and what draws, reads and shapes a page
+package brotli
+package bubblewrap
+package cog
+package dejavu
+package fontconfig
+package freetype
+package harfbuzz
+package icu
+package jpeg-turbo
+package libdrm
+package libepoxy
+package libevdev
+package libffi
+package libgcrypt
+package libglib2
+package libgpg-error
+package libinput
+package libpng
+package libpsl
+package libpthread-stubs
+package libseccomp
+package libsoup3
+package libtasn1
+package libwpe
+package libxkbcommon
+package libxml2
+package libxslt
+package libzlib
+package mesa3d
+package mtdev
+package nghttp2
+package pcre2
+package sqlite
+package wayland
+package webp
+package woff2
+package wpebackend-fdo
+package wpewebkit
+package xdg-dbus-proxy
+package xkeyboard-config
+
+# the browser's account and its unit
+account kiosk
+unit beet-kiosk.service

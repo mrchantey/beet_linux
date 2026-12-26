@@ -17,6 +17,7 @@ Every layer is a folder with the same parts, each optional:
 | --- | --- |
 | `buildroot.config` | Buildroot symbols, ie the packages it installs |
 | `linux.config` | kernel symbols |
+| `patches/<package>/` | fixes to a package Buildroot builds, each until its upstream releases it |
 | `overlay/` | units and files, over the layers before it |
 | `additions.txt` | the packages, drivers, enabled units, accounts, setuid files and libraries it adds, which the audit holds it to |
 
@@ -53,7 +54,7 @@ just cli virt/vm --image=screen --step=screenshot:guest --step=key:a # drive the
 
 A build needs `podman`, and an image with a runtime Beet's cross build: `zig`, `cargo-zigbuild` and the `aarch64-unknown-linux-gnu` Rust target.
 
-The first build compiles the glibc toolchain and takes the better part of an hour on 12 cores. Later builds reuse `out/`, where every image shares one compiler cache, `out/ccache`. Another `.config` starts an image over from that cache, since Buildroot neither rebuilds a package whose options changed nor removes one dropped. Every download is checked against Buildroot's hashes and cached in `out/dl`, which is gitignored with everything else under `out/`.
+The first build compiles the glibc toolchain and takes the better part of an hour on 12 cores. Later builds reuse `out/`, where every image shares one compiler cache, `out/ccache`. Another `.config` starts an image over from that cache, since Buildroot neither rebuilds a package whose options changed nor removes one dropped. A browser takes hours more the first time, and up to 4 GB of memory for each file compiled at once. Every download is checked against Buildroot's hashes and cached in `out/dl`, which is gitignored with everything else under `out/`.
 
 ## The shared userspace
 
