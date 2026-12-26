@@ -3,14 +3,13 @@ use super::*;
 use beet::prelude::*;
 
 /// Registers the [`WaylandServer`], its clients' windows as subjects of a
-/// [`WaylandView`] and the routes over both.
+/// [`WaylandView`] and the [`WaylandLauncher`] over both.
 #[derive(Default)]
 pub struct WaylandPlugin;
 
 impl Plugin for WaylandPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(AsyncPlugin, ViewPlugin)>()
-			.init_non_send::<ClientDisplays>()
+		app.install_types::<(AsyncPlugin, ViewPlugin, WaylandLauncher)>()
 			.add_message::<RequestFrame>()
 			.register_type::<WaylandServer>()
 			.register_type::<WaylandClients>()
@@ -18,11 +17,6 @@ impl Plugin for WaylandPlugin {
 			.register_type::<WaylandWindow>()
 			.register_type::<WaylandPopup>()
 			.register_type::<WaylandView>()
-			.register_type::<LaunchWaylandClient>()
-			.register_type::<ListWaylandClients>()
-			.register_type::<CloseWaylandWindow>()
-			.register_type::<KillWaylandClient>()
-			.add_observer(wayland_client::drop_display)
 			.add_observer(wayland_window::hand_input)
 			.add_observer(wayland_window::ask_to_close)
 			.add_systems(
@@ -32,7 +26,8 @@ impl Plugin for WaylandPlugin {
 					wayland_window::focus_windows,
 					wayland_window::flush_clients,
 				)
-					.chain(),
+					.chain()
+					.before(FrameWaker::wake_on_request),
 			);
 	}
 }

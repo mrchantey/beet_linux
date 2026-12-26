@@ -1,5 +1,4 @@
-//! [`ClientDisplay`], the display one client is served, and
-//! [`ClientDisplays`], every one of a world.
+//! [`ClientDisplay`], the display one client is served.
 use super::*;
 use beet::exports::bevy::input::ButtonState;
 use beet::exports::bevy::input::keyboard::KeyCode;
@@ -11,6 +10,7 @@ use beet::exports::bevy::math::UVec2;
 use beet::exports::bevy::math::Vec2;
 use beet::prelude::*;
 use core::ops::DerefMut;
+use core::panic::AssertUnwindSafe;
 use smithay::backend::input::Axis;
 use smithay::backend::input::AxisSource;
 use smithay::backend::input::ButtonState as WaylandButtonState;
@@ -31,36 +31,37 @@ use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::compositor::SurfaceAttributes;
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::selection::data_device::set_data_device_selection;
+use smithay::wayland::shell::xdg::ToplevelSurface;
 use std::os::fd::AsFd;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
-/// The display of each client a world serves, by the client's entity.
-#[derive(Default, Deref, DerefMut)]
-pub(in crate::wayland) struct ClientDisplays(HashMap<Entity, ClientDisplay>);
-
-/// One client's display, shared by no other client, so none is told of
-/// another's windows, focus, input or selection.
+/// One client's display, on the client and shared by no other, so none is
+/// told of another's windows, focus, input or selection.
+#[derive(Component)]
 pub(in crate::wayland) struct ClientDisplay {
 	display: Display<ProtocolState>,
 	state: ProtocolState,
 	keys: KeyFinder,
-	/// Each key held down and what it was pressed as.
-	held: HashMap<KeyCode, HeldKey>,
+	/// Each key the user holds down and what it was pressed as.
+	held: HashMap<KeyCode, Keycode>,
+	/// How the modifiers were changed for the last key pressed, put back
+	/// before the next goes down or up.
+	adjusted: AdjustedModifiers,
 	/// What the protocol's times count from.
 	started: Instant,
-	/// What the client may have kept here.
-	allowance: PixelAllowance,
 	/// Held by each open connection beside this.
-	open: Arc<()>,
+	connections: Arc<()>,
 }
 
-/// A key pressed and yet to be released.
-struct HeldKey {
-	code: Keycode,
-	/// The modifiers pressed for it alone, released after it.
-	modifiers: Vec<Keycode>,
+/// Modifiers changed so a key types what the user's own keyboard did.
+#[derive(Default)]
+struct AdjustedModifiers {
+	/// Pressed though the user does not hold them.
+	pressed: Vec<Keycode>,
+	/// Released though the user does.
+	lifted: Vec<Keycode>,
 }
 
 impl ClientDisplay {
@@ -77,13 +78,14 @@ impl ClientDisplay {
 	/// A display no client is connected to, its keyboard `layout`.
 	pub fn new(layout: &str) -> Result<Self> {
 		let display = Display::new()?;
+		let mut state = ProtocolState::new(&display.handle(), layout)?;
 		Self {
-			state: ProtocolState::new(&display.handle(), layout)?,
-			keys: KeyFinder::new(layout)?,
+			keys: state.key_finder(),
+			state,
 			held: default(),
+			adjusted: default(),
 			started: Instant::now(),
-			allowance: default(),
-			open: default(),
+			connections: default(),
 			display,
 		}
 		.xok()
@@ -99,7 +101,7 @@ impl ClientDisplay {
 	/// # Errors
 	/// Errors where it has as many as one client may.
 	pub fn connect(&mut self, stream: UnixStream) -> Result {
-		if Arc::strong_count(&self.open) > Self::MAX_CONNECTIONS {
+		if Arc::strong_count(&self.connections) > Self::MAX_CONNECTIONS {
 			bevybail!(
 				"a client has at most {} connections",
 				Self::MAX_CONNECTIONS
@@ -107,39 +109,56 @@ impl ClientDisplay {
 		}
 		self.display.handle().insert_client(
 			stream,
-			Arc::new(ConnectionState::new(&self.allowance, &self.open)),
+			Arc::new(ConnectionState::new(&self.connections)),
 		)?;
 		OK
 	}
 
 	/// Answers all the client has said, without waiting.
+	///
+	/// # Errors
+	/// Errors where it said something the protocol's own code panics on,
+	/// after which this may be used no more.
 	pub fn dispatch(&mut self) -> Result {
-		self.display.dispatch_clients(&mut self.state)?;
+		// the runtime and every other client outlive what one makes panic
+		std::panic::catch_unwind(AssertUnwindSafe(|| {
+			self.display.dispatch_clients(&mut self.state)
+		}))
+		.map_err(|_| bevyhow!("a Wayland client made its server panic"))??;
 		OK
 	}
 
-	/// Sends all the client is to be told. What it is not reading yet waits.
+	/// Sends all the client is to be told. What it has no room to read is
+	/// kept until the next update.
 	pub fn flush(&mut self) {
-		if let Err(err) = self.display.flush_clients() {
-			debug!("a Wayland client was told nothing: {err}");
-		}
+		// fails for no client, each gone one being let go of as it is found
+		self.display.flush_clients().ok();
 	}
 
 	/// Forgets each window and popup its client closed, the entity of each
-	/// returned.
+	/// returned with that of each popup shown no longer.
 	pub fn take_closed(&mut self) -> Vec<Entity> {
-		let is_dead_window = |window: &mut WindowState| !window.is_alive();
-		let is_dead_popup = |popup: &mut PopupState| !popup.is_alive();
-		self.state
+		let shown = self
+			.state
+			.windows
+			.iter()
+			.flat_map(|window| self.state.popups_of(&window.surface))
+			.filter_map(|(popup, _)| popup.entity)
+			.collect::<HashSet<_>>();
+		let hidden = self
+			.state
 			.popups
-			.extract_if(.., is_dead_popup)
-			.filter_map(|popup| popup.entity)
-			.chain(
-				self.state
-					.windows
-					.extract_if(.., is_dead_window)
-					.filter_map(|window| window.entity),
-			)
+			.iter_mut()
+			.filter_map(|popup| {
+				popup.entity.take_if(|entity| !shown.contains(entity))
+			})
+			.collect::<Vec<_>>();
+		self.state.popups.retain(PopupState::is_alive);
+		self.state
+			.windows
+			.extract_if(.., |window| !window.is_alive())
+			.filter_map(|window| window.entity)
+			.chain(hidden)
 			.collect()
 	}
 
@@ -157,28 +176,29 @@ impl ClientDisplay {
 		self.state.windows[index].names()
 	}
 
-	/// Every popup of a window that has an entity, by its index, the lowest
-	/// first: that entity, and the popup's rectangle from the window's top
-	/// left.
-	pub fn popups(&mut self) -> Vec<(usize, Entity, IRect)> {
-		self.state
-			.popups
-			.iter()
-			.enumerate()
-			.filter_map(|(index, popup)| {
-				let (window, place) =
-					self.state.place(popup.surface.wl_surface())?;
-				let window = self
+	/// Every popup shown by a window that has an entity, by its index, the
+	/// lowest first: that entity, and the popup's rectangle from the window's
+	/// top left.
+	pub fn popups(&self) -> Vec<(usize, Entity, IRect)> {
+		let windows = self.state.windows.iter();
+		windows
+			.filter_map(|window| (window, window.entity?).xsome())
+			.flat_map(|(window, entity)| {
+				self.state
+					.popups_of(&window.surface)
+					.map(move |popup| (entity, popup))
+			})
+			.filter_map(|(entity, (popup, place))| {
+				let index = self
 					.state
-					.windows
+					.popups
 					.iter()
-					.find(|other| other.surface.wl_surface() == &window)?;
-				let size = popup.geometry.size;
+					.position(|other| core::ptr::eq(other, popup))?;
 				let rect = IRect {
 					min: place,
-					max: place + IVec2::new(size.w, size.h),
+					max: place.saturating_add(popup.size().as_ivec2()),
 				};
-				(index, window.entity?, rect).xsome()
+				(index, entity, rect).xsome()
 			})
 			.collect()
 	}
@@ -188,51 +208,72 @@ impl ClientDisplay {
 		&mut self.state.popups[index].entity
 	}
 
-	/// Paints what changed in the window at `index` onto `frame`, which it was last painted onto.
+	/// Paints what changed in the window at `index` onto `frame`, which it
+	/// was last painted onto. A window larger than its client has room for
+	/// shows nothing.
 	pub fn paint(
 		&mut self,
 		index: usize,
 		mut frame: impl DerefMut<Target = PixelFrame>,
 	) -> Result {
-		if !core::mem::take(&mut self.state.windows[index].is_dirty) {
-			return OK;
-		}
-		let surface = self.state.windows[index].surface.wl_surface().clone();
+		let surface = self.state.windows[index].surface.clone();
 		let (size, layers) = self.state.layers(&surface);
-		let before = core::mem::replace(
-			&mut self.state.windows[index].layers,
-			layers.clone(),
-		);
+		let window = &mut self.state.windows[index];
+		let before = core::mem::replace(&mut window.layers, layers.clone());
 		// taken however much is painted, else it is painted again later
-		let changed = layers.iter().flat_map(SurfaceLayer::take_damage);
-		if frame.size() != size {
+		let changed = layers.iter().flat_map(WaylandSurfaceLayer::take_damage);
+		let is_resized = window.painted.0 != size;
+		// one shown nothing for want of room may have it by now
+		if is_resized || window.painted.1.is_none() {
 			changed.count();
-			let whole = beet::exports::bevy::math::URect::from_corners(
-				UVec2::ZERO,
-				size,
-			);
-			*frame =
-				PixelFrame::new(size, SurfaceLayer::paint(&layers, whole))?;
+			// what it took is given back before more is taken
+			window.painted = (size, None);
+			window.painted.1 = self.state.allowance.take(size);
+			let (size, layers) = match window.painted.1 {
+				Some(_) => (size, layers),
+				None => {
+					debug!("a {size} Wayland window is more than is shown");
+					default()
+				}
+			};
+			let whole = IRect::from_corners(IVec2::ZERO, size.as_ivec2());
+			let mut pixels = vec![
+				0;
+				size.x as usize
+					* size.y as usize
+					* PixelFrame::BYTES_PER_PIXEL
+			];
+			WaylandSurfaceLayer::paint(&layers, whole, size, &mut pixels);
+			*frame = PixelFrame::new(size, pixels)?;
+			if is_resized {
+				self.state.replace_popups(&surface);
+			}
 			return OK;
 		}
-		let bounds = IRect::from_corners(IVec2::ZERO, size.as_ivec2());
+		let bounds = IRect::from_corners(IVec2::ZERO, frame.size().as_ivec2());
 		let damage = changed
 			.chain(Self::moved(&before, &layers))
 			.map(|rect| rect.intersect(bounds))
 			.filter(|rect| !rect.is_empty())
-			.collect::<Vec<_>>();
-		for rect in SurfacePixels::bounded(damage)
-			.into_iter()
-			.map(|rect| rect.as_urect())
-		{
-			frame.copy_from(rect, &SurfaceLayer::paint(&layers, rect))?;
+			.collect::<Vec<_>>()
+			.xmap(WaylandSurfacePixels::bounded);
+		if !damage.is_empty() {
+			let size = frame.size();
+			frame.write(damage.iter().map(IRect::as_urect), |pixels| {
+				for rect in damage.iter() {
+					WaylandSurfaceLayer::paint(&layers, *rect, size, pixels);
+				}
+			});
 		}
 		OK
 	}
 
 	/// What of a window shows another surface than it did, or the same ones
 	/// in another order.
-	fn moved(before: &[SurfaceLayer], after: &[SurfaceLayer]) -> Vec<IRect> {
+	fn moved(
+		before: &[WaylandSurfaceLayer],
+		after: &[WaylandSurfaceLayer],
+	) -> Vec<IRect> {
 		if before == after {
 			return default();
 		}
@@ -244,7 +285,7 @@ impl ClientDisplay {
 			.filter(|layer| {
 				is_same_set || !before.contains(layer) || !after.contains(layer)
 			})
-			.map(SurfaceLayer::rect)
+			.map(WaylandSurfaceLayer::rect)
 			.collect()
 	}
 
@@ -272,22 +313,26 @@ impl ClientDisplay {
 
 	/// The window with the keyboard, `None` where no window has it.
 	pub fn focused(&self) -> Option<Entity> {
-		let surface = self.keyboard().current_focus()?;
-		let (window, _) = self.state.place(&surface)?;
-		self.state
-			.windows
-			.iter()
-			.find(|other| other.surface.wl_surface() == &window)?
+		self.keyboard()
+			.current_focus()
+			.and_then(|surface| self.state.window_around(&surface))?
+			.entity
+	}
+
+	/// The window the pointer is on, `None` where it is on none.
+	fn pointed_at(&self) -> Option<Entity> {
+		self.pointer()
+			.current_focus()
+			.and_then(|surface| self.state.window_around(&surface))?
 			.entity
 	}
 
 	/// Gives the keyboard to the window at `entity`, or to the menu open on
-	/// it, closing the menus open on any other and taking the pointer from
-	/// where nobody points now.
+	/// it, closing the menus open on any other.
 	pub fn focus(&mut self, entity: Option<Entity>) {
 		let window = entity
 			.and_then(|entity| self.window_at(entity))
-			.map(|window| window.surface.wl_surface().clone());
+			.map(|window| window.surface.clone());
 		let menu = window.as_ref().and_then(|window| {
 			self.state
 				.popups_of(window)
@@ -295,7 +340,8 @@ impl ClientDisplay {
 				.last()
 				.map(|(popup, _)| popup.surface.wl_surface().clone())
 		});
-		let focus = menu.or_else(|| window.clone());
+		let focus =
+			menu.or_else(|| window.as_ref()?.wl_surface().clone().xsome());
 		let keyboard = self.keyboard();
 		if keyboard.current_focus() == focus {
 			return;
@@ -306,32 +352,33 @@ impl ClientDisplay {
 			focus,
 			SERIAL_COUNTER.next_serial(),
 		);
-		if was == entity {
-			return;
+		if was != entity {
+			self.activate(window.as_ref());
 		}
-		for other in self.state.windows.iter() {
-			let is_focused =
-				Some(other.surface.wl_surface()) == window.as_ref();
-			other.surface.with_pending_state(|state| match is_focused {
+	}
+
+	/// Tells each window whether it is `active`, dismissing the menus of
+	/// those that are not.
+	fn activate(&mut self, active: Option<&ToplevelSurface>) {
+		for window in self.state.windows.iter().map(|window| &window.surface) {
+			let is_active = active.is_some_and(|active| {
+				active.xdg_toplevel() == window.xdg_toplevel()
+			});
+			window.with_pending_state(|state| match is_active {
 				true => state.states.set(State::Activated),
 				false => state.states.unset(State::Activated),
 			});
-			if other.surface.is_initial_configure_sent() {
-				other.surface.send_pending_configure();
-			}
-			if !is_focused {
-				let menus = self
-					.state
-					.popups_of(other.surface.wl_surface())
-					.filter(|(popup, _)| popup.grabs)
-					.collect::<Vec<_>>();
-				// the topmost first, as the protocol asks
-				for (menu, _) in menus.into_iter().rev() {
-					menu.surface.send_popup_done();
-				}
+			if window.is_initial_configure_sent() {
+				window.send_pending_configure();
 			}
 		}
-		self.point(None, Vec2::ZERO);
+		// the topmost first, as the protocol asks
+		for menu in self.state.popups.iter_mut().rev().filter(|popup| {
+			popup.grabs && !popup.is_dismissed && !popup.is_in(active)
+		}) {
+			menu.is_dismissed = true;
+			menu.surface.send_popup_done();
+		}
 	}
 
 	/// Hands the client what a user did in the window at `entity`.
@@ -340,7 +387,10 @@ impl ClientDisplay {
 		let is_release = match input {
 			SubjectInputKind::Key(key) => key.state == ButtonState::Released,
 			SubjectInputKind::Pointer(pointer) => {
-				matches!(pointer.kind, PointerInputKind::Released(_))
+				matches!(
+					pointer.kind,
+					PointerInputKind::Released(_) | PointerInputKind::Left
+				)
 			}
 			SubjectInputKind::Paste(_) => false,
 		};
@@ -350,10 +400,19 @@ impl ClientDisplay {
 		match input {
 			SubjectInputKind::Key(key) => self.key(key),
 			SubjectInputKind::Paste(text) => self.paste(text),
+			SubjectInputKind::Pointer(PointerInput {
+				kind: PointerInputKind::Left,
+				..
+			}) => {
+				// it may be on another window by now
+				if self.pointed_at() == Some(entity) {
+					self.point(None, Vec2::ZERO);
+				}
+			}
 			SubjectInputKind::Pointer(pointer) => {
 				self.point(Some(entity), pointer.position);
 				match pointer.kind {
-					PointerInputKind::Moved => {}
+					PointerInputKind::Moved | PointerInputKind::Left => {}
 					PointerInputKind::Pressed(button) => {
 						self.press(button, WaylandButtonState::Pressed)
 					}
@@ -368,10 +427,10 @@ impl ClientDisplay {
 		}
 	}
 
-	/// Tells the client a frame of the window at `entity` was shown, unless
-	/// it was told less than a [`FRAME`](Self::FRAME) ago. Returns whether it
-	/// is yet to be told.
-	pub fn frame_shown(&mut self, entity: Entity) -> bool {
+	/// Tells the client a frame of the window at `entity` was shown, or
+	/// returns true where it was told less than a [`FRAME`](Self::FRAME) ago,
+	/// for this to be asked again.
+	pub fn defers_frame(&mut self, entity: Entity) -> bool {
 		let time = self.time();
 		let Some(window) = self
 			.window_at(entity)
@@ -413,53 +472,102 @@ impl ClientDisplay {
 
 	/// Presses or releases a key, a client repeating a held one itself.
 	fn key(&mut self, input: &KeyInput) {
+		if input.state == ButtonState::Pressed && input.repeat {
+			return;
+		}
+		self.restore_modifiers();
 		match input.state {
-			ButtonState::Pressed if input.repeat => {}
 			ButtonState::Pressed => {
-				let Some(found) = self.keys.find(input) else {
+				let held = HeldLevels::from(self.keyboard().modifier_state());
+				let Some(found) = self.keys.find(input, held) else {
 					debug!(
 						"no key of the client's layout types {:?}",
 						input.logical_key
 					);
 					return;
 				};
-				// a modifier the user holds and the client was never told of
-				let held = self.keyboard().modifier_state();
-				let wants = |modifier, is_held: bool| {
-					(input.modifiers.contains(modifier) && !is_held)
-						.then(|| KeyFinder::modifier(modifier))
-						.flatten()
-				};
-				let shift = (found.shifted && !held.shift)
-					.then(|| KeyFinder::modifier(Modifiers::SHIFT))
-					.flatten()
-					.or_else(|| wants(Modifiers::SHIFT, held.shift));
-				let modifiers = [
-					wants(Modifiers::CTRL, held.ctrl),
-					wants(Modifiers::ALT, held.alt),
-					shift,
-				]
-				.into_iter()
-				.flatten()
-				.filter(|modifier| *modifier != found.code)
-				.collect::<Vec<_>>();
-				for modifier in modifiers.iter() {
-					self.send_key(*modifier, KeyState::Pressed);
-				}
+				self.adjust_modifiers(input, &found);
 				self.send_key(found.code, KeyState::Pressed);
-				self.held.insert(input.key_code, HeldKey {
-					code: found.code,
-					modifiers,
-				});
+				self.held.insert(input.key_code, found.code);
 			}
 			ButtonState::Released => {
-				if let Some(held) = self.held.remove(&input.key_code) {
-					self.send_key(held.code, KeyState::Released);
-					for modifier in held.modifiers.into_iter().rev() {
-						self.send_key(modifier, KeyState::Released);
-					}
+				if let Some(code) = self.held.remove(&input.key_code) {
+					self.send_key(code, KeyState::Released);
 				}
 			}
+		}
+	}
+
+	/// Changes the modifiers to those `found` types what the user did with,
+	/// and presses any they hold that the client was never told of.
+	fn adjust_modifiers(&mut self, input: &KeyInput, found: &FoundKey) {
+		if KeyFinder::is_modifier(input.key_code) {
+			return;
+		}
+		let now = self.keyboard().modifier_state();
+		let holds_alt_gr = self.held.contains_key(&KeyCode::AltRight);
+		let holds = |modifier| input.modifiers.contains(modifier);
+		// alt is what the right one is where it picks no level
+		let is_alt =
+			holds(Modifiers::ALT) && !holds_alt_gr && !found.levels.alt_gr;
+		let is_shortcut = holds(Modifiers::CTRL) || is_alt;
+		let levels = match found.is_typed {
+			true => found.levels,
+			false => HeldLevels {
+				shift: holds(Modifiers::SHIFT),
+				alt_gr: now.iso_level3_shift,
+				..found.levels
+			},
+		};
+		// a shortcut is what is held, so nothing of it is lifted
+		let lifted = [
+			(
+				now.shift && !levels.shift,
+				[KeyCode::ShiftLeft, KeyCode::ShiftRight].as_slice(),
+			),
+			// where it is on another key, the user's right alt picked a level
+			// the client's keyboard may take for a shortcut
+			(
+				!levels.alt_gr
+					&& (now.iso_level3_shift
+						|| KeyFinder::physical(input.key_code)
+							!= Some(found.code)),
+				&[KeyCode::AltRight],
+			),
+		]
+		.into_iter()
+		.filter(|(is_lifted, _)| *is_lifted && found.is_typed && !is_shortcut)
+		.flat_map(|(_, keys)| keys)
+		.filter_map(|key| self.held.get(key).copied())
+		.collect::<Vec<_>>();
+		let pressed = [
+			(holds(Modifiers::CTRL) && !now.ctrl, KeyCode::ControlLeft),
+			(is_alt && !now.alt, KeyCode::AltLeft),
+			(levels.alt_gr && !now.iso_level3_shift, KeyCode::AltRight),
+			(levels.shift && !now.shift, KeyCode::ShiftLeft),
+		]
+		.into_iter()
+		.filter(|(is_pressed, _)| *is_pressed)
+		.filter_map(|(_, key)| KeyFinder::physical(key))
+		.collect::<Vec<_>>();
+		for code in lifted.iter() {
+			self.send_key(*code, KeyState::Released);
+		}
+		for code in pressed.iter() {
+			self.send_key(*code, KeyState::Pressed);
+		}
+		self.adjusted = AdjustedModifiers { pressed, lifted };
+	}
+
+	/// Puts the modifiers back to what the user holds.
+	fn restore_modifiers(&mut self) {
+		let AdjustedModifiers { pressed, lifted } =
+			core::mem::take(&mut self.adjusted);
+		for code in pressed.into_iter().rev() {
+			self.send_key(code, KeyState::Released);
+		}
+		for code in lifted {
+			self.send_key(code, KeyState::Pressed);
 		}
 	}
 
@@ -513,14 +621,14 @@ impl ClientDisplay {
 		entity: Entity,
 		position: Vec2,
 	) -> Option<(WlSurface, Point<f64, Logical>)> {
-		let window = self.window_at(entity)?.surface.wl_surface().clone();
+		let window = self.window_at(entity)?.surface.clone();
 		let (_, layers) = self.state.layers(&window);
 		let pointed = position.floor().as_ivec2();
 		layers
 			.into_iter()
 			.rev()
 			.find(|layer| {
-				let place = pointed - layer.origin;
+				let place = pointed.saturating_sub(layer.origin);
 				layer.rect().contains(pointed)
 					&& pointed.cmplt(layer.rect().max).all()
 					&& with_states(&layer.surface, |states| {
@@ -588,5 +696,40 @@ impl ClientDisplay {
 		let pointer = self.pointer();
 		pointer.axis(&mut self.state, frame);
 		pointer.frame(&mut self.state);
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+	use crate::wayland::test::test_client::TestClient;
+	use std::os::unix::net::UnixListener;
+
+	/// The protocol's code panicking on what a client says is an error of
+	/// that client's display, which is let go of as any is.
+	#[beet::test]
+	fn outlives_a_panic() {
+		let directory = TempDir::new().unwrap();
+		let path = std::path::PathBuf::from(directory.join("wayland-0"));
+		let listener = UnixListener::bind(&path).unwrap();
+		let (_client, _exited) = TestClient::connect(path, "red", [255; 4]);
+		let mut display = ClientDisplay::new("us").unwrap();
+		// it holds none of what its first commit looks for
+		display
+			.display
+			.handle()
+			.insert_client(listener.accept().unwrap().0, Arc::new(()))
+			.unwrap();
+		let started = Instant::now();
+		let err = loop {
+			display.flush();
+			if let Err(err) = display.dispatch() {
+				break err;
+			}
+			(started.elapsed() < Duration::from_secs(10)).xpect_true();
+			std::thread::sleep(Duration::from_millis(1));
+		};
+		err.to_string().xpect_contains("panic");
+		drop(display);
 	}
 }

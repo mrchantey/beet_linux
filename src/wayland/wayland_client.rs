@@ -14,7 +14,7 @@ use std::os::unix::net::UnixListener;
 /// A program drawing windows for a [`WaylandServer`], on an entity of its own
 /// whose children are its [`WaylandWindow`]s.
 ///
-/// It is ended by its owner ([`WaylandClientQuery::kill`]), by its program
+/// It is ended by its owner ([`WaylandClientQuery::kill_client`]), by its program
 /// exiting and as its server stops. Despawning it kills its program with all
 /// that started, and its windows go with it. That is not closing a window,
 /// which asks ([`EndSubject`]), nor closing a view, which ends nothing.
@@ -57,9 +57,13 @@ pub struct WaylandWindowInfo {
 #[derive(Component)]
 struct ClientProgram(#[allow(dead_code)] AsyncTask);
 
-/// Holds the task serving a [`WaylandClient`]'s connections.
+/// Holds the task serving a [`WaylandClient`]'s connections and the directory
+/// its socket is in, both gone with it.
 #[derive(Component)]
-struct ClientConnections(#[allow(dead_code)] AsyncTask);
+struct ClientConnections {
+	_serving: AsyncTask,
+	_directory: TempDir,
+}
 
 impl WaylandClient {
 	/// Its socket's name in the directory shared with it.
@@ -134,34 +138,34 @@ impl WaylandClient {
 	/// Spawns the client on the world's server, its socket open, returning
 	/// the directory the socket is in.
 	fn spawn(self, world: &mut World) -> Result<(Entity, AbsPath)> {
-		let (server, layout, sockets) = world
-			.query::<(Entity, &WaylandServer, &WaylandSockets)>()
+		let (server, layout) = world
+			.query_filtered::<(Entity, &WaylandServer), With<ServesWayland>>()
 			.iter(world)
 			.next()
-			.map(|(entity, server, sockets)| {
-				(entity, server.layout.clone(), AbsPath::clone(sockets))
-			})
+			.map(|(entity, server)| (entity, server.keyboard_layout.clone()))
 			.ok_or_else(|| {
 				bevyhow!(
 					"no Wayland server is serving, run with `--server={}`",
 					WaylandServer::NAME
 				)
 			})?;
-		let directory = sockets.join(self.key.as_str());
-		fs_ext::create_dir_private(&directory)?;
-		let listener =
-			Async::<UnixListener>::bind(directory.join(Self::SOCKET))?;
+		let directory = TempDir::new()?;
+		fs_ext::create_dir_private(directory.path())?;
+		let path = AbsPath::clone(&directory);
+		let listener = Async::<UnixListener>::bind(path.join(Self::SOCKET))?;
 		let display = ClientDisplay::new(&layout)?;
 		let said = Async::new_nonblocking(display.readable()?)?;
-		let mut client = world.spawn((self, WaylandClientOf(server)));
+		let mut client = world.spawn((self, display, WaylandClientOf(server)));
 		let connections = client.run_task(move |client| {
 			Self::hold_connections(client, listener, said)
 		});
-		let client = client.insert(ClientConnections(connections)).id();
-		world
-			.non_send_mut::<ClientDisplays>()
-			.insert(client, display);
-		(client, directory).xok()
+		let client = client
+			.insert(ClientConnections {
+				_serving: connections,
+				_directory: directory,
+			})
+			.id();
+		(client, path).xok()
 	}
 
 	/// Serves the client as long as it can be, ending it once it cannot.
@@ -189,18 +193,11 @@ impl WaylandClient {
 				let (stream, _) = listener.accept().await?;
 				let stream = stream.into_inner()?;
 				client
-					.with_state::<NonSendMut<ClientDisplays>, _>(
-						move |client, mut displays| {
-							let connected = displays
-								.get_mut(&client)
-								.map(|display| display.connect(stream));
-							if let Some(Err(err)) = connected {
-								debug!(
-									"a Wayland connection was refused: {err}"
-								);
-							}
-						},
-					)
+					.get_mut::<ClientDisplay, _>(move |mut display| {
+						if let Err(err) = display.connect(stream) {
+							debug!("a Wayland connection was refused: {err}");
+						}
+					})
 					.await?;
 			}
 		};
@@ -279,14 +276,6 @@ impl WaylandClient {
 	}
 }
 
-/// Observer: a client gone is served no longer.
-pub(super) fn drop_display(
-	ev: On<Remove<WaylandClient>>,
-	mut displays: NonSendMut<ClientDisplays>,
-) {
-	displays.remove(&ev.entity);
-}
-
 /// Finds the clients and windows a caller owns, any other's being the same as
 /// one that never was.
 #[derive(SystemParam)]
@@ -296,16 +285,8 @@ pub struct WaylandClientQuery<'w, 's> {
 		's,
 		(Entity, &'static WaylandClient, Option<&'static Children>),
 	>,
-	windows: Query<
-		'w,
-		's,
-		(
-			Entity,
-			&'static WaylandWindow,
-			&'static Subject,
-			&'static SubjectOwner,
-		),
-	>,
+	windows: Query<'w, 's, (Entity, &'static WaylandWindow, &'static Subject)>,
+	leases: LeaseQuery<'w, 's>,
 	commands: Commands<'w, 's>,
 }
 
@@ -323,7 +304,7 @@ impl WaylandClientQuery<'_, '_> {
 					.into_iter()
 					.flatten()
 					.filter_map(|window| self.windows.get(*window).ok())
-					.map(|(_, window, subject, _)| WaylandWindowInfo {
+					.map(|(_, window, subject)| WaylandWindowInfo {
 						key: subject.key.clone(),
 						title: window.title.clone(),
 						app_id: window.app_id.clone(),
@@ -340,7 +321,7 @@ impl WaylandClientQuery<'_, '_> {
 	///
 	/// # Errors
 	/// Errors where `caller` launched no such client.
-	pub fn kill(&mut self, caller: &Caller, key: &Rkey) -> Result {
+	pub fn kill_client(&mut self, caller: &Caller, key: &Rkey) -> Result {
 		let client = self
 			.clients
 			.iter()
@@ -358,19 +339,14 @@ impl WaylandClientQuery<'_, '_> {
 	///
 	/// # Errors
 	/// Errors where `caller` owns no such window.
-	pub fn close(&mut self, caller: &Caller, key: &Rkey) -> Result {
-		let window = self
-			.windows
+	pub fn close_window(&mut self, caller: &Caller, key: &Rkey) -> Result {
+		self.windows
 			.iter()
-			.find(|(_, _, subject, owner)| {
-				&subject.key == key && owner.admits(caller)
+			.find(|(_, _, subject)| &subject.key == key)
+			.and_then(|(window, ..)| {
+				self.leases.end_subject(window, caller).ok()
 			})
-			.map(|(entity, ..)| entity)
-			.ok_or_else(|| Self::unknown("window", key))?;
-		self.commands
-			.entity(window)
-			.try_trigger_target(|subject| EndSubject { subject });
-		OK
+			.ok_or_else(|| Self::unknown("window", key))
 	}
 
 	/// The error of a key naming nothing of its caller's.

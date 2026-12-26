@@ -7,7 +7,7 @@ use beet::prelude::*;
 /// `wayland` and ending each of its clients as it stops.
 ///
 /// ```bsx
-/// <WaylandServer layout="us"/>
+/// <WaylandServer keyboard_layout="us"/>
 /// ```
 ///
 /// Each client is given a socket of its own, in a directory only this user
@@ -20,15 +20,14 @@ pub struct WaylandServer {
 	/// The keyboard layout its clients read keys by, as xkb names it, ie `us`
 	/// or `de`. A user types what their own layout says where this one has the
 	/// character, so it bounds what they can type and never moves a key.
-	pub layout: SmolStr,
+	pub keyboard_layout: SmolStr,
 	/// Whether a bare `beet` (no `--server`) boots it.
 	pub default_boot: bool,
 }
 
-/// Where a [`WaylandServer`] keeps its clients' sockets, on it while it
-/// serves.
-#[derive(Component, Deref)]
-pub(super) struct WaylandSockets(TempDir);
+/// On a [`WaylandServer`] while it takes clients.
+#[derive(Component)]
+pub(super) struct ServesWayland;
 
 /// The clients of a [`WaylandServer`], despawned with it.
 #[derive(Debug, Default, Clone, Deref, Component, Reflect)]
@@ -45,7 +44,7 @@ pub struct WaylandClientOf(#[entities] pub Entity);
 impl Default for WaylandServer {
 	fn default() -> Self {
 		Self {
-			layout: "us".into(),
+			keyboard_layout: "us".into(),
 			default_boot: true,
 		}
 	}
@@ -78,14 +77,12 @@ impl WaylandServer {
 
 	/// Takes clients until `shutdown`, then ends each.
 	async fn serve(entity: AsyncEntity, shutdown: OnceValueRx<()>) -> Result {
-		let sockets = TempDir::new()?;
-		fs_ext::create_dir_private(sockets.path())?;
-		entity.insert(WaylandSockets(sockets)).await?;
+		entity.insert(ServesWayland).await?;
 		shutdown.wait().await;
 		entity
 			.with(|mut entity| {
 				entity
-					.remove::<WaylandSockets>()
+					.remove::<ServesWayland>()
 					.despawn_related::<WaylandClients>();
 			})
 			.await

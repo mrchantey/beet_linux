@@ -2,7 +2,6 @@
 use super::*;
 use crate::wayland::*;
 use beet::exports::bevy::input::ButtonState;
-use beet::exports::bevy::input::InputPlugin;
 use beet::exports::bevy::input::keyboard::Key;
 use beet::exports::bevy::input::keyboard::KeyCode;
 use beet::exports::bevy::input::keyboard::KeyboardInput;
@@ -115,13 +114,11 @@ impl Desk {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
-			InputPlugin,
 			RealtimeParsePlugin,
-			PointerStatePlugin,
+			SurfaceInputPlugin,
 			PixelPlugin,
 			style::material::MaterialStylePlugin,
 			BsxDefaultsPlugin,
-			FocusPlugin,
 			RouterPlugin,
 			WaylandPlugin,
 		));
@@ -168,6 +165,7 @@ impl Desk {
 		let panel = world
 			.spawn((
 				PixelBuffer::new(panel, PixelFormat::Rgb888),
+				Pointer::default(),
 				SurfaceRef::self_referential(),
 				SurfaceCaller(Caller::Package),
 			))
@@ -183,7 +181,7 @@ impl Desk {
 			clients,
 		};
 		desk.until("the server serves", |desk| {
-			desk.world().get::<WaylandSockets>(server).is_some()
+			desk.world().get::<ServesWayland>(server).is_some()
 		});
 		desk
 	}
@@ -340,28 +338,46 @@ impl Desk {
 
 	/// Presses and releases a key on the panel.
 	pub fn press(&mut self, key_code: KeyCode, key: Key, text: &str) {
-		let window = self.panel;
 		for state in [ButtonState::Pressed, ButtonState::Released] {
-			self.world().write_message(KeyboardInput {
-				key_code,
-				logical_key: key.clone(),
-				state,
-				text: (!text.is_empty()).then(|| text.into()),
-				repeat: false,
-				window,
-			});
+			self.turn(key_code, key.clone(), text, state);
 		}
 		self.settle();
 	}
 
-	/// Clicks `button` at `position` of the panel.
-	pub fn click(&mut self, position: Vec2, button: MouseButton) {
+	/// Presses or releases a key on the panel, by the next frame.
+	pub fn turn(
+		&mut self,
+		key_code: KeyCode,
+		logical_key: Key,
+		text: &str,
+		state: ButtonState,
+	) {
+		let window = self.panel;
+		self.world().write_message(KeyboardInput {
+			key_code,
+			logical_key,
+			state,
+			text: (!text.is_empty()).then(|| text.into()),
+			repeat: false,
+			window,
+		});
+	}
+
+	/// Points at `position` of the panel.
+	pub fn hover(&mut self, position: Vec2) {
 		let window = self.panel;
 		self.world().write_message(CursorMoved {
 			window,
 			position,
 			delta: None,
 		});
+		self.settle();
+	}
+
+	/// Clicks `button` at `position` of the panel.
+	pub fn click(&mut self, position: Vec2, button: MouseButton) {
+		let window = self.panel;
+		self.hover(position);
 		for state in [ButtonState::Pressed, ButtonState::Released] {
 			self.world().write_message(MouseButtonInput {
 				button,

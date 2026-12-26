@@ -34,10 +34,13 @@ use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_shm;
 use wayland_client::protocol::wl_shm::WlShm;
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
+use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
+use wayland_client::protocol::wl_subsurface::WlSubsurface;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_protocols::xdg::shell::client::xdg_popup;
 use wayland_protocols::xdg::shell::client::xdg_popup::XdgPopup;
 use wayland_protocols::xdg::shell::client::xdg_positioner::Anchor;
+use wayland_protocols::xdg::shell::client::xdg_positioner::ConstraintAdjustment;
 use wayland_protocols::xdg::shell::client::xdg_positioner::Gravity;
 use wayland_protocols::xdg::shell::client::xdg_positioner::XdgPositioner;
 use wayland_protocols::xdg::shell::client::xdg_surface;
@@ -62,16 +65,54 @@ pub enum Order {
 	/// Write a color over the window's buffer once it is given back, and
 	/// commit nothing.
 	Scribble([u8; 4]),
-	/// Open a menu beneath a rectangle of the window, filled with a color.
+	/// Commit the window's buffer as it is, once it is given back, saying
+	/// that a rectangle of it alone changed.
+	Touch(URect),
+	/// Open a menu beneath a rectangle of the window, filled with a color, to
+	/// be kept in the window as it changes size.
 	OpenMenu {
 		under: URect,
 		size: UVec2,
 		color: [u8; 4],
 	},
+	/// Move the menu beneath another rectangle.
+	MoveMenu { under: URect, size: UVec2 },
+	/// Keep the menu open whatever it is told from here on.
+	KeepMenu,
+	/// Hide the window by taking its buffer away.
+	Hide,
+	/// Ask to show the window hidden.
+	Show,
+	/// Close the window and open another on the same surface, in one breath.
+	Reopen,
+	/// Show a part of its own at a place of the window, filled with a color,
+	/// committed ahead of the window.
+	AddPart {
+		position: IVec2,
+		size: UVec2,
+		color: [u8; 4],
+	},
+	/// Destroy the last part, committing nothing.
+	DropPart,
+	/// Say what no client should.
+	Misuse(Misuse),
 	/// Ask to be told when a frame is shown.
 	AskFrame,
 	/// Close the window, and exit.
 	Exit,
+}
+
+/// What a client may say to harm whoever serves it.
+#[derive(Debug, Clone, Copy)]
+pub enum Misuse {
+	/// Open a popup from itself.
+	OwnParent,
+	/// Make a pool of shared memory no size.
+	EmptyPool,
+	/// Damage a rectangle less than empty.
+	NegativeDamage,
+	/// Make pools of shared memory without end.
+	ManyPools,
 }
 
 /// What the client hears.
@@ -106,6 +147,7 @@ pub enum Heard {
 		menu: bool,
 		position: IVec2,
 	},
+	PointerLeft,
 	/// A button was pressed.
 	Pressed(u32),
 	/// A frame was shown.
@@ -150,7 +192,11 @@ struct ClientState {
 	queue: QueueHandle<Self>,
 	color: [u8; 4],
 	window: Drawn,
+	toplevel: XdgToplevel,
 	menu: Option<(Drawn, XdgPopup, [u8; 4])>,
+	/// Whether the menu stays open once it is told it is over.
+	keeps_menu: bool,
+	parts: Vec<(Drawn, WlSubsurface)>,
 	/// The size last told of, before it is acknowledged.
 	told: (UVec2, bool),
 	told_menu: (IVec2, UVec2),
@@ -160,6 +206,7 @@ struct ClientState {
 
 struct Globals {
 	compositor: WlCompositor,
+	subcompositor: WlSubcompositor,
 	shm: WlShm,
 	shell: XdgWmBase,
 	seat: WlSeat,
@@ -168,7 +215,8 @@ struct Globals {
 /// A surface with the one buffer it draws in.
 struct Drawn {
 	surface: WlSurface,
-	shell_surface: XdgSurface,
+	/// What makes it a window or a menu, `None` for a part of one.
+	shell_surface: Option<XdgSurface>,
 	size: UVec2,
 	buffer: Option<(File, WlBuffer)>,
 	/// Whether the server may be reading the buffer.
@@ -177,11 +225,28 @@ struct Drawn {
 
 impl Drawn {
 	fn new(globals: &Globals, queue: &QueueHandle<ClientState>) -> Self {
-		let surface = globals.compositor.create_surface(queue, ());
-		let shell_surface = globals.shell.get_xdg_surface(&surface, queue, ());
+		let mut drawn = Self::part(globals, queue);
+		drawn.shell(globals, queue);
+		drawn
+	}
+
+	/// Makes it what a window or a menu is made of.
+	fn shell(
+		&mut self,
+		globals: &Globals,
+		queue: &QueueHandle<ClientState>,
+	) -> &XdgSurface {
+		self.shell_surface.insert(globals.shell.get_xdg_surface(
+			&self.surface,
+			queue,
+			(),
+		))
+	}
+
+	fn part(globals: &Globals, queue: &QueueHandle<ClientState>) -> Self {
 		Self {
-			surface,
-			shell_surface,
+			surface: globals.compositor.create_surface(queue, ()),
+			shell_surface: None,
 			size: UVec2::ZERO,
 			buffer: None,
 			is_lent: false,
@@ -200,22 +265,7 @@ impl Drawn {
 			[blue, green, red, alpha].repeat((size.x * size.y) as usize);
 		if self.size != size || self.buffer.is_none() {
 			self.size = size;
-			let path =
-				std::env::temp_dir().join(format!("beet_shm_{}", Tid::now()));
-			let file = File::options()
-				.read(true)
-				.write(true)
-				.create_new(true)
-				.open(&path)
-				.unwrap();
-			std::fs::remove_file(path).unwrap();
-			file.set_len(bytes.len() as u64).unwrap();
-			let pool = globals.shm.create_pool(
-				file.as_fd(),
-				bytes.len() as i32,
-				queue,
-				(),
-			);
+			let (file, pool) = globals.pool(queue, bytes.len());
 			let buffer = pool.create_buffer(
 				0,
 				size.x as i32,
@@ -225,6 +275,10 @@ impl Drawn {
 				queue,
 				(),
 			);
+			pool.destroy();
+			if let Some((_, old)) = self.buffer.take() {
+				old.destroy();
+			}
 			self.buffer = Some((file, buffer));
 			self.is_lent = false;
 		}
@@ -233,16 +287,83 @@ impl Drawn {
 	}
 
 	fn commit(&mut self) {
+		self.commit_changed(URect::from_corners(UVec2::ZERO, self.size));
+	}
+
+	/// Commits the buffer, saying that `changed` alone did.
+	fn commit_changed(&mut self, changed: URect) {
 		let (_, buffer) = self.buffer.as_ref().unwrap();
 		self.surface.attach(Some(buffer), 0, 0);
-		self.surface.damage_buffer(
-			0,
-			0,
-			self.size.x as i32,
-			self.size.y as i32,
-		);
+		let [min, size] =
+			[changed.min, changed.size()].map(|corner| corner.as_ivec2());
+		self.surface.damage_buffer(min.x, min.y, size.x, size.y);
 		self.surface.commit();
 		self.is_lent = true;
+	}
+
+	/// Shows nothing, its buffer forgotten.
+	fn hide(&mut self) {
+		self.surface.attach(None, 0, 0);
+		self.surface.commit();
+		if let Some((_, buffer)) = self.buffer.take() {
+			buffer.destroy();
+		}
+	}
+}
+
+impl Globals {
+	/// A pool of `len` bytes, and the file it shares.
+	fn pool(
+		&self,
+		queue: &QueueHandle<ClientState>,
+		len: usize,
+	) -> (File, WlShmPool) {
+		let path =
+			std::env::temp_dir().join(format!("beet_shm_{}", Tid::now()));
+		let file = File::options()
+			.read(true)
+			.write(true)
+			.create_new(true)
+			.open(&path)
+			.unwrap();
+		std::fs::remove_file(path).unwrap();
+		file.set_len(len as u64).unwrap();
+		let pool = self.shm.create_pool(file.as_fd(), len as i32, queue, ());
+		(file, pool)
+	}
+
+	/// What puts a menu of `size` beneath a rectangle of its window.
+	fn positioner(
+		&self,
+		queue: &QueueHandle<ClientState>,
+		under: URect,
+		size: UVec2,
+	) -> XdgPositioner {
+		let positioner = self.shell.create_positioner(queue, ());
+		positioner.set_size(size.x as i32, size.y as i32);
+		let [min, size] = [under.min, under.size()].map(|size| size.as_ivec2());
+		positioner.set_anchor_rect(min.x, min.y, size.x, size.y);
+		positioner.set_anchor(Anchor::BottomLeft);
+		positioner.set_gravity(Gravity::BottomRight);
+		positioner.set_constraint_adjustment(
+			ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY,
+		);
+		positioner.set_reactive();
+		positioner
+	}
+
+	/// Makes `window` one called `title`.
+	fn toplevel(
+		&self,
+		queue: &QueueHandle<ClientState>,
+		window: &mut Drawn,
+		title: &str,
+	) -> XdgToplevel {
+		let toplevel = window.shell(self, queue).get_toplevel(queue, ());
+		toplevel.set_title(title.into());
+		toplevel.set_app_id("test.client".into());
+		window.surface.commit();
+		toplevel
 	}
 }
 
@@ -262,24 +383,25 @@ impl ClientState {
 		let queue = events.handle();
 		let globals = Globals {
 			compositor: globals.bind(&queue, 4..=6, ()).unwrap(),
+			subcompositor: globals.bind(&queue, 1..=1, ()).unwrap(),
 			shm: globals.bind(&queue, 1..=1, ()).unwrap(),
 			shell: globals.bind(&queue, 1..=6, ()).unwrap(),
 			seat: globals.bind(&queue, 1..=5, ()).unwrap(),
 		};
 		globals.seat.get_keyboard(&queue, ());
 		globals.seat.get_pointer(&queue, ());
-		let window = Drawn::new(&globals, &queue);
-		let toplevel = window.shell_surface.get_toplevel(&queue, ());
-		toplevel.set_title(title.into());
-		toplevel.set_app_id("test.client".into());
-		window.surface.commit();
+		let mut window = Drawn::part(&globals, &queue);
+		let toplevel = globals.toplevel(&queue, &mut window, title);
 		let mut client = Self {
 			globals,
 			hears,
 			queue,
 			color,
 			window,
+			toplevel,
 			menu: None,
+			keeps_menu: false,
+			parts: default(),
 			told: default(),
 			told_menu: default(),
 			pointer_on_menu: false,
@@ -287,18 +409,24 @@ impl ClientState {
 		// a roundtrip answers every event ahead of it, and one hanging is the
 		// server's fault, which the test sees as hearing nothing
 		loop {
-			match ordered.recv_timeout(Duration::from_millis(2)) {
+			let is_ordered = match ordered
+				.recv_timeout(Duration::from_millis(2))
+			{
 				Ok(Order::Exit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
 					return;
 				}
 				Ok(order) => {
 					client.obey(order, &mut events);
-					client.hears.send(Heard::Done).ok();
+					true
 				}
-				Err(mpsc::RecvTimeoutError::Timeout) => {}
-			}
+				Err(mpsc::RecvTimeoutError::Timeout) => false,
+			};
 			if events.roundtrip(&mut client).is_err() {
 				return;
+			}
+			// once the server has it
+			if is_ordered {
+				client.hear(Heard::Done);
 			}
 		}
 	}
@@ -317,18 +445,16 @@ impl ClientState {
 				let size = self.window.size;
 				self.window.write(&self.globals, &self.queue, size, color);
 			}
+			Order::Touch(changed) => {
+				self.await_buffer(events);
+				self.window.commit_changed(changed);
+			}
 			Order::OpenMenu { under, size, color } => {
 				let positioner =
-					self.globals.shell.create_positioner(&self.queue, ());
-				positioner.set_size(size.x as i32, size.y as i32);
-				let [min, size] =
-					[under.min, under.size()].map(UVec2::as_ivec2);
-				positioner.set_anchor_rect(min.x, min.y, size.x, size.y);
-				positioner.set_anchor(Anchor::BottomLeft);
-				positioner.set_gravity(Gravity::BottomRight);
+					self.globals.positioner(&self.queue, under, size);
 				let menu = Drawn::new(&self.globals, &self.queue);
-				let popup = menu.shell_surface.get_popup(
-					Some(&self.window.shell_surface),
+				let popup = menu.shell_surface.as_ref().unwrap().get_popup(
+					self.window.shell_surface.as_ref(),
 					&positioner,
 					&self.queue,
 					(),
@@ -337,11 +463,92 @@ impl ClientState {
 				menu.surface.commit();
 				self.menu = Some((menu, popup, color));
 			}
+			Order::MoveMenu { under, size } => {
+				let positioner =
+					self.globals.positioner(&self.queue, under, size);
+				let (_, popup, _) = self.menu.as_ref().unwrap();
+				popup.reposition(&positioner, 1);
+			}
+			Order::KeepMenu => self.keeps_menu = true,
+			Order::Hide => self.window.hide(),
+			Order::Show => self.window.surface.commit(),
+			Order::Reopen => {
+				self.toplevel.destroy();
+				if let Some(shell_surface) = self.window.shell_surface.take() {
+					shell_surface.destroy();
+				}
+				self.window.hide();
+				self.toplevel = self.globals.toplevel(
+					&self.queue,
+					&mut self.window,
+					"reopened",
+				);
+			}
+			Order::AddPart {
+				position,
+				size,
+				color,
+			} => {
+				let mut part = Drawn::part(&self.globals, &self.queue);
+				let subsurface = self.globals.subcompositor.get_subsurface(
+					&part.surface,
+					&self.window.surface,
+					&self.queue,
+					(),
+				);
+				subsurface.set_position(position.x, position.y);
+				subsurface.set_desync();
+				part.write(&self.globals, &self.queue, size, color);
+				part.commit();
+				self.window.surface.commit();
+				self.parts.push((part, subsurface));
+			}
+			Order::DropPart => {
+				let (part, subsurface) = self.parts.pop().unwrap();
+				subsurface.destroy();
+				part.surface.destroy();
+			}
+			Order::Misuse(misuse) => self.misuse(misuse),
 			Order::AskFrame => {
 				self.window.surface.frame(&self.queue, ());
 				self.window.surface.commit();
 			}
 			Order::Exit => {}
+		}
+	}
+
+	fn misuse(&mut self, misuse: Misuse) {
+		match misuse {
+			Misuse::OwnParent => {
+				let size = UVec2::splat(10);
+				let positioner = self.globals.positioner(
+					&self.queue,
+					URect::from_corners(UVec2::ZERO, size),
+					size,
+				);
+				let popup = Drawn::new(&self.globals, &self.queue);
+				let shell_surface = popup.shell_surface.as_ref().unwrap();
+				shell_surface.get_popup(
+					Some(shell_surface),
+					&positioner,
+					&self.queue,
+					(),
+				);
+				popup.surface.commit();
+			}
+			Misuse::EmptyPool => {
+				let (_file, pool) = self.globals.pool(&self.queue, 4);
+				pool.resize(0);
+			}
+			Misuse::NegativeDamage => {
+				self.window.surface.damage_buffer(0, 0, -1, -1);
+				self.window.surface.commit();
+			}
+			Misuse::ManyPools => {
+				for _ in 0..1000 {
+					self.globals.pool(&self.queue, 4);
+				}
+			}
 		}
 	}
 
@@ -374,14 +581,14 @@ impl Dispatch<XdgSurface, ()> for ClientState {
 			return;
 		};
 		shell_surface.ack_configure(serial);
-		if &client.window.shell_surface == shell_surface {
+		if client.window.shell_surface.as_ref() == Some(shell_surface) {
 			let (told, is_active) = client.told;
 			let size = if told == UVec2::ZERO {
 				Self::SIZE
 			} else {
 				told
 			};
-			if client.window.size != size {
+			if client.window.size != size || client.window.buffer.is_none() {
 				client
 					.window
 					.write(&client.globals, queue, size, client.color);
@@ -450,9 +657,11 @@ impl Dispatch<XdgPopup, ()> for ClientState {
 					(IVec2::new(x, y), UVec2::new(width as u32, height as u32));
 			}
 			xdg_popup::Event::PopupDone => {
-				if let Some((menu, popup, _)) = client.menu.take() {
+				if !client.keeps_menu
+					&& let Some((menu, popup, _)) = client.menu.take()
+				{
 					popup.destroy();
-					menu.shell_surface.destroy();
+					menu.shell_surface.unwrap().destroy();
 					menu.surface.destroy();
 				}
 				client.hear(Heard::MenuDone);
@@ -573,6 +782,7 @@ impl Dispatch<WlPointer, ()> for ClientState {
 				state: WEnum::Value(wl_pointer::ButtonState::Pressed),
 				..
 			} => client.hear(Heard::Pressed(button)),
+			wl_pointer::Event::Leave { .. } => client.hear(Heard::PointerLeft),
 			_ => {}
 		}
 	}
@@ -591,6 +801,8 @@ impl Dispatch<WlRegistry, GlobalListContents> for ClientState {
 }
 
 delegate_noop!(ClientState: ignore WlCompositor);
+delegate_noop!(ClientState: ignore WlSubcompositor);
+delegate_noop!(ClientState: ignore WlSubsurface);
 delegate_noop!(ClientState: ignore WlShm);
 delegate_noop!(ClientState: ignore WlShmPool);
 delegate_noop!(ClientState: ignore WlSurface);
