@@ -136,6 +136,29 @@ pub async fn TestArchPackage(
 		.await
 }
 
+/// Proves a page on a disposable Arch guest's own screen, shown by a virtual
+/// gpu that is a program on this machine: refused, worked by keyboard and
+/// pointer, left for another terminal and returned to, ended and run again.
+/// What each case showed is kept as a picture under `out/arch/logs`.
+#[action(exchange)]
+#[derive(Default, Component, Reflect)]
+#[reflect(Component)]
+pub async fn TestArchScreen(
+	/// A beet-linux built on this machine with the `gpu_screen` feature, ie
+	/// `target/release/beet-linux`.
+	#[param]
+	beet: String,
+	/// Print the command and its pinned environment without running it.
+	#[param]
+	dry_run: bool,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	ArchPackage::run(&cx.caller, "screen", [beet.into()])
+		.await?
+		.dispatch(dry_run)
+		.await
+}
+
 #[cfg(test)]
 mod test {
 	use super::*;
