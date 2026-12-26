@@ -50,8 +50,9 @@ impl ImagePackage {
 	/// Lays the package and its runtime out, clearing what an earlier build
 	/// laid out: the package's own files, as a compile lists them, with the
 	/// runtimes its pages run in a browser, and the one runtime it declares
-	/// for the board's platform, built against the image's sysroot. A package that does not compile from its own files
-	/// alone is refused, since the image holds no other.
+	/// for the board's platform, built against the image's sysroot. A package
+	/// that does not compile from its own files alone is refused, since the
+	/// image holds no other.
 	pub async fn lay_out(&self, world: &AsyncWorld) -> Result<String> {
 		let parsers =
 			world.with(|world: &mut World| DocParsers::of(world)).await;
