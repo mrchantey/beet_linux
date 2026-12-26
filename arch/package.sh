@@ -6,12 +6,14 @@
 #   arch/package.sh build <package>             build it into out/arch/packages
 #   arch/package.sh test <package> [<beet>]     prove the two newest packages built in a clean guest,
 #                                               or two made from a local beet standing for two nights
+#   arch/package.sh screen <package> <beet-linux>
+#                                               prove a page on the guest's own screen, by its gpu
 #
 # exit 2: a missing pin or unknown package, 3: an input failed its pin
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$repo/out/arch
-verb=${1:?usage: arch/package.sh pin|build|test <package> ..}
+verb=${1:?usage: arch/package.sh pin|build|test|screen <package> ..}
 package=${2:?expected a package, ie beet-bin}
 shift 2
 
@@ -21,13 +23,15 @@ done
 [ -f "$repo/arch/$package/PKGBUILD" ] || { echo "refused: unknown package $package" >&2; exit 2; }
 mkdir -p "$out"
 
-# tagged by the hash of its definition and pins
+# the container's stage, tagged by the hash of its definition and pins
+stage=tools
+[ "$verb" != screen ] || stage=screen
 context=$repo/arch/container
-image=localhost/beet-linux-arch:$(
+image=localhost/beet-linux-arch-$stage:$(
 	{ find "$context" -type f -print0 | sort -z | xargs -0 cat; printf '%s\n' "$ARCH_BASE" "$ARCH_DAY"; } | sha256sum | cut -c1-12
 )
 podman image exists "$image" || podman build --build-arg "ARCH_BASE=$ARCH_BASE" --build-arg "ARCH_DAY=$ARCH_DAY" \
-	-t "$image" -f "$context/Containerfile" "$context"
+	--target "$stage" -t "$image" -f "$context/Containerfile" "$context"
 
 # in_container [podman options] -- <command..>: the packages read only at /arch, what is built at /out
 in_container() {
@@ -36,6 +40,10 @@ in_container() {
 	shift
 	podman run --rm "${options[@]}" -v "$repo/arch:/arch:ro" -v "$out:/out" "$image" "$@"
 }
+
+# what this machine has that an emulator is faster by
+devices=()
+[ ! -w /dev/kvm ] || devices=(--device /dev/kvm --group-add keep-groups)
 
 case $verb in
 pin)
@@ -85,9 +93,13 @@ test)
 		rm -rf "$out/$fault"
 	done
 
-	kvm=()
-	[ -w /dev/kvm ] && kvm=(--device /dev/kvm --group-add keep-groups)
-	in_container "${kvm[@]}" -- python3 /arch/guest.py "/out/$packages/${built[0]}" "/out/$packages/${built[1]}" /out/logs
+	in_container "${devices[@]}" -- python3 /arch/guest.py "/out/$packages/${built[0]}" "/out/$packages/${built[1]}" /out/logs
+	;;
+screen)
+	beet=$(realpath "${1:?expected a beet-linux with the gpu_screen feature, ie target/release/beet-linux}")
+	[ ! -w /dev/udmabuf ] || devices+=(--device /dev/udmabuf)
+	in_container "${devices[@]}" --network none -v "$beet:/beet-linux:ro" -v "$repo/images/packages/screen:/page:ro" -- \
+		python3 -B /arch/screen.py /beet-linux /page /out/logs
 	;;
 *)
 	echo "refused: unknown verb $verb" >&2
