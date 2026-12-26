@@ -196,7 +196,7 @@ impl BoardManifest {
 			"board      {}\nplatform   {} ({})\nboot       {:?}\nram        {} MiB\nconsole    {}\ndata       {}\nuserspace  {}, {}\nwrites     {}\n\nsources\n",
 			board.name,
 			board.platform,
-			board.platform.triple(),
+			board.platform.triple().unwrap_or("no target triple"),
 			boot,
 			board.ram_mib,
 			board.console,
@@ -368,6 +368,7 @@ pub(super) mod test {
 		let virt = manifest(BootMethod::QemuDirect).unwrap().render();
 		let rpi3 = manifest(BootMethod::RpiNetboot).unwrap().render();
 		virt.clone()
+			.xpect_contains("linux-arm64 (aarch64-unknown-linux-gnu)")
 			.xpect_contains("Userspace")
 			.xpect_contains("images/rootfs.ext4")
 			.xnot()
