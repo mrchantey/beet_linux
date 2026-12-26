@@ -97,6 +97,6 @@ A board with rules of its own adds an audit beside its image, ie `boards/rpi3/au
 
 A boot exits 0 on `BEET_READY` and a clean power off, and each way it fails has a code of its own, listed in `vm.py`.
 
-A guest has the devices its image's fragments ask for and no network. `--step`, one per action, drives it over QEMU's control channel once it is ready: a screenshot, one pixel's color, a line typed on its console, a key, a pointer move, or a wait for a line of its console. `vm.py` lists them. The `virt` board's `beet-drive.service` prints what the guest's kernel makes of each, which `virt/test` reads.
+A guest has the devices its image's fragments ask for and no network. `--step`, one per action, drives it over QEMU's control channel once it is ready: a screenshot, a color shown or gone, a line typed on its console, a key, a pointer move, or a wait for a line of its console. `vm.py` lists them. The `virt` board's `beet-drive.service` prints what the guest's kernel makes of each, which `virt/test` reads.
 
 A board boots on the QEMU machine nearest it, `virt` its own and `rpi3` the emulated `raspi3b`, whose Ethernet QEMU does not emulate. Each boot writes its full serial log to `out/vm/`. A root disk boots from a throwaway qcow2 overlay and `/data` from a blank disk, so the built images are never written.
