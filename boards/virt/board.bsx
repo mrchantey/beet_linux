@@ -17,5 +17,7 @@ file; the entry slots its verbs beneath it.
 	<Image name="screen" fragments=["screen"] package="images/packages/base"/>
 	<!-- the same with a runtime linking a library of the image's own -->
 	<Image name="tls" fragments=["tls"] package="images/packages/tls"/>
+	<!-- a page of its own runtime's in a browser, and nothing else on the screen -->
+	<Image name="kiosk" fragments=["screen", "kiosk"] package="images/packages/kiosk"/>
 	<slot/>
 </Board>

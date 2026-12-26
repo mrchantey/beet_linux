@@ -1,0 +1,16 @@
+<main>
+	<h1>Beet kiosk</h1>
+	<p>pressed {$record:count=0} times</p>
+	<button autofocus {IslandControl{
+		action:"/xrpc/org.beet.records.changeRecord?collection=com.example.kiosk.presses&rkey=self",
+		method:"Post",
+		ops:"[{\"verb\":\"increment\",\"field\":\"count\",\"by\":1}]",
+		trigger:"click",
+		target:"beet-island[name=presses]",
+		optional_target:true,
+		swap:"None",
+	}} bx:event:click="{
+		await target.with_field('count', count => count + 1);
+		await target.with_field('shade', shade => shade === 'dawn' ? 'dusk' : 'dawn');
+	}">Press</button>
+</main>
