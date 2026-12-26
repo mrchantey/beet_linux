@@ -1,6 +1,7 @@
 <!-- one control, reached by a key with nothing else on the device to focus: its press is counted
-     here, by the page's own script, and kept by the runtime, by the post beneath -->
-<main>
+     here, by the page's own script, and kept by the runtime, by the post beneath. The page wears the
+     color its last press left -->
+<main class=$record:shade="dusk">
 	<h1>Beet kiosk</h1>
 	<p>pressed {$record:count=0} times</p>
 	<button id="press" autofocus bx:event:click="{
