@@ -12,7 +12,7 @@ impl Plugin for LinuxPlugin {
 		app.register_type::<Board>()
 			.register_type::<Userspace>()
 			.register_type::<Image>()
-			.register_type::<Fragment>()
+			.register_type::<ImageFragment>()
 			.register_type::<GuestDevice>()
 			.register_type::<ImageSource>()
 			.register_type::<BuildContainer>()

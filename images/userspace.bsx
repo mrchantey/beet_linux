@@ -20,8 +20,8 @@ under `fragments/`. The entry slots each board beneath it.
 		digest="sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d"
 		snapshot="20261215T000000Z"/>
 	<!-- a display with a console over it, a keyboard and a pointer -->
-	<Fragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
+	<ImageFragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
 	<!-- the library a runtime with Beet's `native-tls` links -->
-	<Fragment name="tls"/>
+	<ImageFragment name="tls"/>
 	<slot/>
 </Userspace>

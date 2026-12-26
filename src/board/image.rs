@@ -1,7 +1,7 @@
 use beet::prelude::*;
 
 /// What a board boots, built whole: its kernel, the shared [`Userspace`], a
-/// Beet runtime and the package it runs, with each [`Fragment`] it names
+/// Beet runtime and the package it runs, with each [`ImageFragment`] it names
 /// added. Authored beneath its [`Board`], each image has a build directory
 /// and a marker of its own. The one named [`BASE`](Self::BASE) is what every
 /// verb takes where none is named.
@@ -71,10 +71,10 @@ impl Image {
 	/// The fragments it names, in order, among `declared`.
 	pub(super) fn resolve(
 		&self,
-		declared: &[Fragment],
-	) -> Result<Vec<Fragment>> {
+		declared: &[ImageFragment],
+	) -> Result<Vec<ImageFragment>> {
 		check_folder(&self.name)?;
-		let mut resolved = Vec::<Fragment>::new();
+		let mut resolved = Vec::<ImageFragment>::new();
 		for name in &self.fragments {
 			check_folder(name)?;
 			if resolved.iter().any(|fragment| &fragment.name == name) {
@@ -104,11 +104,11 @@ impl Image {
 /// others, which the image's audit holds it to.
 ///
 /// ```bsx
-/// <Fragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
+/// <ImageFragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
 /// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
-pub struct Fragment {
+pub struct ImageFragment {
 	/// The fragment's name, its folder under `images/fragments/`.
 	pub name: SmolStr,
 	/// The devices it drives, which a guest its image is tested in is given.
@@ -116,7 +116,7 @@ pub struct Fragment {
 	pub devices: Vec<GuestDevice>,
 }
 
-impl Fragment {
+impl ImageFragment {
 	/// The fragment `name`, asking a guest for no device.
 	pub fn new(name: impl Into<SmolStr>) -> Self {
 		Self {
@@ -126,7 +126,7 @@ impl Fragment {
 	}
 }
 
-/// A device a guest has only where a [`Fragment`] asks for it.
+/// A device a guest has only where an [`ImageFragment`] asks for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Reflect)]
 pub enum GuestDevice {
 	/// A display, which a test reads as a screenshot.
@@ -167,11 +167,15 @@ mod test {
 
 	#[beet::test]
 	fn refuses_a_fragment_it_cannot_resolve() {
-		let declared = [Fragment::new("screen"), Fragment::new("sound")];
+		let declared =
+			[ImageFragment::new("screen"), ImageFragment::new("sound")];
 		image(&["sound", "screen"])
 			.resolve(&declared)
 			.unwrap()
-			.xpect_eq(vec![Fragment::new("sound"), Fragment::new("screen")]);
+			.xpect_eq(vec![
+				ImageFragment::new("sound"),
+				ImageFragment::new("screen"),
+			]);
 		for (names, refusal) in [
 			(&["camera"][..], "which nothing declares"),
 			(&["screen", "screen"], "names `screen` twice"),
@@ -184,7 +188,10 @@ mod test {
 				.xpect_contains(refusal);
 		}
 		image(&["screen"])
-			.resolve(&[Fragment::new("screen"), Fragment::new("screen")])
+			.resolve(&[
+				ImageFragment::new("screen"),
+				ImageFragment::new("screen"),
+			])
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("declared several times");

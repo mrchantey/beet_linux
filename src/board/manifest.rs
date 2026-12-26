@@ -10,7 +10,7 @@ pub struct BoardManifest {
 	userspace: Userspace,
 	/// The image built, and each fragment it adds, in the order it names them.
 	image: Image,
-	fragments: Vec<Fragment>,
+	fragments: Vec<ImageFragment>,
 	/// The container the image builds in, if declared.
 	container: Option<BuildContainer>,
 	/// The board's own inputs and the shared userspace's, sorted by role.
@@ -93,7 +93,7 @@ impl BoardManifest {
 	pub fn with_image(
 		mut self,
 		image: Image,
-		declared: &[Fragment],
+		declared: &[ImageFragment],
 	) -> Result<Self> {
 		self.fragments = image.resolve(declared)?;
 		self.image = image;
@@ -115,7 +115,7 @@ impl BoardManifest {
 				Query<&ImageSource>,
 				Query<&BuildContainer>,
 				Query<&Image>,
-				Query<&Fragment>,
+				Query<&ImageFragment>,
 			), _>(
 				move |entity,
 				      (
@@ -654,7 +654,7 @@ pub(super) mod test {
 
 	#[beet::test]
 	fn an_image_carries_its_fragments() {
-		let screen = Fragment {
+		let screen = ImageFragment {
 			name: "screen".into(),
 			devices: vec![GuestDevice::Keyboard, GuestDevice::Screen],
 		};
@@ -665,7 +665,7 @@ pub(super) mod test {
 		};
 		let manifest = virt(pinned_sources())
 			.unwrap()
-			.with_image(image, &[screen, Fragment::new("sound")])
+			.with_image(image, &[screen, ImageFragment::new("sound")])
 			.unwrap();
 		let env = manifest.image_env().unwrap();
 		env_value(&env, "BEET_IMAGE").xpect_eq("wall");

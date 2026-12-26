@@ -35,7 +35,7 @@ pub struct Board {
 }
 
 /// The userspace every board beneath shares, its [`ImageSource`] children
-/// the build system's inputs and its [`Fragment`] children what an image may
+/// the build system's inputs and its [`ImageFragment`] children what an image may
 /// add.
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]

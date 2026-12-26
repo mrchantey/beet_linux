@@ -8,7 +8,7 @@ An image is declared beside its board and a fragment beside the shared userspace
 <!-- boards/virt/board.bsx -->
 <Image name="screen" fragments=["screen"] package="images/base"/>
 <!-- images/userspace.bsx -->
-<Fragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
+<ImageFragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
 ```
 
 Every layer is a folder with the same parts, each optional:
