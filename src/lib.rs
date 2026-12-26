@@ -13,6 +13,8 @@ mod raspberry_pi;
 mod rockchip;
 mod samsung;
 mod usb;
+#[cfg(all(feature = "wayland", target_os = "linux"))]
+mod wayland;
 
 /// Exports the most commonly used items.
 pub mod prelude {
@@ -25,4 +27,6 @@ pub mod prelude {
 	pub use crate::rockchip::*;
 	pub use crate::samsung::*;
 	pub use crate::usb::*;
+	#[cfg(all(feature = "wayland", target_os = "linux"))]
+	pub use crate::wayland::*;
 }

@@ -1,0 +1,598 @@
+//! [`TestClient`], a Wayland client told what to do by a test and telling it
+//! what it hears, on a thread of its own as another process would be.
+use beet::exports::async_channel;
+use beet::exports::bevy::math::IVec2;
+use beet::exports::bevy::math::URect;
+use beet::exports::bevy::math::UVec2;
+use beet::prelude::*;
+use std::fs::File;
+use std::os::fd::AsFd;
+use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
+use std::sync::mpsc;
+use wayland_client::Connection;
+use wayland_client::Dispatch;
+use wayland_client::EventQueue;
+use wayland_client::QueueHandle;
+use wayland_client::WEnum;
+use wayland_client::delegate_noop;
+use wayland_client::globals::GlobalList;
+use wayland_client::globals::GlobalListContents;
+use wayland_client::globals::registry_queue_init;
+use wayland_client::protocol::wl_buffer;
+use wayland_client::protocol::wl_buffer::WlBuffer;
+use wayland_client::protocol::wl_callback;
+use wayland_client::protocol::wl_callback::WlCallback;
+use wayland_client::protocol::wl_compositor::WlCompositor;
+use wayland_client::protocol::wl_keyboard;
+use wayland_client::protocol::wl_keyboard::WlKeyboard;
+use wayland_client::protocol::wl_pointer;
+use wayland_client::protocol::wl_pointer::WlPointer;
+use wayland_client::protocol::wl_registry;
+use wayland_client::protocol::wl_registry::WlRegistry;
+use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::protocol::wl_shm;
+use wayland_client::protocol::wl_shm::WlShm;
+use wayland_client::protocol::wl_shm_pool::WlShmPool;
+use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_protocols::xdg::shell::client::xdg_popup;
+use wayland_protocols::xdg::shell::client::xdg_popup::XdgPopup;
+use wayland_protocols::xdg::shell::client::xdg_positioner::Anchor;
+use wayland_protocols::xdg::shell::client::xdg_positioner::Gravity;
+use wayland_protocols::xdg::shell::client::xdg_positioner::XdgPositioner;
+use wayland_protocols::xdg::shell::client::xdg_surface;
+use wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface;
+use wayland_protocols::xdg::shell::client::xdg_toplevel;
+use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
+use wayland_protocols::xdg::shell::client::xdg_wm_base;
+use wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
+
+/// A client's end held by the test. Dropping it is the client crashing.
+pub struct TestClient {
+	orders: mpsc::Sender<Order>,
+	heard: mpsc::Receiver<Heard>,
+}
+
+/// What a test tells the client to do.
+#[derive(Debug)]
+pub enum Order {
+	/// Fill the window with a color, rgba, and commit it, in the one buffer
+	/// it has once that is given back.
+	Fill([u8; 4]),
+	/// Write a color over the window's buffer once it is given back, and
+	/// commit nothing.
+	Scribble([u8; 4]),
+	/// Open a menu beneath a rectangle of the window, filled with a color.
+	OpenMenu {
+		under: URect,
+		size: UVec2,
+		color: [u8; 4],
+	},
+	/// Ask to be told when a frame is shown.
+	AskFrame,
+	/// Close the window, and exit.
+	Exit,
+}
+
+/// What the client hears.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Heard {
+	/// The window was told its size and whether it is active, and drew it.
+	Configured {
+		size: UVec2,
+		is_active: bool,
+	},
+	/// The menu was told where it is, and drew it.
+	MenuPlaced {
+		position: IVec2,
+		size: UVec2,
+	},
+	/// The menu was told it is over.
+	MenuDone,
+	/// The window was asked to close.
+	AskedToClose,
+	/// The keyboard came to it, to its menu where `menu`, or left.
+	KeyboardEntered {
+		menu: bool,
+	},
+	KeyboardLeft,
+	/// A key was pressed or released, by its kernel code.
+	Key {
+		code: u32,
+		is_pressed: bool,
+	},
+	/// The pointer moved, over the menu where `menu`.
+	Pointed {
+		menu: bool,
+		position: IVec2,
+	},
+	/// A button was pressed.
+	Pressed(u32),
+	/// A frame was shown.
+	FrameShown,
+	/// An order was carried out.
+	Done,
+}
+
+impl TestClient {
+	/// A client called `title` on the socket at `path`, its window filled
+	/// with `color` at each size it is told.
+	///
+	/// The receiver closes as the client exits.
+	pub fn connect(
+		path: PathBuf,
+		title: &str,
+		color: [u8; 4],
+	) -> (Self, async_channel::Receiver<()>) {
+		let (exiting, exited) = async_channel::bounded(1);
+		let (orders, ordered) = mpsc::channel();
+		let (hears, heard) = mpsc::channel();
+		let title = title.to_string();
+		std::thread::spawn(move || {
+			let stream = std::os::unix::net::UnixStream::connect(path).unwrap();
+			let connection = Connection::from_socket(stream).unwrap();
+			ClientState::run(&connection, &title, color, ordered, hears);
+			drop(exiting);
+		});
+		(Self { orders, heard }, exited)
+	}
+
+	/// Tells the client to do `order`, answered [`Heard::Done`].
+	pub fn order(&self, order: Order) { self.orders.send(order).unwrap(); }
+
+	/// The next thing the client heard, if any yet.
+	pub fn next_heard(&self) -> Option<Heard> { self.heard.try_recv().ok() }
+}
+
+struct ClientState {
+	globals: Globals,
+	hears: mpsc::Sender<Heard>,
+	queue: QueueHandle<Self>,
+	color: [u8; 4],
+	window: Drawn,
+	menu: Option<(Drawn, XdgPopup, [u8; 4])>,
+	/// The size last told of, before it is acknowledged.
+	told: (UVec2, bool),
+	told_menu: (IVec2, UVec2),
+	/// Whether the keyboard and the pointer are on the menu.
+	pointer_on_menu: bool,
+}
+
+struct Globals {
+	compositor: WlCompositor,
+	shm: WlShm,
+	shell: XdgWmBase,
+	seat: WlSeat,
+}
+
+/// A surface with the one buffer it draws in.
+struct Drawn {
+	surface: WlSurface,
+	shell_surface: XdgSurface,
+	size: UVec2,
+	buffer: Option<(File, WlBuffer)>,
+	/// Whether the server may be reading the buffer.
+	is_lent: bool,
+}
+
+impl Drawn {
+	fn new(globals: &Globals, queue: &QueueHandle<ClientState>) -> Self {
+		let surface = globals.compositor.create_surface(queue, ());
+		let shell_surface = globals.shell.get_xdg_surface(&surface, queue, ());
+		Self {
+			surface,
+			shell_surface,
+			size: UVec2::ZERO,
+			buffer: None,
+			is_lent: false,
+		}
+	}
+
+	/// Writes `color` over the buffer, a new one where the size changed.
+	fn write(
+		&mut self,
+		globals: &Globals,
+		queue: &QueueHandle<ClientState>,
+		size: UVec2,
+		[red, green, blue, alpha]: [u8; 4],
+	) {
+		let bytes =
+			[blue, green, red, alpha].repeat((size.x * size.y) as usize);
+		if self.size != size || self.buffer.is_none() {
+			self.size = size;
+			let path =
+				std::env::temp_dir().join(format!("beet_shm_{}", Tid::now()));
+			let file = File::options()
+				.read(true)
+				.write(true)
+				.create_new(true)
+				.open(&path)
+				.unwrap();
+			std::fs::remove_file(path).unwrap();
+			file.set_len(bytes.len() as u64).unwrap();
+			let pool = globals.shm.create_pool(
+				file.as_fd(),
+				bytes.len() as i32,
+				queue,
+				(),
+			);
+			let buffer = pool.create_buffer(
+				0,
+				size.x as i32,
+				size.y as i32,
+				size.x as i32 * 4,
+				wl_shm::Format::Argb8888,
+				queue,
+				(),
+			);
+			self.buffer = Some((file, buffer));
+			self.is_lent = false;
+		}
+		let (file, _) = self.buffer.as_ref().unwrap();
+		file.write_all_at(&bytes, 0).unwrap();
+	}
+
+	fn commit(&mut self) {
+		let (_, buffer) = self.buffer.as_ref().unwrap();
+		self.surface.attach(Some(buffer), 0, 0);
+		self.surface.damage_buffer(
+			0,
+			0,
+			self.size.x as i32,
+			self.size.y as i32,
+		);
+		self.surface.commit();
+		self.is_lent = true;
+	}
+}
+
+impl ClientState {
+	/// The size of a window told to choose its own.
+	const SIZE: UVec2 = UVec2::new(30, 20);
+
+	fn run(
+		connection: &Connection,
+		title: &str,
+		color: [u8; 4],
+		ordered: mpsc::Receiver<Order>,
+		hears: mpsc::Sender<Heard>,
+	) {
+		let (globals, mut events): (GlobalList, EventQueue<Self>) =
+			registry_queue_init(connection).unwrap();
+		let queue = events.handle();
+		let globals = Globals {
+			compositor: globals.bind(&queue, 4..=6, ()).unwrap(),
+			shm: globals.bind(&queue, 1..=1, ()).unwrap(),
+			shell: globals.bind(&queue, 1..=6, ()).unwrap(),
+			seat: globals.bind(&queue, 1..=5, ()).unwrap(),
+		};
+		globals.seat.get_keyboard(&queue, ());
+		globals.seat.get_pointer(&queue, ());
+		let window = Drawn::new(&globals, &queue);
+		let toplevel = window.shell_surface.get_toplevel(&queue, ());
+		toplevel.set_title(title.into());
+		toplevel.set_app_id("test.client".into());
+		window.surface.commit();
+		let mut client = Self {
+			globals,
+			hears,
+			queue,
+			color,
+			window,
+			menu: None,
+			told: default(),
+			told_menu: default(),
+			pointer_on_menu: false,
+		};
+		// a roundtrip answers every event ahead of it, and one hanging is the
+		// server's fault, which the test sees as hearing nothing
+		loop {
+			match ordered.recv_timeout(Duration::from_millis(2)) {
+				Ok(Order::Exit) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+					return;
+				}
+				Ok(order) => {
+					client.obey(order, &mut events);
+					client.hears.send(Heard::Done).ok();
+				}
+				Err(mpsc::RecvTimeoutError::Timeout) => {}
+			}
+			if events.roundtrip(&mut client).is_err() {
+				return;
+			}
+		}
+	}
+
+	fn obey(&mut self, order: Order, events: &mut EventQueue<Self>) {
+		match order {
+			Order::Fill(color) => {
+				self.color = color;
+				self.await_buffer(events);
+				let size = self.window.size;
+				self.window.write(&self.globals, &self.queue, size, color);
+				self.window.commit();
+			}
+			Order::Scribble(color) => {
+				self.await_buffer(events);
+				let size = self.window.size;
+				self.window.write(&self.globals, &self.queue, size, color);
+			}
+			Order::OpenMenu { under, size, color } => {
+				let positioner =
+					self.globals.shell.create_positioner(&self.queue, ());
+				positioner.set_size(size.x as i32, size.y as i32);
+				let [min, size] =
+					[under.min, under.size()].map(UVec2::as_ivec2);
+				positioner.set_anchor_rect(min.x, min.y, size.x, size.y);
+				positioner.set_anchor(Anchor::BottomLeft);
+				positioner.set_gravity(Gravity::BottomRight);
+				let menu = Drawn::new(&self.globals, &self.queue);
+				let popup = menu.shell_surface.get_popup(
+					Some(&self.window.shell_surface),
+					&positioner,
+					&self.queue,
+					(),
+				);
+				popup.grab(&self.globals.seat, 0);
+				menu.surface.commit();
+				self.menu = Some((menu, popup, color));
+			}
+			Order::AskFrame => {
+				self.window.surface.frame(&self.queue, ());
+				self.window.surface.commit();
+			}
+			Order::Exit => {}
+		}
+	}
+
+	/// Waits for the server to give the window's buffer back.
+	fn await_buffer(&mut self, events: &mut EventQueue<Self>) {
+		while self.window.is_lent {
+			events.blocking_dispatch(self).unwrap();
+		}
+	}
+
+	fn hear(&self, heard: Heard) { self.hears.send(heard).ok(); }
+
+	fn is_menu(&self, surface: &WlSurface) -> bool {
+		self.menu
+			.as_ref()
+			.is_some_and(|(menu, ..)| &menu.surface == surface)
+	}
+}
+
+impl Dispatch<XdgSurface, ()> for ClientState {
+	fn event(
+		client: &mut Self,
+		shell_surface: &XdgSurface,
+		event: xdg_surface::Event,
+		_: &(),
+		_: &Connection,
+		queue: &QueueHandle<Self>,
+	) {
+		let xdg_surface::Event::Configure { serial } = event else {
+			return;
+		};
+		shell_surface.ack_configure(serial);
+		if &client.window.shell_surface == shell_surface {
+			let (told, is_active) = client.told;
+			let size = if told == UVec2::ZERO {
+				Self::SIZE
+			} else {
+				told
+			};
+			if client.window.size != size {
+				client
+					.window
+					.write(&client.globals, queue, size, client.color);
+				client.window.commit();
+			} else {
+				client.window.surface.commit();
+			}
+			client.hear(Heard::Configured { size, is_active });
+		} else if let Some((menu, _, color)) = client.menu.as_mut() {
+			let (position, size) = client.told_menu;
+			menu.write(&client.globals, queue, size, *color);
+			menu.commit();
+			client.hear(Heard::MenuPlaced { position, size });
+		}
+	}
+}
+
+impl Dispatch<XdgToplevel, ()> for ClientState {
+	fn event(
+		client: &mut Self,
+		_: &XdgToplevel,
+		event: xdg_toplevel::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		match event {
+			xdg_toplevel::Event::Configure {
+				width,
+				height,
+				states,
+			} => {
+				let is_active = states
+					.chunks_exact(4)
+					.filter_map(|state| state.try_into().ok())
+					.map(u32::from_ne_bytes)
+					.any(|state| {
+						state == xdg_toplevel::State::Activated as u32
+					});
+				client.told =
+					(UVec2::new(width as u32, height as u32), is_active);
+			}
+			xdg_toplevel::Event::Close => client.hear(Heard::AskedToClose),
+			_ => {}
+		}
+	}
+}
+
+impl Dispatch<XdgPopup, ()> for ClientState {
+	fn event(
+		client: &mut Self,
+		_: &XdgPopup,
+		event: xdg_popup::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		match event {
+			xdg_popup::Event::Configure {
+				x,
+				y,
+				width,
+				height,
+			} => {
+				client.told_menu =
+					(IVec2::new(x, y), UVec2::new(width as u32, height as u32));
+			}
+			xdg_popup::Event::PopupDone => {
+				if let Some((menu, popup, _)) = client.menu.take() {
+					popup.destroy();
+					menu.shell_surface.destroy();
+					menu.surface.destroy();
+				}
+				client.hear(Heard::MenuDone);
+			}
+			_ => {}
+		}
+	}
+}
+
+impl Dispatch<XdgWmBase, ()> for ClientState {
+	fn event(
+		_: &mut Self,
+		shell: &XdgWmBase,
+		event: xdg_wm_base::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let xdg_wm_base::Event::Ping { serial } = event {
+			shell.pong(serial);
+		}
+	}
+}
+
+impl Dispatch<WlBuffer, ()> for ClientState {
+	fn event(
+		client: &mut Self,
+		buffer: &WlBuffer,
+		event: wl_buffer::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		if let wl_buffer::Event::Release = event
+			&& let Some((_, own)) = &client.window.buffer
+			&& own == buffer
+		{
+			client.window.is_lent = false;
+		}
+	}
+}
+
+impl Dispatch<WlCallback, ()> for ClientState {
+	fn event(
+		client: &mut Self,
+		_: &WlCallback,
+		_: wl_callback::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		client.hear(Heard::FrameShown);
+	}
+}
+
+impl Dispatch<WlKeyboard, ()> for ClientState {
+	fn event(
+		client: &mut Self,
+		_: &WlKeyboard,
+		event: wl_keyboard::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		match event {
+			wl_keyboard::Event::Enter { surface, .. } => {
+				client.hear(Heard::KeyboardEntered {
+					menu: client.is_menu(&surface),
+				});
+			}
+			wl_keyboard::Event::Leave { .. } => {
+				client.hear(Heard::KeyboardLeft)
+			}
+			wl_keyboard::Event::Key { key, state, .. } => {
+				client.hear(Heard::Key {
+					code: key,
+					is_pressed: state
+						== WEnum::Value(wl_keyboard::KeyState::Pressed),
+				});
+			}
+			_ => {}
+		}
+	}
+}
+
+impl Dispatch<WlPointer, ()> for ClientState {
+	fn event(
+		client: &mut Self,
+		_: &WlPointer,
+		event: wl_pointer::Event,
+		_: &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		let pointed = |client: &Self, x: f64, y: f64| {
+			client.hear(Heard::Pointed {
+				menu: client.pointer_on_menu,
+				position: IVec2::new(x as i32, y as i32),
+			});
+		};
+		match event {
+			wl_pointer::Event::Enter {
+				surface,
+				surface_x,
+				surface_y,
+				..
+			} => {
+				client.pointer_on_menu = client.is_menu(&surface);
+				pointed(client, surface_x, surface_y);
+			}
+			wl_pointer::Event::Motion {
+				surface_x,
+				surface_y,
+				..
+			} => pointed(client, surface_x, surface_y),
+			wl_pointer::Event::Button {
+				button,
+				state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+				..
+			} => client.hear(Heard::Pressed(button)),
+			_ => {}
+		}
+	}
+}
+
+impl Dispatch<WlRegistry, GlobalListContents> for ClientState {
+	fn event(
+		_: &mut Self,
+		_: &WlRegistry,
+		_: wl_registry::Event,
+		_: &GlobalListContents,
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+	}
+}
+
+delegate_noop!(ClientState: ignore WlCompositor);
+delegate_noop!(ClientState: ignore WlShm);
+delegate_noop!(ClientState: ignore WlShmPool);
+delegate_noop!(ClientState: ignore WlSurface);
+delegate_noop!(ClientState: ignore WlSeat);
+delegate_noop!(ClientState: ignore XdgPositioner);
