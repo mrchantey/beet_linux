@@ -71,11 +71,12 @@ printf 'sha256  %s  %s\n' "$BEET_KERNEL_SHA256" "$kernel" >"$pins/linux/linux.ha
 
 ensure_container
 # the declaration and marker reach the post-build and audit scripts through make's environment
-# Buildroot names its version by the git repository around it, which would put this one's commit
-# in the toolchain, the kernel and os-release, so git looks no higher than Buildroot's own source
+# Buildroot names itself and `images/` by the git repository around them, which would put this one's
+# commit in the toolchain, the kernel, os-release and the configuration, and so start every build
+# over and mark it anew at each commit. Git looks for no repository as high as this one
 in_container() {
 	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$out/dl" \
-		-e "BR2_CCACHE_DIR=$out/ccache" -e CCACHE_RECACHE -e "GIT_CEILING_DIRECTORIES=$out/src" \
+		-e "BR2_CCACHE_DIR=$out/ccache" -e CCACHE_RECACHE -e "GIT_CEILING_DIRECTORIES=$repo" \
 		-e BEET_BOARD -e BEET_LAYERS -e BEET_IMAGE_PACKAGE -e BEET_DATA_DEVICE -e BEET_BUILD \
 		-v "$repo:$repo" -w "$src" "$container_image" "$@"
 }
