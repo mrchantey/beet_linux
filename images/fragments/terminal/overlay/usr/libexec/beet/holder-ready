@@ -1,0 +1,9 @@
+#!/bin/bash
+# Waits for the holder's socket. Exit 1 where there is none within the unit's own patience.
+socket=$XDG_RUNTIME_DIR/beet/holder.sock
+for ((i = 0; i < 300; i++)); do
+	[ ! -S "$socket" ] || exit 0
+	sleep 0.1
+done
+echo "holder-ready: no $socket" >&2
+exit 1

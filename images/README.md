@@ -18,7 +18,7 @@ Every layer is a folder with the same parts, each optional:
 | `buildroot.config` | Buildroot symbols, ie the packages it installs |
 | `linux.config` | kernel symbols |
 | `overlay/` | units and files, over the layers before it |
-| `additions.txt` | the packages, drivers, enabled units, accounts, setuid files and libraries it adds, which the audit holds it to |
+| `additions.txt` | the packages, drivers, enabled units, accounts, setuid files, libraries and programs opened in a terminal it adds, which the audit holds it to |
 
 A later layer's symbol replaces an earlier one's, so a fragment can turn on what its board turned off. A symbol kconfig then drops for an unmet dependency fails the build, whichever layer asked for it.
 
@@ -81,9 +81,18 @@ A package answers its image's build marker on one route, over the folder the ima
 
 `audit.sh` runs over the finished root as each filesystem is made, so an image that fails is never written. It refuses a login of any kind, anything turning forwarding on, a missing build marker, a declared package or its runtime absent, and a runtime needing a library the image lacks.
 
-It then takes the image's inventory: each package, kernel driver, enabled unit, account, setuid file, and library the runtime links past the C library. Every line must be in the `additions.txt` of one of the image's layers and every line of those in the image. A layer that adds something says so in the same change, and a build it did not declare fails with the lines missing, ie `undeclared driver virtio_gpu`. What a layer's `overlay/` and `linux.config` hold is declared there, so the inventory lists neither its files nor a kernel option that is no driver.
+It then takes the image's inventory: each package, kernel driver, enabled unit, account, setuid file, library the runtime links past the C library, and program its package opens in a terminal. Every line must be in the `additions.txt` of one of the image's layers and every line of those in the image. A layer that adds something says so in the same change, and a build it did not declare fails with the lines missing, ie `undeclared driver virtio_gpu`. What a layer's `overlay/` and `linux.config` hold is declared there, so the inventory lists neither its files nor a kernel option that is no driver.
 
 A board with rules of its own adds an audit beside its image, ie `boards/rpi3/audit.sh`. Both refuse and prove what they refuse through `refuse.sh`.
+
+## Terminals
+
+An image with the `terminal` fragment opens a program in a terminal of its workspace, as a `<Shell>` its package declares:
+
+- **No shell a person can open.** `bash` is in every image, since its units are scripts, but nothing lets a person at the screen run it: no login, and no `<Shell>` naming it. Each program a `<Shell>` runs is a line of the inventory, ie `terminal /usr/libexec/beet/counter`, so an image offering another is refused until a layer declares it. The `shell` fragment does, for development alone.
+- **The holder** is a unit of its own, `beet-holder.service`, keeping each program while the runtime showing it is left or started again. Both find its socket under `/run/beet`, there being no login to make a runtime directory.
+- **Each program's sandbox** is made in the holder's own cgroup, which its unit is delegated, so it needs no user's systemd either. It sees the image read only and no device.
+- **A user's panes** are kept in `/data/beet`.
 
 ## The guest
 

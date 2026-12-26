@@ -3,8 +3,8 @@
 # every library that runtime links, and nothing its inventory lists that no layer declared.
 #
 # The inventory is one `<kind> <name>` a line: each Buildroot `package`, kernel `driver`, `unit`
-# enabled, `account`, `setuid` file and `library` the runtime links past the C library. Every line
-# must be in an `additions.txt` of the image's layers and every line of those in the image. It lists
+# enabled, `account`, `setuid` file, `library` the runtime links past the C library and `terminal`,
+# a program its package lets a person open in one. Every line must be in an `additions.txt` of the image's layers and every line of those in the image. It lists
 # no file a layer's overlay holds and no kernel option that is not a driver: a layer's own `overlay/`
 # and `linux.config` are where those are declared.
 #
@@ -75,6 +75,16 @@ units() {
 	find "$1/etc/systemd/system" "$1/usr/lib/systemd/system" \( -path '*.wants/*' -o -path '*.requires/*' \) -printf '%f\n' | sort -u
 }
 
+# the program of each `<Shell>` the package laid out at $1 declares, or `unnamed`, which is whatever
+# shell the account has
+terminals() {
+	find "$1" -name '*.bsx' -print0 | sort -z | xargs -0r perl -0777 -ne '
+		s/<!--.*?-->//gs;
+		while (/<Shell\b((?:[^>"]|"[^"]*")*)>/g) {
+			print $1 =~ /\bcommand="([^"]*)"/ ? "$1\n" : "unnamed\n";
+		}'
+}
+
 # the inventory of the userspace at $1, built in $2
 inventory() {
 	{
@@ -89,6 +99,7 @@ inventory() {
 		if [ -f "$1/usr/bin/beet" ]; then
 			libraries "$1/usr/bin/beet" | sed -E '/^(libc|libm|ld-linux-aarch64)\.so/d; s/^/library /'
 		fi
+		[ ! -d "$1/usr/share/beet" ] || terminals "$1/usr/share/beet" | sed 's/^/terminal /'
 	} | sort -u
 }
 
@@ -168,6 +179,16 @@ self_test() {
 	refuses "a declared addition the image lacks" '^declared but absent: account beet$' compare "$tmp/fewer" images
 	refuses "an image with no inventory" 'no inventory' compare "$tmp/none" images
 	refuses "a layer that does not exist" 'no layer boards/none' compare "$tmp/base" images boards/none
+
+	# what a package opens in a terminal, however its entry says so, and not what a comment names
+	mkdir "$tmp/package"
+	opens() { printf '%s\n' "$1" >"$tmp/package/main.bsx"; { cat "$tmp/base"; terminals "$tmp/package" | sed 's/^/terminal /'; } | sort -u >"$tmp/opens"; }
+	opens '<!-- as `<Shell command="/usr/bin/bash"/>` would --><p>hello</p>'
+	passes "a package opening nothing in a terminal" compare "$tmp/opens" images
+	opens $'<Shell\n\tpage="/a>b"\n\tcommand="/usr/bin/bash"/>'
+	refuses "a shell no layer declares" '^undeclared terminal /usr/bin/bash$' compare "$tmp/opens" images
+	opens '<Route path="shell"><Shell/></Route>'
+	refuses "the account's own shell, which nothing names" '^undeclared terminal unnamed$' compare "$tmp/opens" images
 	[ "$missed" = 0 ]
 }
 

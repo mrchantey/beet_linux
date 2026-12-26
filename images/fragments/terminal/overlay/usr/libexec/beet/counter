@@ -1,0 +1,37 @@
+#!/bin/bash
+# A program to work in a terminal: how long it has run, its terminal's size and the last key pressed,
+# each drawn again as it changes. Two bands of color are read off a screen by a test: one says the
+# last of the keys 1, 2 and 3, so finding it again is finding this same program, the other whether the
+# terminal was ever given another size. `q` leaves.
+set -uo pipefail
+declare -A bands=([1]='32;96;192' [2]='32;160;96' [3]='192;96;32')
+still='64;64;64' resized='160;32;96'
+key=none band=$still
+size=$(stty size) || exit 1
+first=$size
+
+# the terminal as it was found, however this ends
+trap 'printf "\e[?25h\e[?1049l"' EXIT
+trap 'exit 130' INT TERM HUP
+trap 'size=$(stty size)' WINCH
+printf '\e[?1049h\e[?25l'
+
+draw() {
+	local change=$still
+	[ "$size" = "$first" ] || change=$resized
+	printf '\e[H\e[0mrunning %ds\e[K\nsize %s\e[K\nkey %s\e[K\n' "$SECONDS" "$size" "$key"
+	printf '\e[48;2;%sm%16s\e[0m\e[K\n\e[48;2;%sm%16s\e[0m\e[J' "$band" '' "$change" ''
+}
+
+while draw; do
+	# a second's silence draws the clock, the end of the terminal leaves
+	IFS= read -rsn1 -t 1 pressed
+	case $? in
+	0) ;;
+	1) exit ;;
+	*) continue ;;
+	esac
+	[ "$pressed" != q ] || exit 0
+	printf -v key '%q' "$pressed"
+	[ -z "${bands[$key]:-}" ] || band=${bands[$key]}
+done

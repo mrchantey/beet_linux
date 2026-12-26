@@ -1,0 +1,27 @@
+<!--
+The development image's package: the terminal image's, opening a shell as well.
+The shell is in the same sandbox, so it works the image's programs and changes
+none of its files. No image a person is given is built from it.
+-->
+<Package name="beet-shell" version="0.1.0">
+	<Dependency path="../../../../beet/packages/workspace"/>
+	<Runtime name="beet" platform="linux-arm64" features=["cli", "terminal"]/>
+</Package>
+<Collection name="org.beet.ui.pane"/>
+<CallOnReady {(HttpServer, ScreenServer{default_boot:true}, SweepDescendants)}>
+	<!-- the user's panes, which the partition of the image's data keeps -->
+	<FsStore path="/data/beet" {(JsonTableStore{path:"records"}, UserTableStore)}/>
+	<Router {(RequestLogger, Layout(Document("workspace/Shell.bsx")))}>
+		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
+		<Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
+		<Environment name="programs" home="/tmp" memory_mib=128 envs={PATH:"/usr/bin", LANG:"C.UTF-8"} {HakoniwaEngine}>
+			<Route path="counter">
+				<Shell command="/usr/libexec/beet/counter" cwd="/tmp" page="/terminal" label="Counter"/>
+			</Route>
+			<Route path="shell">
+				<Shell command="/usr/bin/bash" cwd="/tmp" page="/terminal" label="Shell"/>
+			</Route>
+		</Environment>
+		<Route path="terminal/:key" {ScenePage{document:"Terminal.bsx"}}/>
+	</Router>
+</CallOnReady>

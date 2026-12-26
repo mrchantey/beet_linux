@@ -22,6 +22,10 @@ under `fragments/`. The entry slots each board beneath it.
 	<!-- a display with a console over it, a keyboard and a pointer, and the daemon
 	     giving them to a runtime -->
 	<ImageFragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
+	<!-- a program in a terminal, kept by a unit of its own -->
+	<ImageFragment name="terminal"/>
+	<!-- a shell a person may open there, for development alone -->
+	<ImageFragment name="shell"/>
 	<!-- the library a runtime with Beet's `native-tls` links -->
 	<ImageFragment name="tls"/>
 	<slot/>

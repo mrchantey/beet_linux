@@ -1,0 +1,28 @@
+<!--
+The terminal image's package: a workspace on the machine's own screen, opening
+one program in a terminal and pages beside it. The program runs in a sandbox
+of its own, seeing the image read only, no device and no network, and the
+holder's unit keeps it while the runtime showing it is left or started again.
+
+It opens what it mounts, so an image offering another program is another
+`<Shell>`, which `images/audit.sh` holds to what the image's fragments declare.
+-->
+<Package name="beet-terminal" version="0.1.0">
+	<Dependency path="../../../../beet/packages/workspace"/>
+	<Runtime name="beet" platform="linux-arm64" features=["cli", "terminal"]/>
+</Package>
+<Collection name="org.beet.ui.pane"/>
+<CallOnReady {(HttpServer, ScreenServer{default_boot:true}, SweepDescendants)}>
+	<!-- the user's panes, which the partition of the image's data keeps -->
+	<FsStore path="/data/beet" {(JsonTableStore{path:"records"}, UserTableStore)}/>
+	<Router {(RequestLogger, Layout(Document("workspace/Shell.bsx")))}>
+		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
+		<Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
+		<Environment name="programs" home="/tmp" memory_mib=64 envs={PATH:"/usr/bin", LANG:"C.UTF-8"} {HakoniwaEngine}>
+			<Route path="counter">
+				<Shell command="/usr/libexec/beet/counter" cwd="/tmp" page="/terminal" label="Counter"/>
+			</Route>
+		</Environment>
+		<Route path="terminal/:key" {ScenePage{document:"Terminal.bsx"}}/>
+	</Router>
+</CallOnReady>

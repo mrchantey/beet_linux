@@ -66,6 +66,14 @@ display = [
 	"dep:udev",
 	"dep:xkbcommon",
 ]
+# Programs in terminals on that screen, arranged by a workspace, each in the
+# sandbox its entry declares.
+terminal = [
+	"display",
+	"beet/env_sandbox",
+	"beet/shell",
+	"beet/workspace",
+]
 
 [dependencies]
 # The local beet checkout, the facade rather than the individual crates so
