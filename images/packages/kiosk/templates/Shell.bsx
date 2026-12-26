@@ -9,6 +9,7 @@
 			html.dawn { background: #206040; }
 			body { margin: 0; height: 100vh; display: grid; place-content: center; text-align: center; }
 			button { font: inherit; padding: 0.5em 2em; }
+			.build { font: 16px monospace; white-space: pre; }
 		</style>
 	</head>
 	<body><slot/></body>

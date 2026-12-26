@@ -22,7 +22,6 @@ which anything on the device reads back at `/xrpc`.
 		<Route path="package" {ServePackage}/>
 		<ServeRuntimes/>
 		<ServeScriptSandbox/>
-		<ServerIslands/>
 		<ServeRecords/>
 		<Route path="/" {ScenePage{document:"press.bsx"}}/>
 	</Router>
