@@ -4,8 +4,8 @@ Linux image and board tooling for [Beet](https://github.com/mrchantey/beet), an 
 
 A board describes the hardware an image boots on, and an image the software: a Linux userspace, a Beet runtime and the package it runs. The runtime runs BSX scenes independently of the board.
 
-- **Image**: what a board boots, its kernel, the shared userspace, a runtime and a package, declared in BSX beside its board and built whole. The base image is the shared userspace with a runtime and nothing else.
-- **Fragment**: part of an image's declaration that several images include, ie a screen's kernel drivers: Buildroot config text, kernel symbols, units and files, with a list of everything it adds.
+- **Image**: what a board boots, its kernel, the shared userspace, a runtime and a package, declared in BSX beside its board and built whole. A board's base image, the one a verb takes where none is named, adds nothing past the shared userspace, its board and, where the board runs one, a runtime.
+- **Fragment**: part of an image's declaration that several images include, ie a screen's kernel drivers: Buildroot config text, kernel symbols, units and files, with a list of what it adds, which every image is audited against.
 - **Guest**: the QEMU machine an image is tested in, the `virt` board.
 
 [images/README.md](images/README.md) builds, audits and tests them.

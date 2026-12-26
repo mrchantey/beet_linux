@@ -1,9 +1,10 @@
 #!/bin/bash
 # Acceptance tests for one of a board's built images, run by `just cli <board>/test` after
 # `just cli <board>/build`, which pass every pin from the image's declaration. Every image refuses
-# wrong pins, inputs and undeclared additions, and boots to readiness in QEMU, where one with a
-# screen shows it and hears its keyboard and pointer. A netboot board's audit also refuses each
-# forbidden variant, and a rebuild reproduces everything it serves.
+# wrong pins, inputs and undeclared additions, boots to readiness in QEMU and opens a recovery shell
+# on its console. One with a package is ready only once its runtime answers, and one with a screen
+# shows it and hears its keyboard and pointer. A netboot board's audit also refuses each forbidden
+# variant, and a rebuild reproduces everything it serves.
 #
 #   images/test.sh <board> <image>
 set -uo pipefail
@@ -11,7 +12,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 usage="usage: images/test.sh <board> <image>"
 board=${1:?$usage} image=${2:?$usage}
 . "$repo/images/container.sh"
-require_pins BEET_BOARD BEET_BOOT BUILDROOT_VERSION BUILDROOT_SHA256 BEET_KERNEL_SHA256
+require_pins BEET_BOARD BEET_BOOT BEET_CONSOLE BEET_LAYERS BUILDROOT_VERSION BUILDROOT_SHA256 BEET_KERNEL_SHA256
 objdir=$repo/out/buildroot/$board/$image
 images=$objdir/images
 tmp=$(mktemp -d)
@@ -45,40 +46,59 @@ expect() {
 	fi
 }
 
-read -ra fragments <<<"${BEET_FRAGMENTS:-}"
-layers=(images "boards/$board" "${fragments[@]/#/images/fragments/}")
+read -ra layers <<<"$BEET_LAYERS"
 build=$(cat "$images/beet-build")
 
 expect "the audit refuses every forbidden variant" 0 \
 	'ok: refuses a root login with no password' 'ok: refuses a console login' 'ok: refuses forwarding turned on' \
-	'ok: refuses an unmarked build' 'ok: refuses an undeclared addition' -- \
-	"$repo/images/audit.sh" --self-test
+	'ok: refuses an unmarked build' 'ok: refuses a declared package with no runtime' 'ok: refuses an undeclared addition' -- \
+	in_container "$repo/images/audit.sh" --self-test
 
 expect "the image adds what its layers declare" 0 -- \
 	"$repo/images/audit.sh" --compare "$objdir/inventory.txt" "${layers[@]}"
 
-# every fragment that adds anything is refused where it is not declared
-for fragment in "${fragments[@]}"; do
+# every fragment is refused where it is not declared
+for fragment in "${layers[@]}"; do
+	[[ $fragment == images/fragments/* ]] || continue
 	others=()
-	for layer in "${layers[@]}"; do [ "$layer" = "images/fragments/$fragment" ] || others+=("$layer"); done
-	expect "the $fragment fragment's additions are refused undeclared" 1 'audit: undeclared ' -- \
+	for layer in "${layers[@]}"; do [ "$layer" = "$fragment" ] || others+=("$layer"); done
+	expect "the ${fragment##*/} fragment's additions are refused undeclared" 1 'audit: undeclared ' -- \
 		"$repo/images/audit.sh" --compare "$objdir/inventory.txt" "${others[@]}"
 done
 
+images_before=$(cd "$images" && sha256sum -- *)
+
+# what a boot reports of the runtime: the build marker it answered, or none for an image without one
+runtime=none
+[ -z "${BEET_IMAGE_PACKAGE:-}" ] || runtime=$build
+case "$BEET_BOOT" in
+QemuDirect) boot_diagnostics=('diag root ro' 'diag data ext4' 'diag journal_errors 0') ;;
+RpiNetboot) boot_diagnostics=('diag data tmpfs' 'diag forwarding 0') ;;
+esac
+expect "a cold boot is ready, its runtime answering the image's build marker where it has one" 0 \
+	"^ *[0-9.]+s BEET_READY $build" "diag runtime $runtime" 'diag runtime_restarts 0' 'diag secrets present' \
+	'diag failed 0' 'BEET_JOURNAL_END' "${boot_diagnostics[@]}" -- \
+	"$repo/images/vm.sh" "$board" "$image"
+
+if [ "$runtime" != none ]; then
+	# a unit systemd holds as active, over one that would answer
+	silent=$(printf '[Service]\nExecStart=\nExecStart=/bin/sleep infinity\n' | base64 -w0)
+	expect "a runtime that runs and never answers is no ready image" 3 "BEET_FAILED $build state=running runtime=silent" -- \
+		"$repo/images/vm.sh" "$board" "$image" \
+		--append "systemd.set_credential_binary=systemd.unit-dropin.beet-runtime.service:$silent"
+fi
+
+# printed by a shell alone, since the console echoes what is typed as it was
+expect "recovery opens a root shell on the board's console" 0 "BEET_READY $build" 'step wait:recovered-0-42' -- \
+	"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
+	--step 'type:echo recovered-$(id -u)-$((40 + 2))' --step 'wait:recovered-0-42'
+
 case "$BEET_BOOT" in
 QemuDirect)
-	base_before=$(cd "$images" && sha256sum rootfs.ext4 Image)
-
-	expect "a cold boot is ready once the runtime answers the image's marker" 0 \
-		"^ *[0-9.]+s BEET_READY $build" "diag runtime $build" 'diag root ro' 'diag data ext4' 'diag secrets present' 'diag failed 0' 'diag journal_errors 0' 'BEET_JOURNAL_END' -- \
-		"$repo/images/vm.sh" "$board" "$image"
 
 	expect "a broken service is reported with its journal" 3 \
 		'BEET_FAILED .*beet-smoke-broken.service' 'beet-smoke-broken.service: Main process exited' -- \
 		"$repo/images/vm.sh" "$board" "$image" --append beet.smoke.break
-
-	expect "a runtime that never answers is no ready image" 3 "BEET_FAILED $build state=running runtime=silent" -- \
-		"$repo/images/vm.sh" "$board" "$image" --append systemd.mask=beet-runtime.service
 
 	if [[ " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
 		# KEY_A is 30, and the tablet's axes are ABS_X 0 and ABS_Y 1
@@ -89,12 +109,9 @@ QemuDirect)
 			--step move:8192,24576 --step 'wait:^BEET_INPUT .*Tablet 3 0 8192$' --step 'wait:^BEET_INPUT .*Tablet 3 1 24576$'
 	fi
 
-	expect "a missing marker times out with the last serial lines" 4 \
-		'no readiness marker within 240s' 'last serial lines' -- \
+	expect "a missing readiness line times out with the last serial lines" 4 \
+		'no readiness line within 240s' 'last serial lines' -- \
 		"$repo/images/vm.sh" "$board" "$image" --append systemd.mask=beet-ready.service --timeout 240
-
-	expect "repeated runs leave the base images unchanged" 0 -- \
-		test "$base_before" = "$(cd "$images" && sha256sum rootfs.ext4 Image)"
 	;;
 RpiNetboot)
 	expect "the board's audit refuses every forbidden variant" 0 \
@@ -103,13 +120,11 @@ RpiNetboot)
 
 	expect "the outputs match the hashes the build recorded" 0 -- \
 		sh -c "cd '$images' && sha256sum --quiet -c '$objdir/images.sha256'"
-
-	expect "the emulated board boots from RAM and reports its build ready" 0 \
-		"^ *[0-9.]+s BEET_READY $build" 'diag data tmpfs' 'diag forwarding 0' \
-		'diag secrets present' 'diag failed 0' -- \
-		"$repo/images/vm.sh" "$board" "$image"
 	;;
 esac
+
+expect "repeated boots leave the built images unchanged" 0 -- \
+	test "$images_before" = "$(cd "$images" && sha256sum -- *)"
 
 # the version is Buildroot's alone, no commit of this repository, so any checkout builds one image
 expect "the image is named by Buildroot's release alone" 0 "^VERSION=$BUILDROOT_VERSION\$" -- \

@@ -2,12 +2,12 @@
 Description=Show a guest's test its screen and its input, enabled by beet.drive on the kernel command line
 ConditionKernelCommandLine=beet.drive
 ConditionPathExists=/dev/fb0
-# after the readiness marker, the test's cue
+# once startup is done, before or after the readiness line
 After=multi-user.target
 
 [Service]
 Type=simple
-ExecStart=/usr/libexec/beet/smoke-guest
+ExecStart=/usr/libexec/beet/drive
 StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/console

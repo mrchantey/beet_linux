@@ -4,13 +4,16 @@
 # ready only once its runtime answers a route with this image's marker, whatever its unit's state.
 set -uo pipefail
 . /etc/beet-build
-state=$(systemctl is-system-running --wait)
+systemctl is-system-running --wait >/dev/null
 runtime=none
 if [ -d /usr/share/beet/package ]; then
-	runtime=$(/usr/libexec/beet/runtime-build 120) || runtime=silent
+	runtime=$(/usr/libexec/beet/runtime-marker 120) || runtime=silent
 fi
+# read once the runtime has settled, so a unit that failed meanwhile counts
+state=$(systemctl is-system-running)
 beet-diag
 echo "diag runtime $runtime"
+echo "diag runtime_restarts $(systemctl show -P NRestarts beet-runtime.service)"
 failed=$(systemctl list-units --failed --plain --no-legend | awk '{print $1}')
 echo BEET_JOURNAL_BEGIN
 for unit in $failed; do

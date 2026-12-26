@@ -12,6 +12,33 @@ account sync
 account sys
 account www-data
 
+# what every board's kernel builds in
+driver af_packet
+driver arm_smccc_trng
+driver autofs4
+driver binfmt_script
+driver crc16
+driver crc32
+driver dimlib
+driver exportfs
+driver firmware_class
+driver glob
+driver hwmon
+driver inet_diag
+driver input_core
+driver iova
+driver ipv6
+driver kyber_iosched
+driver libsha1
+driver mq_deadline
+driver n_null
+driver rational
+driver rng_core
+driver sch_fq_codel
+driver serial_base
+driver tcp_cubic
+driver tcp_diag
+
 package bash
 package busybox
 package dbus

@@ -3,15 +3,15 @@ use beet::prelude::*;
 /// What a board boots, built whole: its kernel, the shared [`Userspace`], a
 /// Beet runtime and the package it runs, with each [`ImageFragment`] it names
 /// added. Authored beneath its [`Board`], each image has a build directory
-/// and a marker of its own. The one named [`BASE`](Self::BASE) is what every
+/// and a build marker of its own. The one named [`BASE`](Self::BASE) is what every
 /// verb takes where none is named.
 ///
 /// [`Userspace`]: crate::prelude::Userspace
 /// [`Board`]: crate::prelude::Board
 ///
 /// ```bsx
-/// <Image name="base" package="images/base"/>
-/// <Image name="screen" fragments=["screen"] package="images/base"/>
+/// <Image name="base" package="images/packages/base"/>
+/// <Image name="screen" fragments=["screen"] package="images/packages/base"/>
 /// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
@@ -25,7 +25,7 @@ pub struct Image {
 	/// The folder of the package its runtime runs, relative to this
 	/// repository, whose entry declares the one `<Runtime>` built for the
 	/// board's platform. The package answers `/image/build` with the image's
-	/// marker, which readiness waits for. An image without one runs no
+	/// build marker, which readiness waits for. An image without one runs no
 	/// runtime.
 	#[reflect(default)]
 	pub package: Option<SmolStr>,
@@ -100,8 +100,9 @@ impl Image {
 /// Part of an image's declaration several images include. Its folder,
 /// `images/fragments/<name>/`, holds any of `buildroot.config`, the packages
 /// it adds, `linux.config`, the kernel symbols it sets, `overlay/`, its units
-/// and files, and `additions.txt`, everything it puts in an image past the
-/// others, which the image's audit holds it to.
+/// and files, and `additions.txt`, the packages, drivers, enabled units,
+/// accounts, setuid files and libraries it adds past the others, which the
+/// image's audit holds it to.
 ///
 /// ```bsx
 /// <ImageFragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
@@ -137,16 +138,12 @@ pub enum GuestDevice {
 	Pointer,
 }
 
-/// Refuses a name that is not one folder's: lowercase words joined by `-`.
+/// Refuses a name that is not one folder's, by the rules of a
+/// [`PackageName`].
 fn check_folder(name: &str) -> Result<()> {
-	let valid = !name.is_empty()
-		&& name
-			.chars()
-			.all(|ch| matches!(ch, '0'..='9' | 'a'..='z' | '-'))
-		&& !name.starts_with('-');
-	if !valid {
+	if !PackageName::is_canonical(name) {
 		bevybail!(
-			"`{name}` names no folder, use lowercase words joined by `-`"
+			"`{name}` names no folder, use lowercase words joined by `-`, the first starting with a letter"
 		);
 	}
 	Ok(())

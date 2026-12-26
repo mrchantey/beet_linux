@@ -17,7 +17,7 @@ flowchart TD
 | --- | --- |
 | `board.bsx` | the board, its pinned firmware and its `NetbootHost`: the host's address on the adapter and the TFTP root |
 | `config.txt` | the firmware's configuration, served over TFTP: the kernel, device tree and userspace by name, the mini UART console and the watchdog |
-| `buildroot.config` | the board's Buildroot fragment over the shared userspace: CPU, kernel, device tree and an initramfs |
+| `buildroot.config` | the board's Buildroot config over the shared userspace's: CPU, kernel, device tree and an initramfs |
 | `linux.config` | the mainline kernel's configuration, with no storage, radio, bridge or NAT driver |
 | `overlay/` | the board's userspace: the kernel log sent to the host, the answer to it and the watchdog |
 | `audit.sh` | the audit every build passes before it can be served, past the one every image passes, `images/audit.sh` |

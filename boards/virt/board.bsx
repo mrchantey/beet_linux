@@ -12,10 +12,10 @@ file; the entry slots its verbs beneath it.
 		sha256="74e99aa5e60e242e0a165fed8cb2ea0d054bf7a401f01861d403d75733456613"
 		license="GPL-2.0-only"/>
 	<!-- the shared userspace and a runtime, and nothing else -->
-	<Image name="base" package="images/base"/>
+	<Image name="base" package="images/packages/base"/>
 	<!-- the same with a screen, which a test reads and types into -->
-	<Image name="screen" fragments=["screen"] package="images/base"/>
+	<Image name="screen" fragments=["screen"] package="images/packages/base"/>
 	<!-- the same with a runtime linking a library of the image's own -->
-	<Image name="tls" fragments=["tls"] package="images/tls"/>
+	<Image name="tls" fragments=["tls"] package="images/packages/tls"/>
 	<slot/>
 </Board>

@@ -7,7 +7,7 @@ use beet::prelude::*;
 pub enum ImageScript {
 	/// `images/build.sh`, an image built rootless in the pinned container.
 	Build,
-	/// `images/vm.sh`, the image booted in QEMU with readiness markers, on
+	/// `images/vm.sh`, the image booted in QEMU to its readiness line, on
 	/// the machine nearest the board.
 	Vm,
 	/// `images/test.sh`, the acceptance tests against a built image: its
@@ -182,8 +182,8 @@ fn shell_quote(value: &str) -> String {
 }
 
 /// Builds one of the board's images rootless in the pinned container, every
-/// pin taken from the board's declaration: its packages first, then its
-/// runtime against their sysroot and its package ([`ImagePackage`]), then the
+/// pin taken from the board's declaration: its sysroot first, then its
+/// runtime against that and its package ([`ImagePackage`]), then the
 /// image holding both. A board with an unpinned input is refused before
 /// anything is fetched.
 #[action(exchange)]
@@ -199,11 +199,11 @@ pub async fn BuildImage(
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
 	let manifest = BoardManifest::of(&cx.caller, image.as_deref()).await?;
-	let packages =
-		ImageRun::new(&manifest, ImageScript::Build, ["packages".into()])?;
+	let sysroot =
+		ImageRun::new(&manifest, ImageScript::Build, ["sysroot".into()])?;
 	let assemble =
 		ImageRun::new(&manifest, ImageScript::Build, ["image".into()])?;
-	let mut report = packages.dispatch(dry_run).await?;
+	let mut report = sysroot.dispatch(dry_run).await?;
 	if let Some(package) = ImagePackage::of(&manifest)?
 		&& !dry_run
 	{
@@ -223,17 +223,18 @@ pub async fn BootImage(
 	/// Print the command and its pinned environment without running it.
 	#[param]
 	dry_run: bool,
-	/// Extra kernel command line arguments, ie `systemd.debug_shell`.
+	/// Extra kernel command line arguments, ie `systemd.debug_shell=ttyAMA0`,
+	/// a root shell on the board's own console.
 	#[param]
 	append: Option<String>,
-	/// Seconds before giving up on a readiness marker, defaults to 600.
+	/// Seconds before giving up on a readiness line, defaults to 600.
 	#[param]
 	timeout: Option<u64>,
 	/// The image booted, defaults to `base`.
 	#[param]
 	image: Option<SmolStr>,
 	/// What to do once the guest is ready, in order, in place of powering it
-	/// off, ie `screenshot:guest`, `key:a` or `wait:<regex>`: `images/vm.py`.
+	/// off, ie `screenshot:guest`, `type:ls`, `key:a` or `wait:<regex>`: `images/vm.py`.
 	#[param]
 	step: Vec<SmolStr>,
 	cx: ActionContext<RequestParts>,
@@ -254,9 +255,10 @@ pub async fn BootImage(
 }
 
 /// Runs the acceptance tests against one of the board's built images: refused
-/// pins, inputs and undeclared additions, its readiness in QEMU, and as its
-/// fragments and boot method ask its screen and input, a broken service, its
-/// board's audit or a reproducing rebuild.
+/// pins, inputs and undeclared additions, its readiness and recovery shell in
+/// QEMU, and as its package, fragments and boot method ask a silent runtime,
+/// its screen and input, a broken service, its board's audit or a reproducing
+/// rebuild.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]

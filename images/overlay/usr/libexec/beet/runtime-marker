@@ -1,0 +1,17 @@
+#!/bin/bash
+# Prints the build marker the runtime answers on /image/build, waiting for its first answer.
+# Exit 1 with what the last request met when it answers none within the seconds given.
+#
+#   runtime-marker <seconds>
+set -uo pipefail
+deadline=$((SECONDS + ${1:?usage: runtime-marker <seconds>}))
+answer=
+while [ "$SECONDS" -lt "$deadline" ]; do
+	# the runtime's default http port, on the loopback alone, refused until it listens
+	answer=$(wget -q -T 10 -O - http://127.0.0.1:8337/image/build 2>&1)
+	marker=$(sed -n 's/^BEET_BUILD=//p' <<<"$answer")
+	[ -z "$marker" ] || { echo "$marker"; exit; }
+	sleep 1
+done
+echo "runtime-marker: $answer" >&2
+exit 1

@@ -17,6 +17,8 @@ fi
 
 # enable every beet unit in the target it installs into, after Buildroot's preset-all
 units="$target/usr/lib/systemd/system"
+# the target outlives a build, so a link an earlier `WantedBy` asked for goes first
+rm -f "$units"/*.wants/beet-*
 for unit in "$units"/beet-*.service "$units"/beet-*.socket; do
 	[ -f "$unit" ] || continue
 	wanted_by=$(sed -n 's/^WantedBy=//p' "$unit")
