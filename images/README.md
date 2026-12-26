@@ -77,6 +77,14 @@ A package answers its image's build marker on one route, over the folder the ima
 
 `BEET_READY` waits for `/image/build` to answer the image's own build marker, never for the unit to start, so a runtime that starts and then serves nothing is a failed boot.
 
+## The kiosk
+
+The `kiosk` fragment shows the package's own page full screen, over a board's screen fragment: `<Image name="kiosk" fragments=["screen", "kiosk"] package="images/packages/kiosk"/>`. The browser is WPE WebKit and its launcher Cog, both the pinned Buildroot's, drawing through the kernel's display driver with no compositor.
+
+`beet-kiosk.service` runs it as the `kiosk` account, each web process in WebKit's own sandbox. It waits for the runtime to answer, shows a plain error in the page's place for as long as it does not, and starts the browser again when it ends, five times in five minutes and then no more. The unit reaches the loopback and no other host, and Cog's content filter, `hosts.json`, holds a page to the runtime's own address.
+
+A package a kiosk shows answers `/`, and ships the runtime its page needs in the tab, which the build lays out with it.
+
 ## The audit
 
 `audit.sh` runs over the finished root as each filesystem is made, so an image that fails is never written. It refuses a login of any kind, anything turning forwarding on, a missing build marker, a declared package or its runtime absent, and a runtime needing a library the image lacks.
