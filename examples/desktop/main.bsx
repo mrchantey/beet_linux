@@ -25,10 +25,10 @@ machine's tools and no file of a person's, and reaches no network.
 		<Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
 		<Route path="shell"><Shell page="/terminal" label="Terminal"/></Route>
 		<Environment name="programs" home="/tmp" inherit=["PATH"] envs={LC_ALL:"C.UTF-8"} {HakoniwaEngine}>
-			<Route path="program"><WaylandLauncher command="foot" page="/window" label="Program"/></Route>
+			<Route path="program"><WaylandLauncher command="foot" page="/wayland-window" label="Program"/></Route>
 		</Environment>
 		<Route path="terminal/:key" {ScenePage{document:"Terminal.bsx"}}/>
-		<Route path="window/:key" {ScenePage{document:"Window.bsx"}}/>
+		<Route path="wayland-window/:key" {ScenePage{document:"WaylandWindow.bsx"}}/>
 		<RoutesFolder src="routes"/>
 	</Router>
 </CallOnReady>

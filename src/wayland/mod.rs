@@ -56,7 +56,7 @@
 //! | `zxdg_decoration_manager_v1` | 1 | always server side, so a client draws no title bar |
 //! | `wl_seat` | 9 | a keyboard and a pointer |
 //! | `wl_data_device_manager` | 3 | what a user pastes, and copying and dragging within one client |
-//! | `wl_output` | 4 | one, of the largest scale of any surface showing its windows, rounded to a whole one |
+//! | `wl_output` | 4 | one, of the largest scale of any of the client's windows, each that of the view holding its lease, rounded to a whole one |
 //!
 //! # What is not
 //!

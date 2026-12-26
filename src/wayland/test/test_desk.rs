@@ -172,14 +172,7 @@ impl Desk {
 				engine.clone(),
 			))
 			.id();
-		let panel = world
-			.spawn((
-				PixelBuffer::new(panel, format),
-				Pointer::default(),
-				SurfaceRef::self_referential(),
-				SurfaceCaller(Caller::Package),
-			))
-			.id();
+		let panel = Self::spawn_panel(world, panel, format);
 		world.entity_mut(server).run_async_local(async |server| {
 			server.call::<Request, Response>(Request::get("/")).await?;
 			OK
@@ -196,11 +189,42 @@ impl Desk {
 		desk
 	}
 
+	/// A panel with its person at it.
+	fn spawn_panel(
+		world: &mut World,
+		size: UVec2,
+		format: PixelFormat,
+	) -> Entity {
+		world
+			.spawn((
+				PixelBuffer::new(size, format),
+				Pointer::default(),
+				SurfaceRef::self_referential(),
+				SurfaceCaller(Caller::Package),
+			))
+			.id()
+	}
+
+	/// Turns to a panel beside the one it was at, which is returned, of
+	/// `scale` pixels to the css pixel. Whatever opens and takes what is typed
+	/// from here on is on that.
+	pub fn turn_to_another(&mut self, scale: f32) -> Entity {
+		let another =
+			Self::spawn_panel(self.world(), Self::PANEL, PixelFormat::Rgb888);
+		let before = core::mem::replace(&mut self.panel, another);
+		self.rescale(scale);
+		before
+	}
+
 	pub fn world(&mut self) -> &mut World { self.app.world_mut() }
 
 	/// Updates until `func` holds.
 	#[track_caller]
-	pub fn until(&mut self, what: &str, func: impl Fn(&mut Self) -> bool) {
+	pub fn until(
+		&mut self,
+		what: &str,
+		mut func: impl FnMut(&mut Self) -> bool,
+	) {
 		let started = Instant::now();
 		while !func(self) {
 			if started.elapsed() > Duration::from_secs(10) {
@@ -445,17 +469,10 @@ impl Scripted {
 		desk: &mut Desk,
 		is_last: impl Fn(&Heard) -> bool,
 	) -> Vec<Heard> {
-		let all = Mutex::<Vec<Heard>>::default();
+		let mut all = Vec::new();
 		desk.until("the client hears", |_| {
-			let mut all = all.lock().unwrap();
-			while let Some(heard) = self.client.next_heard() {
-				all.push(heard);
-				if is_last(all.last().unwrap()) {
-					return true;
-				}
-			}
-			false
+			self.client.hear_until(&mut all, &is_last)
 		});
-		all.into_inner().unwrap()
+		all
 	}
 }

@@ -155,12 +155,16 @@ impl ClientDisplay {
 			})
 			.collect::<Vec<_>>();
 		self.state.popups.retain(PopupState::is_alive);
-		self.state
+		let closed = self
+			.state
 			.windows
 			.extract_if(.., |window| !window.is_alive())
 			.filter_map(|window| window.entity)
 			.chain(hidden)
-			.collect()
+			.collect();
+		// one gone may have been the only one of its scale
+		self.state.rescale();
+		closed
 	}
 
 	/// How many windows its client has open.
@@ -308,8 +312,8 @@ impl ClientDisplay {
 
 	/// Gives the window at `entity` a frame of `scale` pixels to each unit its
 	/// client counts in, painted afresh onto `frame` as its client may draw
-	/// nothing for it, and tells the client the scale to draw at. Returns
-	/// whether the window had another.
+	/// nothing for it, the scale the client is told of following
+	/// ([`ProtocolState::rescale`]). Returns whether the window had another.
 	pub fn rescale(
 		&mut self,
 		entity: Entity,

@@ -247,8 +247,8 @@ fn two_programs_share_a_page() {
 			}
 		});
 
-	// one crashes, its view saying so, and the other has focus but nothing of
-	// what is still typed until it is taken
+	// one crashes, its view saying so, and the other is given nothing of what
+	// is still typed at it
 	let dead = desk.view(windows[1]);
 	let program = fs_ext::read_to_string(&pid).unwrap();
 	std::process::Command::new("kill")
@@ -265,12 +265,8 @@ fn two_programs_share_a_page() {
 		.unwrap()
 		.contains(&View::NO_SUBJECT)
 		.xpect_true();
-	let foot_view = desk.view(windows[0]);
-	desk.world()
-		.entity(foot_view)
-		.contains::<Focus>()
-		.xpect_true();
 	desk.press(KeyCode::KeyD, Key::Character("d".into()), "d");
+	desk.press(KeyCode::Enter, Key::Enter, "\r");
 	desk.take(windows[0]);
 	desk.type_line(windows[0], "cba", "cba");
 	desk.keep("4-one-gone");

@@ -22,12 +22,12 @@ use beet::prelude::*;
 ///
 /// A page shows a window with [`WaylandView`], and with `page` naming that
 /// page's route `launch` sends its caller there once the first window is open,
-/// the key at its end. Such a launcher is what a workspace opens in a pane,
+/// the key at its end, ending a program that opens none in a minute. Such a launcher is what a workspace opens in a pane,
 /// under its `label`:
 ///
 /// ```bsx
-/// <Route path="editor"><WaylandLauncher command="foot" page="/window"/></Route>
-/// <Route path="window/:key" {ScenePage{document:"Window.bsx"}}/>
+/// <Route path="editor"><WaylandLauncher command="foot" page="/wayland-window"/></Route>
+/// <Route path="wayland-window/:key" {ScenePage{document:"WaylandWindow.bsx"}}/>
 /// ```
 ///
 /// Who may is refused by default and said as [`Shell`](beet::prelude::Shell)
@@ -52,21 +52,10 @@ pub fn WaylandLauncher(
 	#[prop(default)]
 	label: Option<SmolStr>,
 ) -> Result<impl Bundle> {
-	// what a workspace offers leads to a page
-	#[cfg(feature = "desktop")]
-	let opener = page.is_some().then(|| {
-		(PaneOpener, RouteMeta {
-			sidebar_label: Some(
-				label.unwrap_or_else(|| command.clone()).into(),
-			),
-			..default()
-		})
-	});
-	#[cfg(not(feature = "desktop"))]
-	let opener = {
-		let _ = label;
-		None::<()>
-	};
+	let page = page.map(KeyedPage::new);
+	let opener = page
+		.as_ref()
+		.map(|page| page.opener(label.unwrap_or_else(|| command.clone())));
 	let launcher = LauncherDecl {
 		opened_to: OpenedTo::parse(open.as_deref())?,
 		command,
@@ -94,7 +83,7 @@ struct LauncherDecl {
 	opened_to: OpenedTo,
 	command: SmolStr,
 	args: Vec<SmolStr>,
-	page: Option<SmolStr>,
+	page: Option<KeyedPage>,
 }
 
 impl LauncherDecl {
@@ -141,12 +130,13 @@ async fn LaunchClient(cx: ActionContext<Request>) -> Result<Response> {
 	let client = WaylandClient::launch(&cx.caller, caller, process).await?;
 	match page {
 		Some(page) => {
-			WaylandClient::until_open(cx.caller.world(), &client.key).await?;
-			Response::see_other(format!(
-				"{}/{}",
-				page.trim_end_matches('/'),
-				client.key
-			))
+			WaylandClient::until_open(
+				cx.caller.world(),
+				&client.key,
+				WaylandClient::OPENS_WITHIN,
+			)
+			.await?;
+			page.see_other(&client.key)
 		}
 		None => Response::with_json(&client)?,
 	}

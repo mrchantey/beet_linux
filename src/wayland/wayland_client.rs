@@ -70,6 +70,9 @@ struct ClientConnections {
 impl WaylandClient {
 	/// Its socket's name in the directory shared with it.
 	const SOCKET: &'static str = "wayland-0";
+	/// How long a program has to open its first window, by when a slow one
+	/// has.
+	pub const OPENS_WITHIN: Duration = Duration::from_secs(60);
 
 	/// Launches `process` for `owner` in the environment `place` is beneath,
 	/// on the runtime's [`WaylandServer`]. It is given its socket and nothing
@@ -191,10 +194,15 @@ impl WaylandClient {
 		listener: Async<UnixListener>,
 		said: Async<OwnedFd>,
 	) -> Result {
-		let accept = async {
-			loop {
-				let (stream, _) = AsyncSpawner::idle(listener.accept()).await?;
-				let stream = stream.into_inner()?;
+		loop {
+			AsyncSpawner::idle(future::or(
+				listener.readable(),
+				said.readable(),
+			))
+			.await?;
+			// either may be ready, and neither waits where it is not
+			while let Ok((stream, _)) = listener.get_ref().accept() {
+				stream.set_nonblocking(true)?;
 				client
 					.get_mut::<ClientDisplay, _>(move |mut display| {
 						if let Err(err) = display.connect(stream) {
@@ -203,23 +211,17 @@ impl WaylandClient {
 					})
 					.await?;
 			}
-		};
-		let answer = async {
-			loop {
-				AsyncSpawner::idle(said.readable()).await?;
-				client
-					.with_world(|world, client| {
-						world.run_system_cached_with::<_, Result, _, _>(
-							wayland_window::serve_client,
-							client,
-						)
-					})
-					.await???;
-				// a client that never stops talking is always readable
-				async_ext::yield_now().await;
-			}
-		};
-		future::or(accept, answer).await
+			client
+				.with_world(|world, client| {
+					world.run_system_cached_with::<_, Result, _, _>(
+						wayland_window::serve_client,
+						client,
+					)
+				})
+				.await???;
+			// a client that never stops talking is always readable
+			async_ext::yield_now().await;
+		}
 	}
 
 	/// Holds the program until it exits, then despawns the client.
@@ -264,8 +266,13 @@ impl WaylandClient {
 	/// Waits for the client `key` names to open its first window.
 	///
 	/// # Errors
-	/// Errors where it goes before it opens one.
-	pub async fn until_open(world: &AsyncWorld, key: &Rkey) -> Result {
+	/// Errors where it goes before it opens one, and where it opens none
+	/// `within` that long, which ends it, since nothing shows it to end it by.
+	pub async fn until_open(
+		world: &AsyncWorld,
+		key: &Rkey,
+		within: Duration,
+	) -> Result {
 		let (opened, until_open) = OnceValue::oneshot();
 		let client = key.clone();
 		world
@@ -282,9 +289,27 @@ impl WaylandClient {
 				}
 			})
 			.await;
-		until_open.answer().await.ok_or_else(|| {
-			bevyhow!("the program exited before it opened a window")
-		})
+		match async_ext::timeout(within, until_open.answer()).await {
+			Ok(opened) => opened.ok_or_else(|| {
+				bevyhow!("the program exited before it opened a window")
+			}),
+			Err(_) => {
+				let client = key.clone();
+				world
+					.with(move |world: &mut World| {
+						let client = world
+							.query::<(Entity, &Self)>()
+							.iter(world)
+							.find(|(_, other)| other.key == client)
+							.map(|(entity, _)| entity);
+						if let Some(client) = client {
+							world.entity_mut(client).despawn();
+						}
+					})
+					.await;
+				bevybail!("the program opened no window within {within:?}")
+			}
+		}
 	}
 
 	/// What names it.

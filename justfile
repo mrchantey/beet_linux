@@ -40,12 +40,12 @@ test *args:
 test-wayland-clients *args:
 	cargo test --features=cli,wayland --lib -- real_clients --ignored {{args}}
 
-# The desktop in a window of a virtual display, typed into and pressed, and what
-# a frame of a program costs there, both as `just desktop` builds it. Needs
+# The desktop in a window of a virtual display, typed into and pressed, then a
+# program's frames on a gpu, read back and timed, all as `just desktop` builds it. Needs
 # `foot`, `xvfb-run`, `xdotool`, ImageMagick and a gpu adapter, `lavapipe`
 # doing (`mesa-vulkan-drivers`). Leaves its pictures in `target/desktop/`, the
 # costs in `target/desktop-costs.txt`.
 test-desktop-window *args:
 	env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' \
 		cargo test --profile=dev --features=desktop --test desktop_window -- --include-ignored {{args}}
-	cargo test --profile=dev --features=desktop --lib -- measures_a_frame --include-ignored {{args}}
+	cargo test --profile=dev --features=desktop --lib -- gpu_frames --include-ignored {{args}}

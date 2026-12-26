@@ -304,8 +304,9 @@ impl ProtocolState {
 		self.output.current_scale().integer_scale() as u32
 	}
 
-	/// Tells the client its screen has the largest scale of any of its
-	/// windows, none of which is then blurred.
+	/// Tells the client its screen has the largest scale any of its windows
+	/// has, so none is drawn too coarse for the surface showing it. With none
+	/// open it is the last there was.
 	pub fn rescale(&mut self) {
 		let scale = self.windows.iter().map(|window| window.scale).max();
 		if let Some(scale) = scale.filter(|scale| *scale != self.scale()) {

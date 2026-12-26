@@ -4,19 +4,16 @@
 use super::*;
 
 const ENTRY: &str = "beet_linux/examples/desktop/main.bsx";
-const DESKTOP: &[&str] = &[
-	"main.bsx",
-	"Terminal.bsx",
-	"TerminalOf.bsx",
-	"Window.bsx",
-	"WindowOf.bsx",
-	"routes/notes.bsx",
-];
-const WORKSPACE: &[&str] = &[
-	"main.bsx",
-	"Workspace.bsx",
-	"routes/keys.bsx",
-	"templates/Shell.bsx",
+const DOCUMENTS: &[&str] = &[
+	"beet_linux/examples/desktop/Terminal.bsx",
+	"beet_linux/examples/desktop/TerminalOf.bsx",
+	"beet_linux/examples/desktop/WaylandWindow.bsx",
+	"beet_linux/examples/desktop/WaylandWindowOf.bsx",
+	"beet_linux/examples/desktop/routes/notes.bsx",
+	"beet/packages/workspace/main.bsx",
+	"beet/packages/workspace/Workspace.bsx",
+	"beet/packages/workspace/routes/keys.bsx",
+	"beet/packages/workspace/templates/Shell.bsx",
 ];
 /// In css px.
 const SIZE: UVec2 = UVec2::new(900, 360);
@@ -39,22 +36,9 @@ const REPLACED: &[(&str, &str)] = &[
 
 /// The desktop booted, in memory alone.
 async fn desktop() -> PixelHost {
-	let store = BlobStore::new(InMemoryBlobStore::new());
-	for (from, to, paths) in [
-		("examples/desktop", "beet_linux/examples/desktop", DESKTOP),
-		(
-			"../beet/packages/workspace",
-			"beet/packages/workspace",
-			WORKSPACE,
-		),
-	] {
-		let disk = BlobStore::new(ExampleStore::disk(from));
-		for path in paths {
-			let bytes = disk.get(&FwdPath::new(*path).unwrap()).await.unwrap();
-			let path = FwdPath::new(format!("{to}/{path}")).unwrap();
-			store.insert(&path, bytes).await.unwrap();
-		}
-	}
+	// beet sits beside this repository
+	let paths = [&[ENTRY], DOCUMENTS].concat();
+	let store = BlobStore::new(ExampleStore::seeded("..", &paths).await);
 	let entry = FwdPath::new(ENTRY).unwrap();
 	let mut text =
 		String::from_utf8(store.get(&entry).await.unwrap().to_vec()).unwrap();
@@ -146,13 +130,7 @@ async fn hear(
 ) -> Vec<Heard> {
 	let mut all = Vec::new();
 	poll(host, "the client hears", |_| {
-		while let Some(heard) = client.next_heard() {
-			all.push(heard);
-			if is_last(all.last().unwrap()) {
-				return Some(());
-			}
-		}
-		None
+		client.hear_until(&mut all, &is_last).then_some(())
 	})
 	.await;
 	all
@@ -184,14 +162,6 @@ fn current(host: &mut PixelHost) -> String {
 		.single(host.app.world())
 		.map(|pane| pane.title.to_string())
 		.unwrap_or_default()
-}
-
-/// The desktop as a picture, two pixels to the css px.
-async fn picture(host: &mut PixelHost) -> Raster {
-	host.settle_tasks().await;
-	host.settle(60);
-	let buffer = host.app.world().get::<PixelBuffer>(host.host).unwrap();
-	Raster::from_rgba(buffer.size(), &buffer.to_rgba()).unwrap()
 }
 
 /// A page, a shell and a program side by side, each typed into in turn and
@@ -246,11 +216,11 @@ async fn returns_to_the_running_job() {
 		.filter(|heard| matches!(heard, Heard::Key { .. }))
 		.collect::<Vec<_>>()
 		.xpect_eq(vec![alt(true), alt(false)]);
-	picture(&mut host).await.xpect_file_snapshot_as("desktop");
+	host.picture().await.xpect_file_snapshot_as("desktop");
 }
 
-/// What is typed at a program as it ends is nobody's: the focus it leaves
-/// passes to the shell beside it, whose user takes it before it is typed into.
+/// What is typed at a program as it ends is nobody's, a line entered included,
+/// and the shell beside it is typed into once its user turns to it.
 #[beet::test(timeout_ms = 60_000)]
 async fn a_key_for_a_program_that_ended_is_nobodys() {
 	let mut host = desktop().await;
@@ -258,14 +228,15 @@ async fn a_key_for_a_program_that_ended_is_nobodys() {
 	let program = open_program(&mut host).await;
 	program.order(Order::Exit);
 	host.wait_for(ENDED).await;
-	host.type_text("rm notes").await;
-	host.settle_tasks().await;
-	host.count_text("rm notes").await.xpect_eq(0);
-	current(&mut host).xpect_eq("Terminal");
-	host.press(Key::Enter).await;
+	type_line(&mut host, "one two").await;
+	type_line(&mut host, "echo $((20 + 3))").await;
+	current(&mut host).xpect_eq("Program");
+	host.chord(&[Key::Alt], Key::ArrowLeft).await;
 	until_typing_into(&mut host, "Terminal").await;
 	type_line(&mut host, "echo $((40 + 2))").await;
 	host.wait_for("42").await;
+	host.shows("one two").await.xpect_false();
+	host.shows("23").await.xpect_false();
 }
 
 /// Closing a view leaves its program running and shows it again, asking its
@@ -287,11 +258,7 @@ async fn closes_a_view_a_window_and_a_shell() {
 		.xpect_false();
 	host.shows(ENDED).await.xpect_false();
 	// past the three it opens, what is closed
-	host.chord(&[Key::Alt], character("o")).await;
-	for _ in 0..3 {
-		host.press(Key::Tab).await;
-	}
-	host.press(Key::Enter).await;
+	host.open_from_menu(3).await;
 	poll(&mut host, "the program is current", |host| {
 		(current(host) == "Program").then_some(())
 	})
@@ -313,7 +280,8 @@ async fn closes_a_view_a_window_and_a_shell() {
 }
 
 /// Another page and back finds the shell and the program as they were, and the
-/// next launch their panes in place, each saying it ended.
+/// next launch their panes in place, as wide as they were left, each saying it
+/// ended and opened again there.
 #[beet::test(timeout_ms = 60_000)]
 async fn is_found_as_it_was_left() {
 	let mut host = desktop().await;
@@ -321,6 +289,13 @@ async fn is_found_as_it_was_left() {
 	type_line(&mut host, "echo $((40 + 2))").await;
 	host.wait_for("42").await;
 	let program = open_program(&mut host).await;
+	host.click_text("Notes").await;
+	host.wait_for_arrangement("Terminal Program Notes*").await;
+	let even = host.share_of("Notes").await;
+	// the edge of the last pane is its left one
+	host.chord(&[Key::Shift, Key::Alt], Key::ArrowLeft).await;
+	host.wait_for_share("Notes", |share| share > even).await;
+	let shares = shares(&mut host).await;
 	host.goto("/notes").await;
 	host.wait_for_absence("42").await;
 	host.goto("/").await;
@@ -329,20 +304,38 @@ async fn is_found_as_it_was_left() {
 	order(&mut host, &program, Order::Fill(GREEN)).await;
 	host.reload().await;
 	host.wait_for_count(ENDED, 2).await;
-	host.wait_for_in_order(&["Terminal", "Program"]).await;
+	arranged(&mut host).await.xpect_eq("Terminal Program Notes");
+	self::shares(&mut host).await.xpect_eq(shares);
+	// the first of them, the shell's
 	host.click_text("Open again").await;
 	host.wait_for("bash-").await;
+	host.count_text(ENDED).await.xpect_eq(1);
+	arranged(&mut host).await.xpect_eq("Terminal Program Notes");
 }
 
-/// A program gone in the middle of drawing leaves the rest as they were.
+/// How the panes sit, whichever their user is in.
+async fn arranged(host: &mut PixelHost) -> String {
+	host.arrangement().await.replace('*', "")
+}
+
+/// How much of the desktop each pane has.
+async fn shares(host: &mut PixelHost) -> Vec<u32> {
+	let mut shares = Vec::new();
+	for title in ["Terminal", "Program", "Notes"] {
+		shares.push(host.share_of(title).await);
+	}
+	shares
+}
+
+/// A program gone before the frame it drew is shown leaves the rest as they
+/// were.
 #[beet::test(timeout_ms = 60_000)]
 async fn outlives_a_program_gone_mid_redraw() {
 	let mut host = desktop().await;
 	open_shell(&mut host).await;
 	let first = open_program(&mut host).await;
 	let second = open_program(&mut host).await;
-	first.order(Order::Fill(GREEN));
-	drop(first);
+	first.order(Order::Vanish(GREEN));
 	host.wait_for(ENDED).await;
 	order(&mut host, &second, Order::Fill(GREEN)).await;
 	host.count_text(ENDED).await.xpect_eq(1);
@@ -371,7 +364,7 @@ async fn draws_a_menu_over_its_window() {
 		matches!(heard, Heard::MenuPlaced { .. })
 	})
 	.await;
-	picture(&mut host).await.xpect_file_snapshot_as("menu");
+	host.picture().await.xpect_file_snapshot_as("menu");
 }
 
 /// A shell and a program are their entry's to open to, so anyone else at the

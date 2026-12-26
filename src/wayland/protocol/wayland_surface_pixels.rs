@@ -314,8 +314,20 @@ impl WaylandSurfacePixels {
 		}
 	}
 
+	/// Whether nothing shows through any of `pixels`.
+	fn is_opaque(pixels: &[u8]) -> bool {
+		pixels
+			.chunks_exact(Self::BYTES_PER_PIXEL)
+			.fold(u8::MAX, |alpha, pixel| alpha & pixel[3])
+			== u8::MAX
+	}
+
 	/// Draws a row of pixels over another.
 	fn draw_row(over: &[u8], under: &mut [u8]) {
+		// as most rows are, each then a copy
+		if Self::is_opaque(over) {
+			return under.copy_from_slice(over);
+		}
 		for (over, under) in over
 			.chunks_exact(Self::BYTES_PER_PIXEL)
 			.zip(under.chunks_exact_mut(Self::BYTES_PER_PIXEL))
@@ -338,6 +350,9 @@ impl WaylandSurfacePixels {
 
 	/// Undoes the multiplication by alpha.
 	fn straighten(pixels: &mut [u8]) {
+		if Self::is_opaque(pixels) {
+			return;
+		}
 		for pixel in pixels
 			.chunks_exact_mut(Self::BYTES_PER_PIXEL)
 			.filter(|pixel| !matches!(pixel[3], 0 | u8::MAX))
@@ -415,8 +430,8 @@ impl WaylandSurfaceLayer {
 	}
 }
 
-/// A client's buffer in memory it shares, read a pixel at a time since it may
-/// write it meanwhile.
+/// A client's buffer in memory it shares, copied out before it is looked at
+/// since the client may write it meanwhile.
 struct ShmSource {
 	/// The first pixel.
 	start: *const u8,
@@ -466,22 +481,39 @@ impl ShmSource {
 
 	/// Reads the row from `place` on into `row` as rgba.
 	fn read_row(&self, place: UVec2, row: &mut [u8]) {
-		let line = place.y as usize * self.stride;
-		for (x, pixel) in (place.x..)
-			.zip(row.chunks_exact_mut(WaylandSurfacePixels::BYTES_PER_PIXEL))
-		{
-			let column = x as usize * WaylandSurfacePixels::BYTES_PER_PIXEL;
-			// SAFETY: `place` and `row` lie in `Self::size`, all of which
-			// `Self::new` found in the pool, and no reference is made to
-			// memory the client may write
-			let [blue, green, red, alpha] = unsafe {
-				self.start
-					.add(line + column)
-					.cast::<[u8; 4]>()
-					.read_volatile()
+		/// Read at once, where a row is as long.
+		const BLOCK: usize = 64;
+		let start = place.y as usize * self.stride
+			+ place.x as usize * WaylandSurfacePixels::BYTES_PER_PIXEL;
+		// SAFETY: `place` and `row` lie in `Self::size`, all of which
+		// `Self::new` found in the pool, and no reference is made to memory
+		// the client may write
+		let read = |offset: usize| unsafe { self.start.add(start + offset) };
+		let (blocks, rest) = row.as_chunks_mut::<BLOCK>();
+		let rest_start = blocks.len() * BLOCK;
+		for (index, block) in blocks.iter_mut().enumerate() {
+			// SAFETY: as `read` says
+			*block = unsafe {
+				read(index * BLOCK).cast::<[u8; BLOCK]>().read_volatile()
 			};
-			let alpha = if self.has_alpha { alpha } else { u8::MAX };
-			pixel.copy_from_slice(&[red, green, blue, alpha]);
+		}
+		for (offset, byte) in rest.iter_mut().enumerate() {
+			// SAFETY: as `read` says
+			*byte = unsafe { read(rest_start + offset).read_volatile() };
+		}
+		// what shows through is meant to only where the format has it
+		let opaque = if self.has_alpha {
+			0
+		} else {
+			u32::from(u8::MAX) << 24
+		};
+		for pixel in row.as_chunks_mut::<4>().0 {
+			// blue, green, red and alpha, the first the lowest
+			let bgra = u32::from_le_bytes(*pixel);
+			let rgba = (bgra & 0xff00_ff00)
+				| ((bgra >> 16) & 0xff)
+				| ((bgra & 0xff) << 16);
+			*pixel = (rgba | opaque).to_le_bytes();
 		}
 	}
 }
@@ -575,6 +607,38 @@ mod test {
 		let row = |left, right| [None, None, Some(left), Some(right)];
 		drawn(1, 2).xpect_eq([row(0, 0), row(0, 0)].concat());
 		drawn(2, 2).xpect_eq([row(0, 1), row(2, 3)].concat());
+	}
+
+	/// A row is read whole and as rgba, from any place on, its alpha only where
+	/// the format has one.
+	#[beet::test]
+	fn reads_a_row() {
+		// two rows of 20 pixels, a row longer than is read at once
+		let memory = (0..160u8).collect::<Vec<_>>();
+		let read = |format, place: UVec2| {
+			let data = smithay::wayland::shm::BufferData {
+				offset: 0,
+				width: 20,
+				height: 2,
+				stride: 80,
+				format,
+			};
+			let mut row = vec![0; (20 - place.x as usize) * 4];
+			ShmSource::new(memory.as_ptr(), memory.len(), data)
+				.unwrap()
+				.read_row(place, &mut row);
+			row
+		};
+		let expected = |from: u8, alpha: fn(u8) -> u8| {
+			(from..from.next_multiple_of(80))
+				.step_by(4)
+				.flat_map(|blue| [blue + 2, blue + 1, blue, alpha(blue + 3)])
+				.collect::<Vec<_>>()
+		};
+		read(wl_shm::Format::Argb8888, UVec2::new(1, 0))
+			.xpect_eq(expected(4, |alpha| alpha));
+		read(wl_shm::Format::Xrgb8888, UVec2::new(3, 1))
+			.xpect_eq(expected(92, |_| 255));
 	}
 
 	/// What is taken is given back as it drops, and never more than is left.

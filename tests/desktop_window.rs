@@ -12,9 +12,8 @@
 beet::test_main!();
 
 use beet::prelude::*;
-use std::path::Path;
 
-/// Where the run keeps its copy of the example, its records and its pictures.
+/// Where the run keeps its records and its pictures.
 const RUN: &str = "target/desktop";
 /// The display, in device pixels, past the window on every side.
 const DISPLAY: UVec2 = UVec2::new(1600, 1000);
@@ -24,7 +23,7 @@ const WINDOW: UVec2 = UVec2::new(1280, 720);
 const PROGRAM: usize = 0;
 const TERMINAL: usize = 1;
 const NOTES: usize = 2;
-/// The first subject running that no pane shows, listed past what opens.
+/// The first pane closed, whose subject runs on, listed past what opens.
 const UNSHOWN: usize = 3;
 
 /// Three panes are opened, typed into and closed each of its ways, and the next
@@ -33,17 +32,7 @@ const UNSHOWN: usize = 3;
 #[ignore = "needs a display, a gpu adapter and foot: `just test-desktop-window`"]
 async fn a_desktop_lives_in_a_window() {
 	fs_ext::remove(RUN).ok();
-	let example = fs_ext::read_to_string("examples/desktop/main.bsx").unwrap();
-	copy_dir("examples/desktop", &format!("{RUN}/entry"));
-	fs_ext::write(
-		format!("{RUN}/entry/main.bsx"),
-		replace_once(
-			replace_once(example, "../../../beet/", "../../../../beet/"),
-			".beet/desktop",
-			&format!("{RUN}/store"),
-		),
-	)
-	.unwrap();
+	fs_ext::create_dir_all(RUN).unwrap();
 
 	let mut desktop = Desktop::launch(1.).await;
 	desktop.open(NOTES).await;
@@ -74,8 +63,10 @@ async fn a_desktop_lives_in_a_window() {
 	// a key held as the window loses focus is let go
 	desktop.xdotool(&["keydown", "alt"]).await;
 	desktop.leave().await;
+	desktop.has_keyboard().await.xpect_false();
 	desktop.xdotool(&["keyup", "alt"]).await;
 	desktop.enter().await;
+	desktop.has_keyboard().await.xpect_true();
 	let held = desktop.file("held");
 	desktop.type_line(&format!("echo words > {held}")).await;
 	desktop.wait_for_file("held").await.xpect_eq("words");
@@ -102,6 +93,7 @@ async fn a_desktop_lives_in_a_window() {
 	desktop.until_still().await;
 	Desktop::picture("3-shell-ended").await;
 	Desktop::is_running(&pressed).await.xpect_true();
+	desktop.key("alt+Right").await;
 	desktop.key("shift+alt+w").await;
 	Desktop::until_gone(&pressed).await;
 	desktop.until_still().await;
@@ -111,6 +103,13 @@ async fn a_desktop_lives_in_a_window() {
 	// at twice the scale, where a press still lands on what is under it
 	let mut desktop = Desktop::launch(2.).await;
 	Desktop::picture("5-found-again").await;
+	// the middle pane is the shell's, as it was, and opens another there
+	desktop.click(UVec2::new(568, 238)).await;
+	desktop.until_still().await;
+	desktop
+		.type_line(&format!("echo $SHELL > {}", desktop.file("again")))
+		.await;
+	desktop.wait_for_file("again").await.xpect_eq("/bin/bash");
 	desktop.open(PROGRAM).await;
 	let pressed = desktop.marker(2);
 	desktop.type_line(&wait_for_press(&pressed)).await;
@@ -128,20 +127,6 @@ fn wait_for_press(command: &str) -> String {
 	format!(r"printf '\e[?1000h'; read -rsn6; {command}")
 }
 
-fn replace_once(text: String, from: &str, to: &str) -> String {
-	text.matches(from).count().xpect_eq(1);
-	text.replace(from, to)
-}
-
-/// Copies every file beneath `from` to its place beneath `to`.
-fn copy_dir(from: &str, to: &str) {
-	for path in ReadDir::files_recursive(from).unwrap() {
-		let relative = path.strip_prefix(from).unwrap();
-		let to = Path::new(to).join(relative);
-		fs_ext::write(to, fs_ext::read(&path).unwrap()).unwrap();
-	}
-}
-
 /// The desktop running in its window, ended as this is dropped.
 struct Desktop {
 	_process: ChildHandle,
@@ -156,11 +141,20 @@ impl Desktop {
 	async fn launch(scale: f32) -> Self {
 		let process = ChildProcess::new(env!("CARGO_BIN_EXE_beet-linux"))
 			.with_args([
-				format!("--entry={RUN}/entry"),
-				"--server=window,wayland".into(),
+				concat!(
+					"--entry=",
+					env!("CARGO_MANIFEST_DIR"),
+					"/examples/desktop"
+				),
+				"--server=window,wayland",
 			])
 			.with_env("WINIT_X11_SCALE_FACTOR", scale.to_string())
 			.with_env("SHELL", "/bin/bash")
+			// where it keeps its records
+			.with_env(
+				fs_ext::WORKSPACE_ROOT,
+				AbsPath::new(RUN).unwrap().to_string(),
+			)
 			.without_env("WAYLAND_DISPLAY")
 			.spawn()
 			.unwrap();
@@ -234,6 +228,18 @@ impl Desktop {
 		let [x, y] = (DISPLAY - 10).to_array().map(|side| side.to_string());
 		self.xdotool(&["mousemove", &x, &y]).await;
 		self.xdotool(&["windowfocus", "1"]).await;
+	}
+
+	/// Whether the window has the keyboard.
+	async fn has_keyboard(&self) -> bool {
+		// refused where nothing has it
+		let focused = ChildProcess::new("xdotool")
+			.with_args(["getwindowfocus", "-f"])
+			.run_async_unchecked()
+			.await
+			.unwrap()
+			.stdout;
+		String::from_utf8(focused).unwrap().trim() == self.window
 	}
 
 	async fn xdotool(&self, args: &[&str]) {
@@ -332,17 +338,19 @@ async fn poll<Out>(
 	waiting: &str,
 	mut func: impl AsyncFnMut() -> Option<Out>,
 ) -> Out {
-	let polled = async_ext::timeout(Duration::from_secs(20), async {
-		loop {
-			if let Some(out) = func().await {
-				return out;
-			}
-			time_ext::sleep_millis(50).await;
-		}
-	})
+	let polled = poll_ext::poll_async_with(
+		async || {
+			Ok(match func().await {
+				Some(out) => ControlFlow::Break(out),
+				None => ControlFlow::Continue(()),
+			})
+		},
+		Duration::from_secs(20),
+		Duration::from_millis(50),
+	)
 	.await;
 	if polled.is_err() {
 		Desktop::picture("failed").await;
 	}
-	polled.unwrap_or_else(|_| panic!("never came to pass: {waiting}"))
+	polled.unwrap_or_else(|err| panic!("never came to pass: {waiting}, {err}"))
 }
