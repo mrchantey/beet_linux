@@ -1,38 +1,67 @@
 #!/bin/bash
-# Shows a page of this device's runtime full screen, and a plain error in its place for as long as
-# the runtime does not answer. Ends with the browser, which its unit starts again.
+# Shows one page of this device's runtime full screen and no other, and a plain error in its place
+# for as long as the runtime does not answer. Ends with the browser, which its unit starts again.
 #
 #   kiosk <url>
 set -uo pipefail
 url=${1:?usage: kiosk <url>}
-here=/usr/share/beet/kiosk
 # held in the address itself, since the image has nothing to tell the browser what a file is
-offline="data:text/html;charset=utf-8;base64,$(base64 -w0 "$here/offline.html")"
+unanswered="data:text/html;charset=utf-8;base64,$(base64 -w0 /usr/share/beet/kiosk/unanswered.html)"
 
-# what the screen should show now
-wanted() { if wget -q -T 5 -O /dev/null "$url"; then echo "$url"; else echo "$offline"; fi; }
+# what the browser may load, a later rule over an earlier one: whatever a page asks of its own
+# host, and in the page's place this page and the error alone. Each is a regular expression in JSON
+page=${url//./\\\\.}
+host=$(grep -oE '^[^/]+//[^/]+/' <<<"$page")
+filter=$XDG_RUNTIME_DIR/filter.json
+cat >"$filter" <<-RULES
+	[
+		{ "trigger": { "url-filter": ".*" }, "action": { "type": "block" } },
+		{ "trigger": { "url-filter": "^$host" }, "action": { "type": "ignore-previous-rules" } },
+		{ "trigger": { "url-filter": "^blob:" }, "action": { "type": "ignore-previous-rules" } },
+		{ "trigger": { "url-filter": ".*", "resource-type": ["document"], "load-context": ["top-frame"] }, "action": { "type": "block" } },
+		{ "trigger": { "url-filter": "^$page\$" }, "action": { "type": "ignore-previous-rules" } },
+		{ "trigger": { "url-filter": "^data:" }, "action": { "type": "ignore-previous-rules" } }
+	]
+RULES
+
+# what the screen should show now, asked twice since one slow answer is no reason to lose what a page holds
+wanted() {
+	for _ in 1 2; do
+		! wget -q -T 5 -O /dev/null "$url" || { echo "$url"; return; }
+		sleep 1
+	done
+	echo "$unanswered"
+}
 
 # a runtime that is only starting is waited for, rather than shown as an error
-for _ in {1..60}; do
-	shown=$(wanted)
-	[ "$shown" = "$offline" ] || break
-	sleep 0.5
-done
+/usr/libexec/beet/runtime-marker 30 >/dev/null
+shown=$(wanted)
 
 # its log is read as it runs, the one place it says a page did not load
 exec {log}< <(exec cog --platform=drm --platform-params=renderer=modeset \
-	--content-filter="$here/hosts.json" --webprocess-failure=exit "$shown" 2>&1)
+	--content-filter="$filter" --webprocess-failure=exit "$shown" 2>&1)
 browser=$!
-due=0
+due=0 refused=
 while kill -0 "$browser" 2>/dev/null; do
 	if read -r -t 2 -u "$log" line; then
 		echo "$line"
-		# whatever failed gives way to the page, ie a link to a host the device never reaches
-		[[ $line != *"load error"* ]] || shown=
+		case $line in
+		# whatever failed gives way to the page, ie a link to another
+		*"load error"*) shown= ;;
+		# never a browser held to nothing, which is how Cog runs on
+		*"Cannot compile filter"*) kill -9 "$browser" ;;
+		esac
 	fi
 	[ -z "$shown" ] || [ "$SECONDS" -ge "$due" ] || continue
 	due=$((SECONDS + 2))
 	next=$(wanted)
-	[ "$next" = "$shown" ] || { cogctl open "$next" && shown=$next; }
+	[ "$next" != "$shown" ] || continue
+	# a browser refuses while it starts, and one still refusing a minute on is ended
+	if cogctl open "$next"; then
+		shown=$next refused=
+	else
+		: "${refused:=$SECONDS}"
+		[ $((SECONDS - refused)) -lt 60 ] || kill -9 "$browser"
+	fi
 done
 wait "$browser"

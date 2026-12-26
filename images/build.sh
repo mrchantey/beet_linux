@@ -6,8 +6,8 @@
 #   images/build.sh <board> <image> image    the image, its runtime and package laid out by the route
 #
 # An image is its layers in order, each a folder with the same optional parts, `buildroot.config`,
-# `linux.config`, `patches/<package>/`, `overlay/` and `additions.txt`, a later one's over an
-# earlier's: the shared userspace, the board, then each fragment.
+# `linux.config`, `users.table`, `patches/<package>/`, `overlay/` and `additions.txt`, a later one's
+# over an earlier's: the shared userspace, the board, then each fragment.
 #
 # exit 2: an unknown layer or a missing pin, 3: an input failed its pin, 4: a layer's symbol did not
 # survive kconfig, 5: the image was not audited
@@ -63,14 +63,10 @@ if grep -Eq " $kernel\$" "$src/linux/linux.hash" &&
 	exit 3
 fi
 
-# what Buildroot reads beside its own packages: the pins as its hash files, so it checks every
-# download against them too, and each layer's patches
+# the pins as Buildroot hash files, so Buildroot checks every download against them too
 pins=$objdir/pins
 rm -rf "$pins"
 mkdir -p "$pins/linux"
-for layer in "${layers[@]}"; do
-	[ ! -d "$repo/$layer/patches" ] || cp -r "$repo/$layer/patches/." "$pins"
-done
 printf 'sha256  %s  %s\n' "$BEET_KERNEL_SHA256" "$kernel" >"$pins/linux/linux.hash"
 
 ensure_container
@@ -109,22 +105,25 @@ require_survived() {
 	[ -z "$lost" ] || { echo "$lost" >&2; exit 4; }
 }
 
-# every layer's Buildroot config and overlay in order, then the pinned inputs, every path through a
+# every layer's parts in order, then the pinned inputs, every path through a
 # Buildroot variable so the configuration, and with it the build marker, is the same in any checkout
 defconfig=$objdir/beet_defconfig
 external='$(BR2_EXTERNAL_BEET_LINUX_PATH)/..'
 kernel_config=$objdir/linux.config.next
 : >"$kernel_config"
-overlays=()
+overlays=() accounts=() patches=('$(BASE_DIR)/pins')
 for layer in "${layers[@]}"; do
 	[ ! -d "$repo/$layer/overlay" ] || overlays+=("$external/$layer/overlay")
+	[ ! -f "$repo/$layer/users.table" ] || accounts+=("$external/$layer/users.table")
+	[ ! -d "$repo/$layer/patches" ] || patches+=("$external/$layer/patches")
 	[ ! -f "$repo/$layer/linux.config" ] || cat "$repo/$layer/linux.config" >>"$kernel_config"
 done
 {
 	for layer in "${layers[@]}"; do
 		[ ! -f "$repo/$layer/buildroot.config" ] || cat "$repo/$layer/buildroot.config"
 	done
-	printf 'BR2_GLOBAL_PATCH_DIR="%s"\n' '$(BASE_DIR)/pins'
+	printf 'BR2_GLOBAL_PATCH_DIR="%s"\n' "${patches[*]}"
+	printf 'BR2_ROOTFS_USERS_TABLES="%s"\n' "${accounts[*]}"
 	printf 'BR2_LINUX_KERNEL_CUSTOM_TARBALL=y\nBR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="%s"\n' "$BEET_KERNEL_URL"
 	printf 'BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y\nBR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="%s"\n' '$(BASE_DIR)/linux.config'
 	[ -z "${BEET_IMAGE_PACKAGE:-}" ] || overlays+=('$(BASE_DIR)/package')
@@ -149,12 +148,16 @@ else
 	mv "$kernel_config" "$objdir/linux.config"
 fi
 
-# nor a package whose patches changed
-(cd "$pins" && find . -name '*.patch' -exec sha256sum {} +) | LC_ALL=C sort >"$objdir/patches.next"
+# nor a package whose patches changed, built for the board or for the host
+hash_files() { find "$@" \( -type f -o -type l \) -print0 | sort -z | xargs -0 sha256sum; }
+for layer in "${layers[@]}"; do
+	[ ! -d "$repo/$layer/patches" ] || (cd "$repo" && hash_files "$layer/patches")
+done | LC_ALL=C sort >"$objdir/patches.next"
 if [ -d "$objdir/build" ]; then
 	touch "$objdir/patches.txt"
-	for patched in $(LC_ALL=C comm -3 "$objdir/patches.txt" "$objdir/patches.next" | sed -E 's#.* \./([^/]+)/.*#\1#' | sort -u); do
+	for patched in $(LC_ALL=C comm -3 "$objdir/patches.txt" "$objdir/patches.next" | sed -E 's#.*/patches/([^/]+)/.*#\1#' | sort -u); do
 		in_container make -s O="$objdir" "$patched-dirclean"
+		! compgen -G "$objdir/build/host-$patched-[0-9]*" >/dev/null || in_container make -s O="$objdir" "host-$patched-dirclean"
 	done
 fi
 mv "$objdir/patches.next" "$objdir/patches.txt"
@@ -172,20 +175,20 @@ fi
 
 # the build marker, a content hash of the configuration and every file the image is made from: each
 # layer's parts, the scripts that assemble them, and the image's runtime and package
-inputs=(images/{users.table,Config.in,external.desc,external.mk,build.sh,post-build.sh,audit.sh,refuse.sh})
+inputs=(images/{Config.in,external.desc,external.mk,build.sh,post-build.sh,audit.sh,refuse.sh})
 for layer in "${layers[@]}"; do
 	if [ "$layer" = images ]; then
-		inputs+=(images/{buildroot.config,linux.config,additions.txt,overlay})
+		for part in buildroot.config linux.config users.table patches overlay additions.txt; do
+			[ ! -e "$repo/$layer/$part" ] || inputs+=("$layer/$part")
+		done
 	else
 		mapfile -t -O "${#inputs[@]}" inputs < <(cd "$repo" && find "$layer" -mindepth 1 -maxdepth 1 ! -name '*.md' ! -name '*.bsx')
 	fi
 done
-hash_files() { find "$@" \( -type f -o -type l \) -print0 | sort -z | xargs -0 sha256sum; }
 BEET_BUILD=$(
 	{
 		printf '%s\n' "$container_image" "$BUILDROOT_SHA256" "$BEET_KERNEL_SHA256" "$BEET_DATA_DEVICE" "${layers[@]}"
 		sha256sum <"$objdir/.config"
-		cd "$pins" && hash_files .
 		cd "$repo" && hash_files "${inputs[@]}"
 		[ -z "${BEET_IMAGE_PACKAGE:-}" ] || { cd "$package" && hash_files .; }
 	} | sha256sum | cut -c1-12

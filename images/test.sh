@@ -81,12 +81,18 @@ expect "a cold boot is ready, its runtime answering the image's build marker whe
 	'diag failed 0' 'BEET_JOURNAL_END' "${boot_diagnostics[@]}" -- \
 	"$repo/images/vm.sh" "$board" "$image"
 
+# the kernel argument running a command in place of the image's runtime: runtime_runs <command>
+runtime_runs() {
+	echo "systemd.set_credential_binary=systemd.unit-dropin.beet-runtime.service:$(
+		printf '[Service]\nExecStart=\nExecStart=%s\n' "$1" | base64 -w0
+	)"
+}
+
 if [ "$runtime" != none ]; then
 	# a unit systemd holds as active, over one that would answer
-	silent=$(printf '[Service]\nExecStart=\nExecStart=/bin/sleep infinity\n' | base64 -w0)
 	expect "a runtime that runs and never answers is no ready image" 3 "BEET_FAILED $build state=running runtime=silent" -- \
 		"$repo/images/vm.sh" "$board" "$image" \
-		--append "systemd.set_credential_binary=systemd.unit-dropin.beet-runtime.service:$silent"
+		--append "$(runtime_runs '/bin/sleep infinity')"
 fi
 
 # printed by a shell alone, since the console echoes what is typed as it was
@@ -104,32 +110,51 @@ QemuDirect)
 	# a kiosk's browser draws over what the guest shows by itself
 	if [[ " $BEET_LAYERS " == *" images/fragments/kiosk "* ]]; then
 		# the kiosk package's page before its press and after, and the plain error
-		before=101820 after=206040 offline=601818
+		before=101820 after=206040 unanswered=601818
 		# read back through the runtime's own records, whose answer ends no line
 		count="wget -qO- 'http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=com.example.kiosk.presses&rkey=self'; echo"
 		# the page's process filtered and in a namespace of its own, by the browser
 		isolated='w=$(pidof -s WPEWebProcess); grep Seccomp: /proc/$w/status; [ $(readlink /proc/$w/ns/pid) = $(readlink /proc/1/ns/pid) ] || echo apart-$((40 + 2))'
-		# a host off the device, asked for as the browser's own user, on the bus only it has
-		away='systemd-run -q --wait -p User=kiosk -p PrivateTmp=yes -p JoinsNamespaceOf=beet-kiosk.service -E "$(tr "\0" "\n" </proc/$(pidof cog)/environ | grep ^DBUS_SESSION_BUS_ADDRESS)" cogctl open http://192.0.2.1/'
-		# killed, and back as itself, its unit having started it once more and no more than once
+		# a page asked for as the browser's own user, on the bus only it has: opens <url>
+		opens() {
+			echo 'type:systemd-run -q --wait -p User=kiosk -p PrivateTmp=yes -p JoinsNamespaceOf=beet-kiosk.service -E "$(tr "\0" "\n" </proc/$(pidof cog)/environ | grep ^DBUS_SESSION_BUS_ADDRESS)" cogctl open '"$1"
+		}
+		# each refused by the browser's own filter, rather than by there being no network
+		refused='echo refused-$(journalctl -u beet-kiosk --no-pager | grep -c "blocked by a content blocker")'
+		# an address the device itself holds, which refuses a connection at once where the unit lets one out
+		reach='reach() { wget -T 5 -O- http://192.0.2.1:9/ 2>&1; }; ip addr add 192.0.2.1/32 dev lo'
+		outside='reach | grep -q refused && echo outside-$((40 + 2))'
+		inside='(echo $BASHPID >/sys/fs/cgroup/system.slice/beet-kiosk.service/cgroup.procs; reach) | grep -q "timed out" && echo inside-$((40 + 2))'
+		# how often the unit has started its browser again
+		restarts='echo restarts-$(systemctl show -P NRestarts beet-kiosk)'
 		killed='killall -9 cog; until systemctl show -P NRestarts beet-kiosk | grep -qx 1; do sleep 1; done; echo restarted-$((40 + 2))'
-		expect "the kiosk boots to its page, hears a key, goes nowhere else, and is back after its browser is killed and its runtime stops" 0 \
-			"BEET_READY $build" 'step wait:.count.:1' 'step wait:restarted-42' -- \
+		given_up='until systemctl is-failed -q beet-kiosk; do killall -q -9 cog; sleep 1; done; echo ended-$(systemctl show -P NRestarts beet-kiosk)'
+		expect "the kiosk boots to its page, hears a key, shows no other, and is back after its browser is killed and its runtime stops" 0 \
+			"BEET_READY $build" 'step wait:.count.:1' 'step wait:refused-2' 'step wait:inside-42' 'step wait:restarts-1' \
+			'step wait:ended-5' -- \
 			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
 			--step "shows:$before" --step screenshot:kiosk --step key:ret --step "shows:$after" \
 			--step "type:$count" --step 'wait:.count.:1' --step key:ret --step "shows:$before" \
 			--step "type:$isolated" --step 'wait:Seccomp:.2' --step 'wait:apart-42' \
-			--step "type:$away" --step "hides:$before" --step "shows:$before" \
+			--step "$(opens http://192.0.2.1/)" --step "hides:$before" --step "shows:$before" \
+			--step "$(opens http://127.0.0.1:8337/image/build)" --step "hides:$before" --step "shows:$before" \
+			--step "type:$refused" --step 'wait:refused-2' \
+			--step "type:$reach" --step "type:$outside" --step 'wait:outside-42' --step "type:$inside" --step 'wait:inside-42' \
+			--step "type:$restarts" --step 'wait:restarts-0' \
 			--step "type:$killed" --step 'wait:restarted-42' --step "hides:$before" --step "shows:$before" \
 			--step key:ret --step "shows:$after" \
-			--step 'type:systemctl stop beet-runtime' --step "shows:$offline" --step screenshot:offline \
-			--step 'type:systemctl start beet-runtime' --step "shows:$after"
+			--step 'type:systemctl stop beet-runtime' --step "shows:$unanswered" --step screenshot:unanswered \
+			--step 'type:systemctl start beet-runtime' --step "shows:$after" \
+			--step "type:$restarts" --step 'wait:restarts-1' \
+			--step "type:$given_up" --step 'wait:ended-5'
 
-		late=$(printf '[Service]\nExecStartPre=/bin/sleep 60\nTimeoutStartSec=120\n' | base64 -w0)
-		expect "the kiosk's page appears once a runtime that starts late answers" 0 \
-			"BEET_READY $build" "step shows:$before" -- \
-			"$repo/images/vm.sh" "$board" "$image" \
-			--append "systemd.set_credential_binary=systemd.unit-dropin.beet-runtime.service:$late" --step "shows:$before"
+		# what the browser loaded, in order, the guest's screen being read only once it is ready
+		loaded='echo loaded-$(journalctl -u beet-kiosk --no-pager | grep "Loaded successfully" | grep -o "<[a-z]*:" | uniq | tr -d "<\n")'
+		late='/bin/sh -c "sleep 100; exec /usr/bin/beet --package=fs:/usr/share/beet/package"'
+		expect "the kiosk shows the plain error while its runtime starts late, then the page" 0 \
+			"BEET_READY $build" "step shows:$before" 'step wait:loaded-data:http:' -- \
+			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE $(runtime_runs "$late")" \
+			--step "shows:$before" --step "type:$loaded" --step 'wait:loaded-data:http:'
 	elif [[ " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
 		# KEY_A is 30, and the tablet's axes are ABS_X 0 and ABS_Y 1
 		expect "a test reads the guest's screen, presses a key and moves the pointer" 0 \

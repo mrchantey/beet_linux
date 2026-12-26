@@ -99,10 +99,11 @@ impl Image {
 
 /// Part of an image's declaration several images include. Its folder,
 /// `images/fragments/<name>/`, holds any of `buildroot.config`, the packages
-/// it adds, `linux.config`, the kernel symbols it sets, `patches/<package>/`,
-/// its fixes to one, `overlay/`, its units and files, and `additions.txt`, the
-/// packages, drivers, enabled units, accounts, setuid files and libraries it
-/// adds past the others, which the image's audit holds it to.
+/// it adds, `linux.config`, the kernel symbols it sets, `users.table`, the
+/// accounts it adds, `patches/<package>/`, its fixes to one, `overlay/`, its
+/// units and files, and `additions.txt`, the packages, drivers, enabled units,
+/// accounts, setuid files and libraries it adds past the others, which the
+/// image's audit holds it to.
 ///
 /// ```bsx
 /// <ImageFragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>

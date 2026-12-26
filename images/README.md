@@ -17,6 +17,7 @@ Every layer is a folder with the same parts, each optional:
 | --- | --- |
 | `buildroot.config` | Buildroot symbols, ie the packages it installs |
 | `linux.config` | kernel symbols |
+| `users.table` | the accounts it adds, as Buildroot writes them |
 | `patches/<package>/` | fixes to a package Buildroot builds, each until its upstream releases it |
 | `overlay/` | units and files, over the layers before it |
 | `additions.txt` | the packages, drivers, enabled units, accounts, setuid files and libraries it adds, which the audit holds it to |
@@ -82,9 +83,11 @@ A package answers its image's build marker on one route, over the folder the ima
 
 The `kiosk` fragment shows the package's own page full screen, over a board's screen fragment: `<Image name="kiosk" fragments=["screen", "kiosk"] package="images/packages/kiosk"/>`. The browser is WPE WebKit and its launcher Cog, both the pinned Buildroot's, drawing through the kernel's display driver with no compositor.
 
-`beet-kiosk.service` runs it as the `kiosk` account, each web process in WebKit's own sandbox. It waits for the runtime to answer, shows a plain error in the page's place for as long as it does not, and starts the browser again when it ends, five times in five minutes and then no more. The unit reaches the loopback and no other host, and Cog's content filter, `hosts.json`, holds a page to the runtime's own address, the page put back in place of any other.
+`beet-kiosk.service` runs it as the `kiosk` account, each web process in WebKit's own sandbox. It waits for the runtime to answer, shows a plain error in the page's place for as long as it does not, and starts the browser again when it ends, five starts in five minutes and then no more. A page that hangs in a browser still running stays as it is.
 
-A package a kiosk shows answers `/`, and ships the runtime its page needs in the tab, which the build lays out with it.
+The unit reaches the loopback and no other host. Within it Cog's content filter, written from the page's address, holds the screen to that one page, put back in place of any other, and what the page loads to the runtime's own host.
+
+A package a kiosk shows answers `/`, holds every screen it has in that page, and ships the runtime its page needs in the tab, which the build lays out with it.
 
 ## The audit
 

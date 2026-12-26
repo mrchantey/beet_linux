@@ -1,6 +1,0 @@
-[
-	{ "trigger": { "url-filter": ".*" }, "action": { "type": "block" } },
-	{ "trigger": { "url-filter": "^http://127\\.0\\.0\\.1:8337/" }, "action": { "type": "ignore-previous-rules" } },
-	{ "trigger": { "url-filter": "^data:" }, "action": { "type": "ignore-previous-rules" } },
-	{ "trigger": { "url-filter": "^blob:" }, "action": { "type": "ignore-previous-rules" } }
-]
