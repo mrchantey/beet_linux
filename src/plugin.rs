@@ -41,6 +41,7 @@ impl Plugin for ToolsPlugin {
 			.register_type::<PinArchPackage>()
 			.register_type::<BuildArchPackage>()
 			.register_type::<TestArchPackage>()
+			.register_type::<TestArchScreen>()
 			.register_type::<BootMethod>()
 			.register_type::<SourceRole>()
 			.register_type::<StockAndroid>()
