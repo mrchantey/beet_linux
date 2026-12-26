@@ -11,7 +11,7 @@ use beet::prelude::*;
 ///
 /// ```bsx
 /// <Image name="base" package="images/packages/base"/>
-/// <Image name="screen" fragments=["screen"] package="images/packages/base"/>
+/// <Image name="screen" fragments=["screen"] package="images/packages/screen"/>
 /// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]

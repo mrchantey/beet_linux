@@ -13,8 +13,8 @@ file; the entry slots its verbs beneath it.
 		license="GPL-2.0-only"/>
 	<!-- the shared userspace and a runtime, and nothing else -->
 	<Image name="base" package="images/packages/base"/>
-	<!-- the same with a screen, which a test reads and types into -->
-	<Image name="screen" fragments=["screen"] package="images/packages/base"/>
+	<!-- a page on the guest's own screen, which a test works by key and pointer -->
+	<Image name="screen" fragments=["screen"] package="images/packages/screen"/>
 	<!-- the same with a runtime linking a library of the image's own -->
 	<Image name="tls" fragments=["tls"] package="images/packages/tls"/>
 	<slot/>

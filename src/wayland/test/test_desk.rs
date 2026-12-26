@@ -6,10 +6,8 @@ use beet::exports::bevy::input::keyboard::Key;
 use beet::exports::bevy::input::keyboard::KeyCode;
 use beet::exports::bevy::input::keyboard::KeyboardInput;
 use beet::exports::bevy::input::mouse::MouseButton;
-use beet::exports::bevy::input::mouse::MouseButtonInput;
 use beet::exports::bevy::math::UVec2;
 use beet::exports::bevy::math::Vec2;
-use beet::exports::bevy_window::CursorMoved;
 use beet::prelude::*;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -366,10 +364,8 @@ impl Desk {
 	/// Points at `position` of the panel.
 	pub fn hover(&mut self, position: Vec2) {
 		let window = self.panel;
-		self.world().write_message(CursorMoved {
-			window,
-			position,
-			delta: None,
+		self.world().with_state::<PointerWriter, _>(|mut pointer| {
+			pointer.moved(window, position);
 		});
 		self.settle();
 	}
@@ -378,13 +374,13 @@ impl Desk {
 	pub fn click(&mut self, position: Vec2, button: MouseButton) {
 		let window = self.panel;
 		self.hover(position);
-		for state in [ButtonState::Pressed, ButtonState::Released] {
-			self.world().write_message(MouseButtonInput {
-				button,
-				state,
+		self.world().with_state::<PointerWriter, _>(|mut pointer| {
+			pointer.button(window, button, ButtonState::Pressed).button(
 				window,
-			});
-		}
+				button,
+				ButtonState::Released,
+			);
+		});
 		self.settle();
 	}
 

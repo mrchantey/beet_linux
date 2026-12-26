@@ -435,7 +435,6 @@ pub(super) mod test {
 		Userspace {
 			libc: "glibc".into(),
 			init: "systemd".into(),
-			runtime_workspace: "../beet".into(),
 		}
 	}
 
