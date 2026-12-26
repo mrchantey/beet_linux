@@ -51,6 +51,7 @@ use wayland_protocols::xdg::shell::client::xdg_wm_base;
 use wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 
 /// A client's end held by the test. Dropping it is the client crashing.
+#[derive(Debug)]
 pub struct TestClient {
 	orders: mpsc::Sender<Order>,
 	heard: mpsc::Receiver<Heard>,

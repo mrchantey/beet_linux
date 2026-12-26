@@ -193,7 +193,7 @@ impl WaylandClient {
 	) -> Result {
 		let accept = async {
 			loop {
-				let (stream, _) = listener.accept().await?;
+				let (stream, _) = AsyncSpawner::idle(listener.accept()).await?;
 				let stream = stream.into_inner()?;
 				client
 					.get_mut::<ClientDisplay, _>(move |mut display| {
@@ -206,7 +206,7 @@ impl WaylandClient {
 		};
 		let answer = async {
 			loop {
-				said.readable().await?;
+				AsyncSpawner::idle(said.readable()).await?;
 				client
 					.with_world(|world, client| {
 						world.run_system_cached_with::<_, Result, _, _>(
@@ -239,10 +239,10 @@ impl WaylandClient {
 			print(process.stdout.take()),
 			print(process.stderr.take()),
 		);
-		let exit = future::or(process.wait(), async {
+		let exit = AsyncSpawner::idle(future::or(process.wait(), async {
 			printed.await;
 			future::pending().await
-		})
+		}))
 		.await;
 		match exit {
 			Ok(0) => debug!("a Wayland client exited"),

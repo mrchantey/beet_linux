@@ -6,10 +6,8 @@ use beet::exports::bevy::input::keyboard::Key;
 use beet::exports::bevy::input::keyboard::KeyCode;
 use beet::exports::bevy::input::keyboard::KeyboardInput;
 use beet::exports::bevy::input::mouse::MouseButton;
-use beet::exports::bevy::input::mouse::MouseButtonInput;
 use beet::exports::bevy::math::UVec2;
 use beet::exports::bevy::math::Vec2;
-use beet::exports::bevy_window::CursorMoved;
 use beet::prelude::*;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -20,20 +18,27 @@ pub struct Desk {
 	pub panel: Entity,
 	/// Where clients are launched from.
 	pub room: Entity,
-	/// Each scripted client that has connected.
-	clients: Arc<Mutex<Vec<TestClient>>>,
+	engine: TestEngine,
 }
 
 /// Starts [`TestClient`]s in this process and any other program on the
 /// machine as it is, neither in a unit of its own.
-#[derive(Clone)]
-struct TestEngine {
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[component(on_insert = EnvironmentEngine::on_insert::<Self>)]
+pub struct TestEngine {
+	#[reflect(ignore)]
 	clients: Arc<Mutex<Vec<TestClient>>>,
 }
 
 impl TestEngine {
 	/// The command a [`TestClient`] is, given its title and its color.
 	const SCRIPTED: &'static str = "scripted";
+
+	/// The last scripted client started, held by whoever takes it.
+	pub fn take_client(&self) -> Option<TestClient> {
+		self.clients.lock().unwrap().pop()
+	}
 }
 
 impl EnvironmentEngineProvider for TestEngine {
@@ -110,10 +115,15 @@ impl Desk {
 	pub fn new() -> Self { Self::sized(Self::PANEL) }
 
 	pub fn sized(panel: UVec2) -> Self {
-		let clients = Arc::<Mutex<Vec<_>>>::default();
 		let mut app = App::new();
-		app.add_plugins((
-			MinimalPlugins,
+		app.add_plugins(MinimalPlugins);
+		Self::of(app, panel, PixelFormat::Rgb888)
+	}
+
+	/// The desk in `app`, which has whatever runs and shows it.
+	pub fn of(mut app: App, panel: UVec2, format: PixelFormat) -> Self {
+		let engine = TestEngine::default();
+		app.install_types::<(
 			RealtimeParsePlugin,
 			SurfaceInputPlugin,
 			PixelPlugin,
@@ -121,18 +131,20 @@ impl Desk {
 			BsxDefaultsPlugin,
 			RouterPlugin,
 			WaylandPlugin,
-		));
+		)>();
+		app.finish();
+		app.cleanup();
 		let world = app.world_mut();
 		// two panes in a row, each filled by its view
 		world
 			.global_mut()
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
-				Rule::class("panes").with_value(
+				Rule::class("halves").with_value(
 					style::properties::DisplayProp,
 					style::Display::Flex,
 				),
-				Rule::class("pane")
+				Rule::class("half")
 					.with_value(
 						style::properties::Width,
 						style::Length::Percent(50.),
@@ -157,14 +169,12 @@ impl Desk {
 			.spawn((
 				Environment::new("room", AbsPath::new_unchecked("/tmp"))
 					.with_inherit("PATH"),
-				EnvironmentEngine::new(TestEngine {
-					clients: clients.clone(),
-				}),
+				engine.clone(),
 			))
 			.id();
 		let panel = world
 			.spawn((
-				PixelBuffer::new(panel, PixelFormat::Rgb888),
+				PixelBuffer::new(panel, format),
 				Pointer::default(),
 				SurfaceRef::self_referential(),
 				SurfaceCaller(Caller::Package),
@@ -178,7 +188,7 @@ impl Desk {
 			app,
 			panel,
 			room,
-			clients,
+			engine,
 		};
 		desk.until("the server serves", |desk| {
 			desk.world().get::<ServesWayland>(server).is_some()
@@ -274,7 +284,7 @@ impl Desk {
 		Scripted {
 			key,
 			window,
-			client: self.clients.lock().unwrap().pop().unwrap(),
+			client: self.engine.take_client().unwrap(),
 		}
 	}
 
@@ -306,7 +316,7 @@ impl Desk {
 			.iter()
 			.map(|key| {
 				format!(
-					r#"<div class="pane"><WaylandView {{View{{subject:"{key}"}}}}>closed</WaylandView></div>"#
+					r#"<div class="half"><WaylandView {{View{{subject:"{key}"}}}}>closed</WaylandView></div>"#
 				)
 			})
 			.collect::<String>();
@@ -314,7 +324,7 @@ impl Desk {
 		let world = self.world();
 		let body = BsxParser::body(
 			world,
-			&format!(r#"<div class="panes">{panes}</div>"#),
+			&format!(r#"<div class="halves">{panes}</div>"#),
 		)
 		.unwrap();
 		let page = world.spawn(ChildOf(panel)).id();
@@ -365,26 +375,24 @@ impl Desk {
 
 	/// Points at `position` of the panel.
 	pub fn hover(&mut self, position: Vec2) {
-		let window = self.panel;
-		self.world().write_message(CursorMoved {
-			window,
-			position,
-			delta: None,
+		let panel = self.panel;
+		self.world().with_state::<PointerWriter, _>(|mut writer| {
+			writer.moved(panel, position);
 		});
 		self.settle();
 	}
 
 	/// Clicks `button` at `position` of the panel.
 	pub fn click(&mut self, position: Vec2, button: MouseButton) {
-		let window = self.panel;
+		let panel = self.panel;
 		self.hover(position);
-		for state in [ButtonState::Pressed, ButtonState::Released] {
-			self.world().write_message(MouseButtonInput {
+		self.world().with_state::<PointerWriter, _>(|mut writer| {
+			writer.button(panel, button, ButtonState::Pressed).button(
+				panel,
 				button,
-				state,
-				window,
-			});
-		}
+				ButtonState::Released,
+			);
+		});
 		self.settle();
 	}
 

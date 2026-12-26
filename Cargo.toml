@@ -111,6 +111,13 @@ name = "beet-linux"
 path = "src/main.rs"
 required-features = ["cli"]
 
+# the binary above in a window, a process of its own
+[[test]]
+name = "desktop_window"
+path = "tests/desktop_window.rs"
+harness = false
+required-features = ["desktop"]
+
 # profiles mirror beet's: fast test builds, lightly optimized dev, optimized deps
 [profile.test]
 opt-level = 0

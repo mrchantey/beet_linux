@@ -1,6 +1,10 @@
 //! Two clients in a page, its panel a buffer in memory: scripted ones, whose
 //! every pixel and event is known, and with [`real_clients`] programs of
 //! others.
+#[cfg(feature = "desktop")]
+mod costs;
+#[cfg(feature = "desktop")]
+mod desktop;
 mod real_clients;
 pub mod test_client;
 mod test_desk;
@@ -543,6 +547,13 @@ fn outlives_a_crash() {
 	desk.world().get::<Focus>(dead).xpect_none();
 	blue.order(&mut desk, Order::AskFrame);
 	blue.hear(&mut desk, |heard| heard == &Heard::FrameShown);
+	// typed at red as it went, so no key of blue's until its user takes it
+	desk.press(KeyCode::KeyA, Key::Character("a".into()), "a");
+	blue.order(&mut desk, Order::Fill(BLUE))
+		.iter()
+		.any(|heard| matches!(heard, Heard::Key { .. }))
+		.xpect_false();
+	desk.press(KeyCode::Enter, Key::Enter, "\n");
 	desk.press(KeyCode::KeyB, Key::Character("b".into()), "b");
 	blue.hear(&mut desk, |heard| {
 		heard

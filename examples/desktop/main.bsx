@@ -19,6 +19,7 @@ machine's tools and no file of a person's, and reaches no network.
 <Collection name="org.beet.ui.pane"/>
 <CallOnReady {(WindowServer, WaylandServer, SweepDescendants)}>
 	<RequireCfg cfg="feature:desktop"/>
+	<RuntimeConfig title="Desktop" description="A workspace of pages, terminals and programs"/>
 	<FsStore path=".beet/desktop" {(JsonTableStore{path:"records"}, UserTableStore)}/>
 	<Router {Layout(Document("workspace/Shell.bsx"))}>
 		<Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
