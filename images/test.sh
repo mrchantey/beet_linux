@@ -130,6 +130,9 @@ expect "repeated boots leave the built images unchanged" 0 -- \
 expect "the image is named by Buildroot's release alone" 0 "^VERSION=$BUILDROOT_VERSION\$" -- \
 	cat "$objdir/target/usr/lib/os-release"
 
+expect "the configuration names no commit, which would start every build over" 0 '^BR2_EXTERNAL_BEET_LINUX_VERSION=""$' -- \
+	cat "$objdir/.config"
+
 zero=0000000000000000000000000000000000000000000000000000000000000000
 
 # a bad pin refuses before Buildroot is read or extracted
