@@ -3,8 +3,12 @@
 //! place of `foot`, each opened from the menu.
 use super::*;
 
-const ENTRY: &str = "beet_linux/examples/desktop/main.bsx";
+/// The entry's directory, the root of the store it boots from, as a launch
+/// roots it. Beet sits beside this repository.
+const ENTRY_DIR: FwdPath = fwd_path!("beet_linux/examples/desktop");
+const ENTRY: &str = "main.bsx";
 const DOCUMENTS: &[&str] = &[
+	"beet_linux/examples/desktop/main.bsx",
 	"beet_linux/examples/desktop/Terminal.bsx",
 	"beet_linux/examples/desktop/TerminalOf.bsx",
 	"beet_linux/examples/desktop/WaylandWindow.bsx",
@@ -36,9 +40,10 @@ const REPLACED: &[(&str, &str)] = &[
 
 /// The desktop booted, in memory alone.
 async fn desktop() -> PixelHost {
-	// beet sits beside this repository
-	let paths = [&[ENTRY], DOCUMENTS].concat();
-	let store = BlobStore::new(ExampleStore::seeded("..", &paths).await);
+	let store = ExampleStore::seeded("..", DOCUMENTS)
+		.await
+		.with_subfolder(ENTRY_DIR)
+		.xmap(BlobStore::new);
 	let entry = FwdPath::new(ENTRY).unwrap();
 	let mut text =
 		String::from_utf8(store.get(&entry).await.unwrap().to_vec()).unwrap();
