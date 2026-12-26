@@ -1,0 +1,1 @@
+kiosk -1 kiosk -1 * /var/lib/beet-kiosk /bin/false video,input,render The screen's browser

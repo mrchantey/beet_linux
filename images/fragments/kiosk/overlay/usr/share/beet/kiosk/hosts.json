@@ -1,0 +1,5 @@
+[
+	{ "trigger": { "url-filter": ".*" }, "action": { "type": "block" } },
+	{ "trigger": { "url-filter": "^http://127\\.0\\.0\\.1:8337/" }, "action": { "type": "ignore-previous-rules" } },
+	{ "trigger": { "url-filter": "^file:///usr/share/beet/kiosk/" }, "action": { "type": "ignore-previous-rules" } }
+]

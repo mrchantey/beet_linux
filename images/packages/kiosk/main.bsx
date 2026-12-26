@@ -1,0 +1,29 @@
+<!--
+The kiosk image's package: one page a browser on the same device shows full
+screen, served on the loopback alone. A press is answered twice: the page's own
+script counts it in the browser, and the runtime keeps a count of its own,
+which anything on the device reads back at `/xrpc`.
+-->
+<Package name="beet-kiosk" version="0.1.0">
+	<Runtime name="beet" platform="linux-arm64" features=["scene"]/>
+	<!-- answers the page's scripts, so the browser boots no wasm -->
+	<Runtime name="beet-thin" platform="thin-web"/>
+</Package>
+<!-- the presses this device has kept, moved one at a time and never set -->
+<Collection name="com.example.kiosk.presses" owner="package" key="literal:self" read="anyone">
+	<CounterField name="count" increment="anyone"/>
+</Collection>
+<InMemoryTableStore {PackageTableStore}/>
+<HttpServer {CallOnReady}>
+	<IndexedDbStore bx:cfg="feature:web" db_name="beet-kiosk" {(JsonTableStore{path:".records"}, UserTableStore)}/>
+	<!-- the page reaches the runtime serving it and no other host -->
+	<Router {(RequestLogger, AllowedHostsPolicy, AllowedHosts{hosts:[]}, Layout(Document("templates/Shell.bsx")))}>
+		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
+		<Route path="package" {ServePackage}/>
+		<ServeRuntimes/>
+		<ServeScriptSandbox/>
+		<ServerIslands/>
+		<ServeRecords/>
+		<Route path="/" {ScenePage{document:"press.bsx"}}/>
+	</Router>
+</HttpServer>

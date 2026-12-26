@@ -1,0 +1,32 @@
+[Unit]
+Description=The runtime's page, full screen in a browser
+ConditionPathExists=/usr/share/beet/package
+Wants=beet-runtime.service
+After=beet-runtime.service
+# back after a crash, but never for ever: five starts in five minutes, then the failure stands
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=kiosk
+# one bus of the browser's own, so nothing else on the device steers it
+ExecStart=/usr/bin/dbus-run-session -- /usr/libexec/beet/kiosk http://127.0.0.1:8337/
+Restart=always
+RestartSec=1
+RuntimeDirectory=beet-kiosk
+RuntimeDirectoryMode=0700
+StateDirectory=beet-kiosk
+Environment=XDG_RUNTIME_DIR=/run/beet-kiosk HOME=/var/lib/beet-kiosk
+# a page is drawn on the CPU, and shown by the kernel's display driver alone
+Environment=WEBKIT_SKIA_ENABLE_CPU_RENDERING=1 COG_PLATFORM_DRM_CURSOR=1
+
+# the loopback is the only host the browser reaches, whatever a page asks for
+IPAddressDeny=any
+IPAddressAllow=localhost
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
