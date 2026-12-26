@@ -14,9 +14,6 @@ default = []
 # what makes a flagless `cargo run` fail with cargo's own guidance. The CLI features
 # enable scene loading and help rendering.
 cli = [
-	# a source entry compiles into its package record before it loads
-	"beet/compile",
-	"beet/scene",
 	"beet/serde_plain",
 	"beet/markdown",
 	"beet/style",
@@ -44,6 +41,10 @@ beet = { path = "../beet", default-features = false, features = [
 	"byte_stream",
 	# a netboot board's kernel log, sent to this host by netconsole
 	"udp",
+	# an image's package, compiled from its own files, and its runtime built
+	"scene",
+	"compile",
+	"infra",
 ] }
 # sha256 of pinned sources, netboot files and the box network's SSID, beet's
 # version

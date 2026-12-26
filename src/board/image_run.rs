@@ -1,12 +1,11 @@
 use crate::prelude::*;
 use beet::prelude::*;
 
-/// A host workflow script, driven by the pins its declaration holds: a
-/// board's under `images/`, the kiosk APK's or the Arch package's.
+/// A host workflow script, driven by the pins its declaration holds: an
+/// image's under `images/`, the kiosk APK's or the Arch package's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageScript {
-	/// `images/build.sh`, the board's image built rootless in the pinned
-	/// container.
+	/// `images/build.sh`, an image built rootless in the pinned container.
 	Build,
 	/// `images/vm.sh`, the image booted in QEMU with readiness markers, on
 	/// the machine nearest the board.
@@ -47,7 +46,7 @@ pub struct ImageRun {
 }
 
 impl ImageRun {
-	/// The run of `script` for `manifest`'s board, refusing an unpinned
+	/// The run of `script` for `manifest`'s image, refusing an unpinned
 	/// board.
 	pub fn new(
 		manifest: &BoardManifest,
@@ -56,9 +55,13 @@ impl ImageRun {
 	) -> Result<Self> {
 		Self {
 			script,
-			args: std::iter::once(manifest.board().name.clone())
-				.chain(extra_args)
-				.collect(),
+			args: [
+				manifest.board().name.clone(),
+				manifest.image().name.clone(),
+			]
+			.into_iter()
+			.chain(extra_args)
+			.collect(),
 			env: manifest.image_env()?,
 			input: None,
 		}
@@ -87,13 +90,15 @@ impl ImageRun {
 		self
 	}
 
-	/// The run of `script` for the board `entity` is authored under.
+	/// The run of `script` for `image`, or the base where none is named, of
+	/// the board `entity` is authored under.
 	pub async fn of(
 		entity: &AsyncEntity,
 		script: ImageScript,
+		image: Option<&str>,
 		extra_args: impl IntoIterator<Item = SmolStr>,
 	) -> Result<Self> {
-		Self::new(&BoardManifest::of(entity).await?, script, extra_args)
+		Self::new(&BoardManifest::of(entity, image).await?, script, extra_args)
 	}
 
 	/// The command as one shell line run from the repository, its
@@ -176,26 +181,41 @@ fn shell_quote(value: &str) -> String {
 	}
 }
 
-/// Builds the board's image rootless in the pinned container, every pin
-/// taken from the board's declaration. A board with an unpinned input is
-/// refused before anything is fetched.
+/// Builds one of the board's images rootless in the pinned container, every
+/// pin taken from the board's declaration: its packages first, then its
+/// runtime against their sysroot and its package ([`ImagePackage`]), then the
+/// image holding both. A board with an unpinned input is refused before
+/// anything is fetched.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn BuildImage(
-	/// Print the command and its pinned environment without running it.
+	/// Print the commands and their pinned environment without running them.
 	#[param]
 	dry_run: bool,
+	/// The image built, defaults to `base`.
+	#[param]
+	image: Option<SmolStr>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	ImageRun::of(&cx.caller, ImageScript::Build, [])
-		.await?
-		.dispatch(dry_run)
-		.await
+	let manifest = BoardManifest::of(&cx.caller, image.as_deref()).await?;
+	let packages =
+		ImageRun::new(&manifest, ImageScript::Build, ["packages".into()])?;
+	let assemble =
+		ImageRun::new(&manifest, ImageScript::Build, ["image".into()])?;
+	let mut report = packages.dispatch(dry_run).await?;
+	if let Some(package) = ImagePackage::of(&manifest)?
+		&& !dry_run
+	{
+		report.push_str(&package.lay_out(&cx.world()).await?);
+	}
+	report.push_str(&assemble.dispatch(dry_run).await?);
+	report.xok()
 }
 
-/// Boots the board's built image in QEMU with no network, exiting zero on
-/// `BEET_READY` and a clean power off.
+/// Boots one of the board's built images in QEMU with no network, exiting
+/// zero on `BEET_READY` and a clean power off, or on `BEET_READY` and every
+/// step passed.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
@@ -209,24 +229,34 @@ pub async fn BootImage(
 	/// Seconds before giving up on a readiness marker, defaults to 600.
 	#[param]
 	timeout: Option<u64>,
+	/// The image booted, defaults to `base`.
+	#[param]
+	image: Option<SmolStr>,
+	/// What to do once the guest is ready, in order, in place of powering it
+	/// off, ie `screenshot:guest`, `key:a` or `wait:<regex>`: `images/vm.py`.
+	#[param]
+	step: Vec<SmolStr>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
 	let append = append.map(|append| ["--append".into(), append.into()]);
 	let timeout =
 		timeout.map(|secs| ["--timeout".into(), secs.to_string().into()]);
+	let steps = step.into_iter().flat_map(|step| ["--step".into(), step]);
 	ImageRun::of(
 		&cx.caller,
 		ImageScript::Vm,
-		append.into_iter().chain(timeout).flatten(),
+		image.as_deref(),
+		append.into_iter().chain(timeout).flatten().chain(steps),
 	)
 	.await?
 	.dispatch(dry_run)
 	.await
 }
 
-/// Runs the acceptance tests against the board's built image: refused pins
-/// and inputs, its readiness in QEMU, and as its boot method asks a broken
-/// service, its audits or a reproducing rebuild.
+/// Runs the acceptance tests against one of the board's built images: refused
+/// pins, inputs and undeclared additions, its readiness in QEMU, and as its
+/// fragments and boot method ask its screen and input, a broken service, its
+/// board's audit or a reproducing rebuild.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
@@ -234,9 +264,12 @@ pub async fn TestImage(
 	/// Print the command and its pinned environment without running it.
 	#[param]
 	dry_run: bool,
+	/// The image tested, defaults to `base`.
+	#[param]
+	image: Option<SmolStr>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	ImageRun::of(&cx.caller, ImageScript::Test, [])
+	ImageRun::of(&cx.caller, ImageScript::Test, image.as_deref(), [])
 		.await?
 		.dispatch(dry_run)
 		.await
@@ -259,7 +292,9 @@ mod test {
 		.xpect_starts_with("env BEET_BOARD=virt \\\n")
 		.xpect_contains("BUILDROOT_SHA256=74e99aa5")
 		.xpect_contains("BEET_KERNEL_VERSION=6.12.117")
-		.xpect_contains("images/vm.sh \\\n  virt \\\n  --append \\\n  'a b'");
+		.xpect_contains(
+			"images/vm.sh \\\n  virt \\\n  base \\\n  --append \\\n  'a b'",
+		);
 	}
 
 	#[beet::test]

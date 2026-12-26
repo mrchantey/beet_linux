@@ -1,9 +1,9 @@
 #!/bin/bash
-# Audits everything the Pi's RAM boot is assembled from, refusing anything that
-# could forward for the Pi, reach its card, open a second network or offer a
-# login: the kernel config, the device tree and the userspace. Run inside the
-# build container by post-image.sh before a build can be served, and by
-# `just cli rpi3/test` with --self-test.
+# Audits what the Pi's RAM boot needs past every image's own audit
+# (images/audit.sh), refusing anything that could reach its card or open a
+# second network: the kernel config, the device tree and where /data is. Run
+# inside the build container by post-image.sh before a build can be served, and
+# by `just cli rpi3/test` with --self-test.
 #
 #   audit.sh <objdir>              audit the build
 #   audit.sh <objdir> --self-test  also prove each audit refuses its forbidden variants
@@ -13,7 +13,7 @@ set -euo pipefail
 objdir=${1:?usage: audit.sh <objdir> [--self-test]}
 config=$objdir/build/linux-custom/.config
 dtb=$objdir/images/bcm2837-rpi-3-b.dtb
-target=$objdir/target
+fstab=$objdir/target/etc/fstab
 
 # CONFIG_ symbols, as extended regexes, set neither built in nor as a module
 forbidden='BRIDGE NETFILTER NF_NAT IP_MROUTE IP_ADVANCED_ROUTER NET_IPIP NET_IPGRE IPV6_SIT IPV6_TUNNEL TUN MACVLAN IPVLAN VETH
@@ -44,29 +44,17 @@ audit_tree() {
 	done
 }
 
-# every failure in the userspace at $1
-audit_target() {
-	local root=$1 dir
-	for dir in etc/sysctl.conf etc/sysctl.d usr/lib/sysctl.d etc/systemd/network usr/lib/systemd/network; do
-		[ -e "$root/$dir" ] || continue
-		{ grep -rEis '^[^#;]*(ip_forward|forwarding|IPForward|IPv4Forwarding|IPMasquerade)[^=]*=[[:space:]]*(1|2|yes|true|ipv4|both)' \
-			"$root/$dir" || true; } | sed "s#$root/#turns forwarding on: #"
-	done
-	{ grep -E '^[^:]+:[^!*x:][^:]*:' "$root/etc/shadow" || true; } | sed -E 's/^([^:]+):.*/a password on \1/'
-	{ grep -E '^[^:]+::' "$root/etc/shadow" || true; } | sed -E 's/^([^:]+):.*/no password needed for \1/'
-	{ find "$root" \( -name sshd -o -name dropbear -o -name telnetd \) -type f || true; } | sed "s#$root/#a login server: #"
-	{ find "$root/etc/systemd/system" "$root/usr/lib/systemd/system" -path '*.wants/*getty@*' || true; } |
-		sed "s#$root/#a console login: #"
-	grep -Eq '^tmpfs /data tmpfs ' "$root/etc/fstab" || echo "/data is not in RAM"
-	grep -Eq '^BEET_BUILD=[0-9a-f]{12}$' "$root/etc/beet-build" || echo "no build marker"
+# every failure in the mounts $1, an fstab
+audit_mounts() {
+	grep -Eq '^tmpfs /data tmpfs ' "$1" || echo "/data is not in RAM"
 }
 
-failures=$(audit_config "$config"; audit_tree "$dtb"; audit_target "$target")
+failures=$(audit_config "$config"; audit_tree "$dtb"; audit_mounts "$fstab")
 if [ -n "$failures" ]; then
 	sed 's/^/audit: /' <<<"$failures" >&2
 	exit 1
 fi
-echo "audit: the kernel config, device tree and userspace pass"
+echo "audit: the kernel config, device tree and mounts pass"
 [ "${2:-}" = --self-test ] || exit 0
 
 # --- each audit refuses its forbidden variants
@@ -102,23 +90,6 @@ cp "$dtb" "$tmp/tree.dtb"
 fdtput -p -t s "$tmp/tree.dtb" /chosen bootargs "init=/bin/sh"
 refuses "boot arguments in the device tree" 'has bootargs' audit_tree "$tmp/tree.dtb"
 
-# a userspace holding only what its audit reads
-fresh_target() {
-	rm -rf "$tmp/target"
-	mkdir -p "$tmp/target/etc/sysctl.d" "$tmp/target/etc/systemd/system" "$tmp/target/usr/lib/systemd/system"
-	cp "$target"/etc/{shadow,fstab,beet-build} "$tmp/target/etc/"
-}
-fresh_target
-if [ -n "$(audit_target "$tmp/target")" ]; then
-	echo "MISSED: the variants' base does not pass"
-	missed=1
-fi
-echo 'net.ipv4.ip_forward = 1' >"$tmp/target/etc/sysctl.d/90-router.conf"
-refuses "forwarding turned on" 'turns forwarding on: etc/sysctl.d/90-router.conf' audit_target "$tmp/target"
-fresh_target
-sed -i 's/^root:[^:]*:/root::/' "$tmp/target/etc/shadow"
-refuses "a root login with no password" 'no password needed for root' audit_target "$tmp/target"
-fresh_target
-echo 'BEET_BUILD=' >"$tmp/target/etc/beet-build"
-refuses "an unmarked build" 'no build marker' audit_target "$tmp/target"
+sed 's/^tmpfs \/data tmpfs/\/dev\/mmcblk0p2 \/data ext4/' "$fstab" >"$tmp/fstab"
+refuses "data on the card" '/data is not in RAM' audit_mounts "$tmp/fstab"
 exit "$missed"

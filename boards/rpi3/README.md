@@ -20,7 +20,8 @@ flowchart TD
 | `buildroot.config` | the board's Buildroot fragment over the shared userspace: CPU, kernel, device tree and an initramfs |
 | `linux.config` | the mainline kernel's configuration, with no storage, radio, bridge or NAT driver |
 | `overlay/` | the board's userspace: the kernel log sent to the host, the answer to it and the watchdog |
-| `audit.sh` | the audit every build passes before it can be served |
+| `audit.sh` | the audit every build passes before it can be served, past the one every image passes, `images/audit.sh` |
+| `additions.txt` | what the board adds past the shared userspace, its kernel's drivers and its units |
 | `post-image.sh` | runs the audit, then puts `config.txt` beside the images |
 | `netboot-setup.sh` | the one-time root setup, reviewed, printed by `rpi3/setup` for the operator to run with sudo |
 | `beet-rpi3-netboot.service` | the dnsmasq unit `netboot-setup.sh` installs from this template |

@@ -14,7 +14,7 @@ inputs by ancestry. `inspect`, `usb-stage` and `manifest` only read, and
 kiosk its page, proxy and credential with `--url` and `--proxy`; `build`, `vm`
 and `test` run the scripts under `images/` with every pin passed from the
 board, refusing a board with an unpinned input, and print the command instead
-with `--dry-run`. A netboot board's `netboot-card` writes its card's one file
+with `--dry-run`, each on the board's `base` image or the one `--image` names. A netboot board's `netboot-card` writes its card's one file
 only with `--execute`, `setup` prints the reviewed root setup for the operator
 to run, and `serve` fills its TFTP root, follows the boot and passes only once
 the board answers with the build served. The pidgeot verbs
@@ -37,6 +37,7 @@ none of its verbs are here: their entry declares the `<TizenTv>` and slots the
     just cli virt/build              # build the virt image, rootless in the pinned container
     just cli virt/vm                 # boot it offline in QEMU
     just cli virt/test               # its acceptance tests
+    just cli virt/build --image=screen   # the image with a screen, a keyboard and a pointer
     just cli pidgeot/inspect         # read the frame's stock Android over USB ADB
     just cli pidgeot/kiosk-build --twice     # the kiosk APK, built twice and compared
     just cli pidgeot/usb-stage --until=Maskrom --timeout=30

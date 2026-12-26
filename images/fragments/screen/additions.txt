@@ -1,0 +1,18 @@
+# what a guest with a screen, a keyboard and a pointer adds, checked by images/audit.sh
+
+# the display, its console and the input devices, all built in
+driver drm
+driver drm_kms_helper
+driver drm_panel_orientation_quirks
+driver drm_shmem_helper
+driver evdev
+driver fb
+driver fb_sys_fops
+driver font
+driver i2c_core
+driver syscopyarea
+driver sysfillrect
+driver sysimgblt
+driver virtio_dma_buf
+driver virtio_gpu
+driver virtio_input

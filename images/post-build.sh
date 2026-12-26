@@ -1,16 +1,10 @@
 #!/bin/bash
-# Buildroot post-build: applies the board directory passed in BR2_ROOTFS_POST_SCRIPT_ARGS
-# to the shared userspace. Arguments: the target directory, then the board directory.
+# Buildroot post-build: finishes the target directory, its one argument, after every layer's
+# overlay is copied over it.
 set -euo pipefail
 target=$1
-board_dir=$2
-# passed by build.sh from the board's declaration
+# passed by build.sh from the image's declaration
 : "${BEET_BOARD:?}" "${BEET_DATA_DEVICE:?}" "${BEET_BUILD:?}"
-
-# board overlay, copied over the shared one
-if [ -d "$board_dir/overlay" ]; then
-	rsync -a "$board_dir/overlay/" "$target/"
-fi
 
 # the writable data mount: a partition formatted by systemd-makefs when blank, or RAM
 mkdir -p "$target/data"
@@ -31,5 +25,8 @@ for unit in "$units"/beet-*.service "$units"/beet-*.socket; do
 	ln -sf "../$(basename "$unit")" "$units/$wanted_by.wants/$(basename "$unit")"
 done
 
-# build marker, the content hash images/build.sh computed over the configuration and every image input
+# the build marker, the content hash images/build.sh computed over everything the image is made
+# from, and the folder a runtime answers it from
 printf 'BEET_BOARD=%s\nBEET_BUILD=%s\n' "$BEET_BOARD" "$BEET_BUILD" >"$target/etc/beet-build"
+mkdir -p "$target/usr/share/beet/image"
+ln -sf ../../../../etc/beet-build "$target/usr/share/beet/image/build"

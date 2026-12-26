@@ -21,12 +21,15 @@ pub async fn NetbootServe(
 	/// interrupted.
 	#[param]
 	timeout: Option<u64>,
+	/// The image served, defaults to `base`.
+	#[param]
+	image: Option<SmolStr>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let manifest = BoardManifest::of(&cx.caller).await?;
+	let manifest = BoardManifest::of(&cx.caller, image.as_deref()).await?;
 	let host = NetbootHost::of(&cx.caller).await?;
 	let board = manifest.board();
-	let build = BuildMarker::of(board)?;
+	let build = BuildMarker::of(&manifest)?;
 	let link = NetbootLink::new(&host)?;
 	let staged = NetbootSet::plan(&manifest, &link)?
 		.stage(std::path::Path::new(host.tftp_root.as_str()))
@@ -81,7 +84,7 @@ pub struct NetbootFile {
 pub enum NetbootOrigin {
 	/// A pinned input, fetched and verified.
 	Source(ImageSource),
-	/// An output of the last build, ie `out/buildroot/rpi3/images/Image`.
+	/// An output of the last build, ie `out/buildroot/rpi3/base/images/Image`.
 	Build(WsPath),
 	/// Text composed from the board's declaration, ie its command line.
 	Text(String),
@@ -113,7 +116,7 @@ impl NetbootSet {
 			name: "cmdline.txt".into(),
 			origin: NetbootOrigin::Text(link.command_line(board)),
 		});
-		let images = board.images_dir()?;
+		let images = manifest.images_dir()?;
 		for (name, _) in board.boot.outputs() {
 			files.push(NetbootFile {
 				name: (*name).into(),
@@ -313,6 +316,7 @@ mod test {
 			Userspace {
 				libc: "glibc".into(),
 				init: "systemd".into(),
+				runtime_workspace: "../beet".into(),
 			},
 			vec![],
 			vec![

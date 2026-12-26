@@ -1,19 +1,25 @@
 #!/bin/bash
-# Waits for startup to finish, then prints diagnostics, a journal excerpt and
-# `BEET_READY <build>` or `BEET_FAILED <build> ..`.
+# Waits for startup to finish and for the image's runtime to answer, then prints diagnostics, a
+# journal excerpt and `BEET_READY <build>` or `BEET_FAILED <build> ..`. An image with a package is
+# ready only once its runtime answers a route with this image's marker, whatever its unit's state.
 set -uo pipefail
 . /etc/beet-build
 state=$(systemctl is-system-running --wait)
+runtime=none
+if [ -d /usr/share/beet/package ]; then
+	runtime=$(/usr/libexec/beet/runtime-build 120) || runtime=silent
+fi
 beet-diag
+echo "diag runtime $runtime"
 failed=$(systemctl list-units --failed --plain --no-legend | awk '{print $1}')
 echo BEET_JOURNAL_BEGIN
 for unit in $failed; do
 	journalctl -b -u "$unit" -n 20 --no-pager -o short-monotonic
 done
+[ "$runtime" != silent ] || journalctl -b -u beet-runtime -n 40 --no-pager -o short-monotonic
 journalctl -b -p warning -n 30 --no-pager -o short-monotonic
 echo BEET_JOURNAL_END
-if [ "$state" = running ]; then
-	echo "BEET_READY $BEET_BUILD"
-else
-	echo "BEET_FAILED $BEET_BUILD state=$state units=$(echo $failed)"
-fi
+case "$state $runtime" in
+"running none" | "running $BEET_BUILD") echo "BEET_READY $BEET_BUILD" ;;
+*) echo "BEET_FAILED $BEET_BUILD state=$state runtime=$runtime units=$(echo $failed)" ;;
+esac

@@ -8,6 +8,9 @@ use beet::prelude::*;
 pub struct BoardManifest {
 	board: Board,
 	userspace: Userspace,
+	/// The image built, and each fragment it adds, in the order it names them.
+	image: Image,
+	fragments: Vec<Fragment>,
 	/// The container the image builds in, if declared.
 	container: Option<BuildContainer>,
 	/// The board's own inputs and the shared userspace's, sorted by role.
@@ -17,7 +20,9 @@ pub struct BoardManifest {
 impl BoardManifest {
 	/// Validates `board` with `userspace`, their build `containers` and
 	/// `sources`, refusing an unsupported platform, a malformed source or
-	/// container, a role missing or declared twice, or two containers.
+	/// container, a role missing or declared twice, or two containers. Its
+	/// image is the board's base with nothing added until
+	/// [`with_image`](Self::with_image) names another.
 	pub fn new(
 		board: Board,
 		userspace: Userspace,
@@ -74,16 +79,34 @@ impl BoardManifest {
 		Self {
 			board,
 			userspace,
+			image: Image::default(),
+			fragments: Vec::new(),
 			container,
 			sources,
 		}
 		.xok()
 	}
 
-	/// The manifest of the board `entity` is authored under, its sources and
-	/// build container the board's children and those of the nearest
-	/// [`Userspace`].
-	pub async fn of(entity: &AsyncEntity) -> Result<Self> {
+	/// The manifest building `image`, its fragments resolved among
+	/// `declared`, refusing a name that is no folder's, and a fragment named
+	/// twice or declared nowhere or twice.
+	pub fn with_image(
+		mut self,
+		image: Image,
+		declared: &[Fragment],
+	) -> Result<Self> {
+		self.fragments = image.resolve(declared)?;
+		self.image = image;
+		self.xok()
+	}
+
+	/// The manifest of the board `entity` is authored under, building its
+	/// image `name`, [`Image::BASE`] where none is named. Its sources and build
+	/// container are the board's children and those of the nearest
+	/// [`Userspace`], its images the board's alone and the fragments they name
+	/// the userspace's.
+	pub async fn of(entity: &AsyncEntity, name: Option<&str>) -> Result<Self> {
+		let name = SmolStr::from(name.unwrap_or(Image::BASE));
 		entity
 			.with_state::<(
 				AncestorQuery<&Board>,
@@ -91,9 +114,19 @@ impl BoardManifest {
 				Query<&Children>,
 				Query<&ImageSource>,
 				Query<&BuildContainer>,
+				Query<&Image>,
+				Query<&Fragment>,
 			), _>(
-				|entity,
-				 (boards, userspaces, children, sources, containers)| {
+				move |entity,
+				      (
+					boards,
+					userspaces,
+					children,
+					sources,
+					containers,
+					images,
+					fragments,
+				)| {
 					let board_entity = boards.get_entity(entity)?;
 					let userspace_entity = userspaces.get_entity(entity)?;
 					let inputs = [board_entity, userspace_entity]
@@ -103,8 +136,16 @@ impl BoardManifest {
 						})
 						.copied()
 						.collect::<Vec<_>>();
+					let board = boards.get(entity)?;
+					let images = children
+						.get(board_entity)
+						.into_iter()
+						.flatten()
+						.filter_map(|child| images.get(*child).ok())
+						.collect::<Vec<_>>();
+					let image = Image::named(&board.name, &images, &name)?;
 					Self::new(
-						boards.get(entity)?.clone(),
+						board.clone(),
 						userspaces.get(entity)?.clone(),
 						inputs
 							.iter()
@@ -116,14 +157,53 @@ impl BoardManifest {
 							.filter_map(|child| sources.get(*child).ok())
 							.cloned()
 							.collect(),
+					)?
+					.with_image(
+						image.clone(),
+						&inputs
+							.iter()
+							.filter_map(|child| fragments.get(*child).ok())
+							.cloned()
+							.collect::<Vec<_>>(),
 					)
 				},
 			)
 			.await?
 	}
 
-	/// The board this manifest builds.
+	/// The board this manifest builds for.
 	pub fn board(&self) -> &Board { &self.board }
+
+	/// The userspace the image shares.
+	pub fn userspace(&self) -> &Userspace { &self.userspace }
+
+	/// The image this manifest builds.
+	pub fn image(&self) -> &Image { &self.image }
+
+	/// The image's build directory, refusing a name that is not a path below
+	/// `out/buildroot`.
+	pub fn build_dir(&self) -> Result<WsPath> {
+		WsPath::new("out/buildroot")?
+			.try_join(&self.board.name)?
+			.try_join(&self.image.name)
+	}
+
+	/// The directory a build's outputs land in.
+	pub fn images_dir(&self) -> Result<WsPath> {
+		self.build_dir()?.try_join("images")
+	}
+
+	/// The devices the image's fragments ask of a guest, each once.
+	pub fn guest_devices(&self) -> Vec<GuestDevice> {
+		let mut devices = self
+			.fragments
+			.iter()
+			.flat_map(|fragment| fragment.devices.iter().copied())
+			.collect::<Vec<_>>();
+		devices.sort();
+		devices.dedup();
+		devices
+	}
 
 	/// The source declared for `role`, one per role once validated.
 	pub fn source(&self, role: SourceRole) -> Option<&ImageSource> {
@@ -132,8 +212,9 @@ impl BoardManifest {
 
 	/// The environment `images/build.sh`, `vm.sh` and `test.sh` read, every
 	/// pin taken from the board's declaration: the board, its boot method and
-	/// data device, the container, and each input's url, version, sha256 and
-	/// license under its role's [`SourceRole::env_prefix`]. Refuses a board
+	/// data device, the image, its fragments, package and guest devices, the
+	/// container, and each input's url, version, sha256 and license under its
+	/// role's [`SourceRole::env_prefix`]. Refuses a board
 	/// with an unpinned input, no build container or no data device, since a
 	/// build that fetches whatever is current cannot be rebuilt.
 	pub fn image_env(&self) -> Result<Vec<(SmolStr, SmolStr)>> {
@@ -161,6 +242,24 @@ impl BoardManifest {
 			("BEET_BOARD".into(), self.board.name.clone()),
 			("BEET_BOOT".into(), format!("{:?}", self.board.boot).into()),
 			("BEET_DATA_DEVICE".into(), data_device.clone()),
+			("BEET_IMAGE".into(), self.image.name.clone()),
+			(
+				"BEET_FRAGMENTS".into(),
+				self.image.fragments.join(" ").into(),
+			),
+			(
+				"BEET_IMAGE_PACKAGE".into(),
+				self.image.package.clone().unwrap_or_default(),
+			),
+			(
+				"BEET_GUEST_DEVICES".into(),
+				self.guest_devices()
+					.iter()
+					.map(|device| format!("{device:?}"))
+					.collect::<Vec<_>>()
+					.join(" ")
+					.into(),
+			),
 			("CONTAINER_BASE".into(), container.base().into()),
 			("DEBIAN_SNAPSHOT".into(), container.snapshot.clone()),
 		];
@@ -193,7 +292,7 @@ impl BoardManifest {
 		let board = &self.board;
 		let boot = board.boot;
 		let mut out = format!(
-			"board      {}\nplatform   {} ({})\nboot       {:?}\nram        {} MiB\nconsole    {}\ndata       {}\nuserspace  {}, {}\nwrites     {}\n\nsources\n",
+			"board      {}\nplatform   {} ({})\nboot       {:?}\nram        {} MiB\nconsole    {}\ndata       {}\nuserspace  {}, {}\nimage      {}\nfragments  {}\npackage    {}\nwrites     {}\n\nsources\n",
 			board.name,
 			board.platform,
 			board.platform.triple().unwrap_or("no target triple"),
@@ -203,6 +302,12 @@ impl BoardManifest {
 			board.data_device.as_deref().unwrap_or("undeclared"),
 			self.userspace.libc,
 			self.userspace.init,
+			self.image.name,
+			match self.image.fragments.as_slice() {
+				[] => "none".to_string(),
+				fragments => fragments.join(", "),
+			},
+			self.image.package.as_deref().unwrap_or("none, no runtime"),
 			boot.writes(),
 		);
 		for source in &self.sources {
@@ -229,7 +334,7 @@ impl BoardManifest {
 			None => format!("  {:<11} undeclared\n", "Container"),
 		});
 		out.push_str("\noutputs\n");
-		let images = board
+		let images = self
 			.images_dir()
 			.map_or_else(|err| err.to_string(), |dir| dir.to_string());
 		for (name, about) in boot.outputs() {
@@ -265,8 +370,16 @@ impl BoardManifest {
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
-pub async fn Manifest(cx: ActionContext<RequestParts>) -> Result<String> {
-	BoardManifest::of(&cx.caller).await?.render().xok()
+pub async fn Manifest(
+	/// The image described, defaults to `base`.
+	#[param]
+	image: Option<SmolStr>,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	BoardManifest::of(&cx.caller, image.as_deref())
+		.await?
+		.render()
+		.xok()
 }
 
 #[cfg(test)]
@@ -311,6 +424,7 @@ pub(super) mod test {
 		Userspace {
 			libc: "glibc".into(),
 			init: "systemd".into(),
+			runtime_workspace: "../beet".into(),
 		}
 	}
 
@@ -518,6 +632,8 @@ pub(super) mod test {
 		let env = virt(pinned_sources()).unwrap().image_env().unwrap();
 		env_value(&env, "BEET_BOARD").xpect_eq("virt");
 		env_value(&env, "BEET_DATA_DEVICE").xpect_eq("/dev/vdb");
+		env_value(&env, "BEET_IMAGE").xpect_eq("base");
+		env_value(&env, "BEET_FRAGMENTS").xpect_eq("");
 		env_value(&env, "DEBIAN_SNAPSHOT").xpect_eq("20261215T000000Z");
 		env_value(&env, "CONTAINER_BASE")
 			.xpect_eq(format!("docker.io/library/debian@sha256:{DIGEST}"));
@@ -534,6 +650,32 @@ pub(super) mod test {
 			.unwrap()
 			.xmap(|env| env_value(&env, "BEET_KERNEL_VERSION"))
 			.xpect_eq("6.12.118");
+	}
+
+	#[beet::test]
+	fn an_image_carries_its_fragments() {
+		let screen = Fragment {
+			name: "screen".into(),
+			devices: vec![GuestDevice::Keyboard, GuestDevice::Screen],
+		};
+		let image = Image {
+			name: "wall".into(),
+			fragments: vec!["screen".into()],
+			package: Some("images/base".into()),
+		};
+		let manifest = virt(pinned_sources())
+			.unwrap()
+			.with_image(image, &[screen, Fragment::new("sound")])
+			.unwrap();
+		let env = manifest.image_env().unwrap();
+		env_value(&env, "BEET_IMAGE").xpect_eq("wall");
+		env_value(&env, "BEET_FRAGMENTS").xpect_eq("screen");
+		env_value(&env, "BEET_IMAGE_PACKAGE").xpect_eq("images/base");
+		env_value(&env, "BEET_GUEST_DEVICES").xpect_eq("Screen Keyboard");
+		// each image has a build of its own
+		manifest
+			.render()
+			.xpect_contains("out/buildroot/virt/wall/images/rootfs.ext4");
 	}
 
 	#[beet::test]

@@ -1,0 +1,17 @@
+[Unit]
+Description=Beet runtime, running this image's package
+ConditionPathExists=/usr/share/beet/package
+
+[Service]
+User=beet
+ExecStart=/usr/bin/beet --package=fs:/usr/share/beet/package
+WorkingDirectory=/usr/share/beet/package
+CacheDirectory=beet
+Environment=HOME=/var/cache/beet XDG_CACHE_HOME=/var/cache
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
