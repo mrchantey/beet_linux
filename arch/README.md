@@ -47,3 +47,16 @@ just cli arch/test --beet=../beet/target/release/beet   # or a local beet standi
 ```
 
 `arch/test` boots a disposable Arch machine in QEMU with no network, logs in on its console as an ordinary person, and types each case: a clean install, an upgrade, a rollback and a removal, an upgrade the disk has no room for refused, a damaged package file mended by a whole one, another beet in a home named, and the page opening after the install and after the rollback, with what was typed on it. Before that, a download altered or cut short since its pin is refused. The machine's other files and packages and the person's own are compared after each. The console is logged under `out/arch/logs`.
+
+## A page on the guest's screen
+
+```sh
+cargo build --release --features=cli,gpu_screen
+just cli arch/screen --beet=target/release/beet-linux
+```
+
+`arch/screen` boots the same guest with a screen, a keyboard, a pointer and a virtual GPU, logs in at its own terminal as an ordinary person, and opens [`images/packages/screen`](../images/packages/screen/main.bsx) there with no window server: the GPU refused and the CPU taking over, the page worked by key and by click, left with Ctrl+Alt+F3 and returned to, taken away while a frame is on its way, ended and run again. Each picture is read from the memory the guest's screen shows, and kept under `out/arch/logs/pictures`.
+
+On a machine with a GPU of its own, `just screen-here` does the same with no guest, on that machine's screen: it asks for sudo, takes the screen from the desktop for about half a minute and gives it back.
+
+The virtual GPU is a program on the machine running the test. It proves how a page takes a screen, lets go of it and is refused one, and says nothing of a real GPU's driver or speed. It asks for Mesa 26.3 in the guest, which the pinned day has.
