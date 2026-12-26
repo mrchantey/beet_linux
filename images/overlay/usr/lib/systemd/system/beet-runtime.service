@@ -12,6 +12,10 @@ Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict
 PrivateTmp=yes
+# the unit's cgroup is the account's, the runtime in a child of it, so a sandbox it starts is capped
+# and killed in a cgroup beside it, with no user's systemd in the image
+Delegate=yes
+DelegateSubgroup=runtime
 
 [Install]
 WantedBy=multi-user.target
