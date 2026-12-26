@@ -2,8 +2,8 @@
 # Acceptance tests for one of a board's built images, run by `just cli <board>/test` after
 # `just cli <board>/build`, which pass every pin from the image's declaration. Every image refuses
 # wrong pins, inputs and undeclared additions, boots to readiness in QEMU and opens a recovery shell
-# on its console. One with a package is ready only once its runtime answers, and one with a screen
-# shows it and hears its keyboard and pointer. A netboot board's audit also refuses each forbidden
+# on its console. One with a package is ready only once its runtime answers, one with a screen
+# shows it and hears its keyboard and pointer, and a kiosk shows its page through each way it can fail. A netboot board's audit also refuses each forbidden
 # variant, and a rebuild reproduces everything it serves.
 #
 #   images/test.sh <board> <image>
@@ -100,7 +100,27 @@ QemuDirect)
 		'BEET_FAILED .*beet-smoke-broken.service' 'beet-smoke-broken.service: Main process exited' -- \
 		"$repo/images/vm.sh" "$board" "$image" --append beet.smoke.break
 
-	if [[ " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
+	# a kiosk's browser draws over what the guest shows by itself
+	if [[ " $BEET_LAYERS " == *" images/fragments/kiosk "* ]]; then
+		# a corner of the kiosk package's page, before its press and after, and of the plain error
+		before=5,5=101820 after=5,5=206040 offline=5,5=601818
+		count="wget -qO- 'http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=com.example.kiosk.presses&rkey=self'"
+		expect "the kiosk boots to its page, hears a key, and is back after its browser is killed and its runtime stops" 0 \
+			"BEET_READY $build" 'step wait:.count.:1' 'step wait:restarted-42' -- \
+			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
+			--step "shows:$before" --step screenshot:kiosk --step key:ret --step "shows:$after" \
+			--step "type:$count" --step 'wait:.count.:1' \
+			--step 'type:pkill -x cog; until systemctl show -P NRestarts beet-kiosk | grep -qx 1; do sleep 1; done; echo restarted-$((40 + 2))' \
+			--step 'wait:restarted-42' --step "shows:$after" --step key:ret --step "shows:$before" \
+			--step 'type:systemctl stop beet-runtime' --step "shows:$offline" --step screenshot:offline \
+			--step 'type:systemctl start beet-runtime' --step "shows:$before"
+
+		late=$(printf '[Service]\nExecStartPre=/bin/sleep 60\nTimeoutStartSec=120\n' | base64 -w0)
+		expect "the kiosk's page appears once a runtime that starts late answers" 0 \
+			"BEET_READY $build" "step shows:$before" -- \
+			"$repo/images/vm.sh" "$board" "$image" \
+			--append "systemd.set_credential_binary=systemd.unit-dropin.beet-runtime.service:$late" --step "shows:$before"
+	elif [[ " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
 		# KEY_A is 30, and the tablet's axes are ABS_X 0 and ABS_Y 1
 		expect "a test reads the guest's screen, presses a key and moves the pointer" 0 \
 			"BEET_READY $build" 'step pixel' 'step wait:.*Keyboard 1 30 1' 'step wait:.*Tablet 3 1 24576' -- \
