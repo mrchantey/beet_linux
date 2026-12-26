@@ -9,7 +9,7 @@ which anything on the device reads back at `/xrpc`.
 	<!-- answers the page's scripts, so the browser boots no wasm -->
 	<Runtime name="beet-thin" platform="thin-web"/>
 </Package>
-<!-- the presses this device has kept, moved one at a time and never set -->
+<!-- the presses since this runtime started, moved one at a time and never set -->
 <Collection name="com.example.kiosk.presses" owner="package" key="literal:self" read="anyone">
 	<CounterField name="count" increment="anyone"/>
 </Collection>
