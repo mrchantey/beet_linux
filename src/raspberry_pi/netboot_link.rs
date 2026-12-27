@@ -5,8 +5,8 @@ use std::net::Ipv4Addr;
 use std::net::SocketAddr;
 
 /// The Ethernet between this host and a board running its own kernel: the
-/// command line that addresses it, the kernel log it sends and the build it
-/// answers with.
+/// command line that addresses it, the kernel log it sends, the build it
+/// answers with and the runtime serving its package.
 ///
 /// This host opens both conversations, so its firewall needs no rule for
 /// either: a board's packets are only ever replies.
@@ -14,6 +14,8 @@ use std::net::SocketAddr;
 pub struct NetbootLink {
 	host: Ipv4Addr,
 	board: Ipv4Addr,
+	/// Whether the board is served a boot with a root shell on its console.
+	recovery: bool,
 }
 
 impl NetbootLink {
@@ -25,6 +27,11 @@ impl NetbootLink {
 	const LOG_TARGET: u16 = 6666;
 	/// The port `beet-host.socket` answers on.
 	const ANSWER: u16 = 7341;
+	/// The most this host takes of a runtime's answer.
+	const RUNTIME_BOUNDS: AnswerBounds = AnswerBounds {
+		max_bytes: 16 * 1024 * 1024,
+		timeout: Duration::from_secs(30),
+	};
 	/// How long a stale board is given to leave the network.
 	const REBOOT: Duration = Duration::from_secs(20);
 
@@ -33,15 +40,25 @@ impl NetbootLink {
 		Self {
 			host: host.ipv4()?,
 			board: host.board_ipv4()?,
+			recovery: false,
 		}
 		.xok()
 	}
 
+	/// Serves a boot with a root shell on the board's console, or without.
+	pub fn with_recovery(mut self, recovery: bool) -> Self {
+		self.recovery = recovery;
+		self
+	}
+
 	/// The kernel command line `board` is served: its console, its address
 	/// with no gateway, so it reaches this host alone, and where its log
-	/// goes.
+	/// goes. A [recovery](Self::with_recovery) boot's root shell is asked for
+	/// here and nowhere else.
 	pub fn command_line(&self, board: &Board) -> String {
-		let Self { host, board: addr } = self;
+		let Self {
+			host, board: addr, ..
+		} = self;
 		let interface = Self::INTERFACE;
 		[
 			format!("console={},115200", board.console),
@@ -54,6 +71,12 @@ impl NetbootLink {
 				Self::LOG_TARGET
 			),
 		]
+		.into_iter()
+		.chain(
+			self.recovery
+				.then(|| format!("systemd.debug_shell={}", board.console)),
+		)
+		.collect::<Vec<_>>()
 		.join(" ")
 		.xmap(|line| format!("{line}\n"))
 	}
@@ -107,8 +130,9 @@ impl NetbootLink {
 	}
 
 	/// Asks the board which build it runs until it proves `build`, answering
-	/// its report. A board on another build reboots into the one served, once:
-	/// one that comes back stale again is refused, as is a failed boot.
+	/// its report. A board on another build, or with a recovery shell where
+	/// none is served or the reverse, reboots into the boot served, once: one
+	/// that comes back stale again is refused, as is a failed boot.
 	pub async fn prove(&self, build: &BuildMarker) -> Result<String> {
 		let mut rebooted = false;
 		loop {
@@ -124,13 +148,13 @@ impl NetbootLink {
 				BootAnswer::Ready => return redact(&report).xok(),
 				BootAnswer::Stale(running) if !rebooted => {
 					cross_log!(
-						"stale    the board runs {running}, rebooting it into {build}"
+						"stale    the board runs {running}, rebooting it into the {build} served"
 					);
 					rebooted = true;
 					time_ext::sleep(Self::REBOOT).await;
 				}
 				BootAnswer::Stale(running) => bevybail!(
-					"the board still runs build {running} after a reboot, not {build}"
+					"the board still runs build {running} after a reboot, not the {build} served"
 				),
 				BootAnswer::None => {
 					time_ext::sleep(Duration::from_secs(1)).await
@@ -139,14 +163,72 @@ impl NetbootLink {
 		}
 	}
 
-	/// One question to the board: the build served, answered by its report.
+	/// What the board is asked, the boot served: its build, then `recovery`
+	/// where it opens a shell.
+	fn question(&self, build: &BuildMarker) -> String {
+		match self.recovery {
+			true => format!("{build} recovery\n"),
+			false => format!("{build}\n"),
+		}
+	}
+
+	/// One question to the board, answered by its report.
 	async fn ask(&self, build: &BuildMarker) -> Result<String> {
 		let addr = SocketAddr::from((self.board, Self::ANSWER));
 		let mut stream = AsyncIoStream::connect(addr).await?;
-		stream.write_all(format!("{build}\n").as_bytes()).await?;
+		stream.write_all(self.question(build).as_bytes()).await?;
 		let report = stream.read_to_end().await?;
 		String::from_utf8_lossy(&report).into_owned().xok()
 	}
+
+	/// What the board's runtime answers at `path`, ie `image/build`, as text.
+	pub async fn ask_runtime(&self, path: &str) -> Result<String> {
+		Request::get(self.runtime_url(path))
+			.with_bounds(Self::RUNTIME_BOUNDS)
+			.send()
+			.await?
+			.into_result()
+			.await?
+			.text()
+			.await
+	}
+
+	/// The url of `path` on the board's runtime.
+	fn runtime_url(&self, path: &str) -> String {
+		format!(
+			"http://{}:{DEFAULT_HTTP_PORT}/{}",
+			self.board,
+			path.trim_start_matches('/')
+		)
+	}
+
+	/// Refuses a board whose runtime does not answer this host with `build`,
+	/// answering a line saying it did.
+	pub async fn prove_runtime(&self, build: &BuildMarker) -> Result<String> {
+		build.check_runtime(&self.ask_runtime(BuildMarker::ROUTE).await?)?;
+		format!(
+			"runtime  {} answers {build}\n",
+			self.runtime_url(BuildMarker::ROUTE)
+		)
+		.xok()
+	}
+}
+
+/// Answers what the board's runtime does at a path of its package, over the
+/// Ethernet to it, ie `rpi3/ask/image/build` for the build it runs. It needs
+/// no login, as nothing but this host is on that network.
+#[action(exchange)]
+#[derive(Default, Component, Reflect)]
+#[reflect(Component)]
+pub async fn NetbootAsk(
+	/// The path asked for, ie `image/build`.
+	#[param(path, rest)]
+	path: String,
+	cx: ActionContext<RequestParts>,
+) -> Result<String> {
+	NetbootLink::new(&NetbootHost::of(&cx.caller).await?)?
+		.ask_runtime(&path)
+		.await
 }
 
 /// A build's content hash, `images/build.sh`'s, which its image answers with.
@@ -160,6 +242,9 @@ impl std::fmt::Display for BuildMarker {
 }
 
 impl BuildMarker {
+	/// The route an image's runtime answers its marker on.
+	const ROUTE: &'static str = "image/build";
+
 	/// A marker, twelve lowercase hex digits.
 	pub fn parse(text: &str) -> Result<Self> {
 		let text = text.trim();
@@ -182,6 +267,23 @@ impl BuildMarker {
 			);
 		}
 		Self::parse(&fs_ext::read_to_string(&path)?)
+	}
+
+	/// Refuses a runtime's `answer` at [`ROUTE`](Self::ROUTE), its image's
+	/// `/etc/beet-build`, unless it names this build.
+	fn check_runtime(&self, answer: &str) -> Result<()> {
+		match answer
+			.lines()
+			.find_map(|line| line.strip_prefix("BEET_BUILD="))
+		{
+			Some(build) if build == self.0 => Ok(()),
+			Some(build) => {
+				bevybail!(
+					"the board's runtime answers build {build}, not {self}"
+				)
+			}
+			None => bevybail!("the board's runtime answers no build marker"),
+		}
 	}
 }
 
@@ -264,17 +366,41 @@ mod test {
 			board_address: "10.53.14.2".into(),
 		})
 		.unwrap();
-		link.command_line(&Board {
+		let board = Board {
 			name: "rpi3".into(),
 			platform: Platform::LinuxArm64,
 			boot: BootMethod::RpiNetboot,
 			ram_mib: 1024,
 			console: "ttyS1".into(),
 			data_device: None,
-		})
-		.xpect_eq(
-			"console=ttyS1,115200 ip=10.53.14.2:10.53.14.1::255.255.255.0:beet:eth0:off net.ifnames=0 ipv6.disable=1 netconsole.netconsole=6665@10.53.14.2/eth0,6666@10.53.14.1/\n",
-		);
+		};
+		let line = "console=ttyS1,115200 ip=10.53.14.2:10.53.14.1::255.255.255.0:beet:eth0:off net.ifnames=0 ipv6.disable=1 netconsole.netconsole=6665@10.53.14.2/eth0,6666@10.53.14.1/";
+		link.command_line(&board).xpect_eq(format!("{line}\n"));
+		link.question(&build()).xpect_eq("0123456789ab\n");
+		// a shell only where asked for, on the board's own console
+		let recovery = link.with_recovery(true);
+		recovery
+			.command_line(&board)
+			.xpect_eq(format!("{line} systemd.debug_shell=ttyS1\n"));
+		recovery
+			.question(&build())
+			.xpect_eq("0123456789ab recovery\n");
+		link.runtime_url("/image/build")
+			.xpect_eq("http://10.53.14.2:8337/image/build");
+	}
+
+	#[beet::test]
+	fn proves_a_runtime_by_its_build() {
+		let check = |answer: &str| build().check_runtime(answer);
+		check("BEET_BOARD=rpi3\nBEET_BUILD=0123456789ab\n").unwrap();
+		check("BEET_BOARD=rpi3\nBEET_BUILD=ba9876543210\n")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("build ba9876543210, not 0123456789ab");
+		check("<h1>Not Found</h1>")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no build marker");
 	}
 
 	#[beet::test]

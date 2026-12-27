@@ -8,7 +8,8 @@ use beet::prelude::*;
 /// until the board answers with that build, printing each lease, each file
 /// its firmware asks for and its kernel's log: the boot's progress with no
 /// serial console. A board already running another build is rebooted into
-/// this one, and a timeout with no answer is refused.
+/// this one, and a timeout with no answer is refused. An image with a package
+/// passes only once its runtime answers this host with the build too.
 ///
 /// The TFTP root takes exactly the [`NetbootSet`]: every other file is
 /// removed, and a folder is refused rather than removed. The board's serial,
@@ -24,13 +25,17 @@ pub async fn NetbootServe(
 	/// The image served, defaults to `base`.
 	#[param]
 	image: Option<SmolStr>,
+	/// Open a root shell on the board's serial console, for a boot that
+	/// cannot be read otherwise. The next serve without it closes it.
+	#[param]
+	recovery: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
 	let manifest = BoardManifest::of(&cx.caller, image.as_deref()).await?;
 	let host = NetbootHost::of(&cx.caller).await?;
 	let board = manifest.board();
 	let build = BuildMarker::of(&manifest)?;
-	let link = NetbootLink::new(&host)?;
+	let link = NetbootLink::new(&host)?.with_recovery(recovery);
 	let staged = NetbootSet::plan(&manifest, &link)?
 		.stage(std::path::Path::new(host.tftp_root.as_str()))
 		.await?;
@@ -45,8 +50,15 @@ pub async fn NetbootServe(
 	}
 	info!("waiting for build {build}, power the board on if it is off");
 	let trace = NetbootTrace::new(host.tftp_root.clone());
+	let proof = async {
+		let mut report = link.prove(&build).await?;
+		if manifest.image().package.is_some() {
+			report.push_str(&link.prove_runtime(&build).await?);
+		}
+		report.xok()
+	};
 	// neither log ends by itself but by failing, so the proof ends the boot
-	let boot = future::or(link.prove(&build), async {
+	let boot = future::or(proof, async {
 		future::or(trace.follow(&unit), link.follow_log())
 			.await
 			.and_then(|_| {
