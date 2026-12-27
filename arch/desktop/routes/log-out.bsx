@@ -1,0 +1,5 @@
+<!-- the way back to the login screen -->
+<main {(DocMeta{title:"Log out"}, RouteMeta{order:100})}>
+	<p>Every application you have open ends, unsaved work with it. A terminal ends too, unless you are logged in to this machine elsewhere.</p>
+	<Button {LogOut}>Log out</Button>
+</main>

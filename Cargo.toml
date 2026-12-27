@@ -79,15 +79,14 @@ gpu_screen = [
 	"dep:raw-window-handle",
 	"dep:wgpu",
 ]
+# What a person has installed, opened in panes beside shells and pages
+# (`src/applications`), each read from its desktop entry.
+applications = ["wayland", "beet/workspace", "beet/shell"]
+# The desktop of a login session on its machine's screen, `arch/desktop`.
+login_session = ["cli", "applications", "gpu_screen"]
 # A desktop in a window (`examples/desktop`): a workspace of pages, terminals and
 # programs with windows of their own. Opt-in, since a window links wgpu.
-desktop = [
-	"cli",
-	"wayland",
-	"beet/window",
-	"beet/workspace",
-	"beet/shell",
-]
+desktop = ["cli", "applications", "beet/window"]
 
 [dependencies]
 # The local beet checkout, the facade rather than the individual crates so

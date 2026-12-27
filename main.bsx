@@ -20,7 +20,7 @@ to run, and `serve` fills its TFTP root, follows the boot and passes only once
 the board answers with the build served. The pidgeot verbs
 sit within the kiosk APK's declaration, `android/kiosk/kiosk.bsx`:
 `kiosk-build` builds and signs it in its pinned container, printing the command
-with `--dry-run`. The arch verbs sit within the Pacman package's declaration,
+with `--dry-run`. The arch verbs sit within each Pacman package's declaration,
 `arch/arch.bsx`, and print their command with `--dry-run` too. The kiosk's signing key is a record of this directory's sealed
 `secrets.toml`, which `<Secrets/>` loads and `secrets/..` manages. A frame's own
 credentials, the box's network and the kiosk's proxy password, are its
@@ -45,6 +45,7 @@ none of its verbs are here: their entry declares the `<TizenTv>` and slots the
     just cli arch/build              # build it, rootless in its pinned container
     just cli arch/test               # install, upgrade, roll back and remove it in an Arch guest
     just cli arch/screen --runtime=target/release/beet-linux   # a page on that guest's own screen, by its gpu
+    just cli arch/desktop/test --runtime=target/release/beet-linux   # Beet chosen at that guest's login screen
     just cli rpi3/inspect            # the adapter, the netboot unit and the card, read only
     just cli rpi3/netboot-card       # write bootcode.bin to the card, dry run
     just cli rpi3/setup              # print the one-time root setup for the adapter
@@ -77,12 +78,19 @@ none of its verbs are here: their entry declares the `<TizenTv>` and slots the
 		</Instance>
 	</Route>
 	<Route path="arch">
-		<Instance document="arch/arch.bsx">
+		<Instance document="arch/arch.bsx" props={package:"beet-bin"}>
 			<Route path="pin" {PinArchPackage}/>
 			<Route path="build" {BuildArchPackage}/>
 			<Route path="test" {TestArchPackage}/>
 			<Route path="screen" {TestArchScreen}/>
 		</Instance>
+		<Route path="desktop">
+			<Instance document="arch/arch.bsx" props={package:"beet-desktop-bin"}>
+				<Route path="pin" {PinArchPackage}/>
+				<Route path="build" {BuildArchPackage}/>
+				<Route path="test" {TestArchPackage}/>
+			</Instance>
+		</Route>
 	</Route>
 	<Instance document="images/userspace.bsx">
 		<Route path="rpi3">

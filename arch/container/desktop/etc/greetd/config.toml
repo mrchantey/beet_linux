@@ -1,0 +1,7 @@
+# the login screen lists every desktop installed and offers each person the one they last chose
+[terminal]
+vt = 1
+
+[default_session]
+command = "tuigreet --sessions /usr/share/wayland-sessions --remember --remember-user-session"
+user = "greeter"

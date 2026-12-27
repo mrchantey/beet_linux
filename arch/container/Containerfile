@@ -30,3 +30,16 @@ RUN pacman -S --needed --noconfirm --disable-sandbox mesa vulkan-swrast qemu-ui-
 # what a page on a screen needs of the guest, its gpu's Vulkan driver among them
 RUN mkdir /packages && pacman --root /guest --cachedir /packages -Sw --noconfirm --disable-sandbox \
 		seatd libinput libxkbcommon vulkan-icd-loader vulkan-virtio python
+
+# a machine of two people with a login screen and a desktop already on it
+FROM guest AS desktop
+RUN pacman -S --needed --noconfirm --disable-sandbox greetd greetd-tuigreet weston python \
+	&& useradd -m bob && echo 'bob:turnips' | chpasswd \
+	&& systemctl enable greetd.service && rm -rf /var/cache/pacman/pkg/*
+COPY desktop/ /
+
+# what that machine's owner installs later, fetched ahead since the guest has no network
+FROM screen AS login
+COPY --from=desktop / /desktop/
+RUN mkdir /applications && pacman --root /desktop --cachedir /applications -Sw --noconfirm --disable-sandbox \
+		firefox htop libinput libxkbcommon seatd

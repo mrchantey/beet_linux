@@ -29,11 +29,16 @@ pub struct Desk {
 pub struct TestEngine {
 	#[reflect(ignore)]
 	clients: Arc<Mutex<Vec<TestClient>>>,
+	/// What each scripted client told to be the only one was given.
+	#[reflect(ignore)]
+	only: Arc<Mutex<HashSet<Vec<SmolStr>>>>,
 }
 
 impl TestEngine {
-	/// The command a [`TestClient`] is, given its title and its color.
+	/// The command a [`TestClient`] is, given its title and its color, and
+	/// [`ONLY`](Self::ONLY) for one that exits at once where it runs already.
 	const SCRIPTED: &'static str = "scripted";
+	const ONLY: &'static str = "only";
 
 	/// The last scripted client started, held by whoever takes it.
 	pub fn take_client(&self) -> Option<TestClient> {
@@ -65,6 +70,14 @@ impl EnvironmentEngineProvider for TestEngine {
 					false,
 					None,
 				)
+			});
+		}
+		if process.args().iter().any(|arg| arg == Self::ONLY)
+			&& !self.only.lock().unwrap().insert(process.args().to_vec())
+		{
+			return Box::pin(async {
+				EnvironmentProcess::new(None, None, None, async { 0.xok() })
+					.xok()
 			});
 		}
 		// it would find its socket only where its environment shares it
@@ -100,11 +113,15 @@ impl EnvironmentEngineProvider for TestEngine {
 	}
 	fn start_pty(
 		&self,
-		_spec: &EnvironmentSpec,
-		_process: &ChildProcess,
-		_size: PtySize,
+		spec: &EnvironmentSpec,
+		process: &ChildProcess,
+		size: PtySize,
 	) -> SendBoxedFuture<Result<PtyProcess>> {
-		unimplemented!("a Wayland client is given no terminal")
+		let process = process
+			.clone()
+			.with_envs(spec.process_envs(process))
+			.with_cwd(spec.process_cwd(process));
+		Box::pin(async move { PtyProcess::spawn(process, size) })
 	}
 }
 
@@ -251,7 +268,7 @@ impl Desk {
 		self.world().entity_mut(room).run_async_local(
 			async move |room| -> Result {
 				let client =
-					WaylandClient::launch(&room, owner, process).await?;
+					WaylandClient::launch(&room, owner, process, None).await?;
 				launched.set(Some(client.key));
 				OK
 			},

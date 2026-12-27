@@ -2,6 +2,7 @@
 //! them to the css px: its page, its shell and its program, a scripted one in
 //! place of `foot`, each opened from the menu.
 use super::*;
+use crate::applications::*;
 
 /// The entry's directory, the root of the store it boots from, as a launch
 /// roots it. Beet sits beside this repository.
@@ -41,17 +42,25 @@ const REPLACED: &[(&str, &str)] = &[
 ];
 
 /// The desktop booted, in memory alone.
-async fn desktop() -> PixelHost {
-	let store = ExampleStore::seeded("..", DOCUMENTS)
+async fn desktop() -> PixelHost { boot(ENTRY_DIR, DOCUMENTS, REPLACED).await }
+
+/// The entry of `directory` booted, in memory alone, `documents` what its store
+/// holds and `replaced` what it says otherwise.
+pub(super) async fn boot<T: AsRef<str>>(
+	directory: FwdPath,
+	documents: &[&str],
+	replaced: &[(&str, T)],
+) -> PixelHost {
+	let store = ExampleStore::seeded("..", documents)
 		.await
-		.with_subfolder(ENTRY_DIR)
+		.with_subfolder(directory)
 		.xmap(BlobStore::new);
 	let entry = FwdPath::new(ENTRY).unwrap();
 	let mut text =
 		String::from_utf8(store.get(&entry).await.unwrap().to_vec()).unwrap();
-	for (declared, replaced) in REPLACED {
+	for (declared, replaced) in replaced {
 		text.matches(declared).count().xpect_eq(1);
-		text = text.replace(declared, replaced);
+		text = text.replace(declared, replaced.as_ref());
 	}
 	store.insert(&entry, text).await.unwrap();
 	PixelHost::boot_with(store, ENTRY, SIZE, linux_plugin).await
@@ -59,7 +68,7 @@ async fn desktop() -> PixelHost {
 
 /// What this repo's binary adds to beet's own, its server up.
 fn linux_plugin(app: &mut App) {
-	app.install_types::<WaylandPlugin>()
+	app.install_types::<ApplicationsPlugin>()
 		.register_type::<Environment>()
 		.register_type::<TestEngine>();
 	let world = app.world_mut();
@@ -95,7 +104,16 @@ async fn until_typing_into(host: &mut PixelHost, title: &str) {
 
 /// Opens the program from the menu, once its window is the size of its pane.
 async fn open_program(host: &mut PixelHost) -> TestClient {
-	host.click_text("Program").await;
+	open_scripted(host, "Program").await
+}
+
+/// Opens a program by the control `text`, once its window is the size of its
+/// pane.
+pub(super) async fn open_scripted(
+	host: &mut PixelHost,
+	text: &str,
+) -> TestClient {
+	host.click_text(text).await;
 	let client = poll(host, "the program starts", |host| {
 		host.app
 			.world_mut()
@@ -112,7 +130,7 @@ async fn open_program(host: &mut PixelHost) -> TestClient {
 }
 
 /// Steps `host` until `func` answers.
-async fn poll<Out>(
+pub(super) async fn poll<Out>(
 	host: &mut PixelHost,
 	waiting: &str,
 	mut func: impl FnMut(&mut PixelHost) -> Option<Out>,
@@ -144,7 +162,7 @@ async fn hear(
 }
 
 /// Tells `client` to do `order`, returning all it heard until it had.
-async fn order(
+pub(super) async fn order(
 	host: &mut PixelHost,
 	client: &TestClient,
 	order: Order,

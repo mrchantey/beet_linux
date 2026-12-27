@@ -16,11 +16,11 @@ A board describes the hardware an image boots on, and an image the software: a L
 - [Pidgeot](boards/pidgeot/README.md), a Rockchip RK3326S photo frame whose BootROM runs no loader of ours, kept on its stock Android with the [kiosk APK](android/kiosk/README.md) as HOME.
 - [rpi3](boards/rpi3/README.md), a Raspberry Pi 3 Model B booted over Ethernet from the host into RAM, its card holding `bootcode.bin` alone.
 
-An existing Arch Linux machine installs the runtime as a Pacman package, [`arch/`](arch/README.md).
+An existing Arch Linux machine installs Beet with Pacman, for its terminal or as a desktop its login screen lists: [`arch/`](arch/README.md).
 
 ## A page on a machine's screen
 
-`--server=screen` shows an entry's pages on the machine's own screen, worked by its keyboard and pointer, with no window server beneath it. An entry declares it as `<ScreenServer/>`, whose entity is the seat it takes, and an image whose screen is its page's sets `default_boot`, as [`images/packages/screen`](images/packages/screen/main.bsx) does. Of several screens it shows on the first, or on the one its `connector` names. A desktop's login session already holds its machine's seat, so a page there wants a window, `--server=window`.
+`--server=screen` shows an entry's pages on the machine's own screen, worked by its keyboard and pointer, with no window server beneath it. An entry declares it as `<ScreenServer/>`, whose entity is the seat it takes, and an image whose screen is its page's sets `default_boot`, as [`images/packages/screen`](images/packages/screen/main.bsx) does. Of several screens it shows on the first, or on the one its `connector` names. Another desktop's login session already holds its machine's seat, so a page there wants a window, `--server=window`, and Beet's own is [a login session itself](arch/README.md#the-desktop).
 
 A runtime takes the seat through seatd, as an account in the `seat` group, or from a login of logind's. One that is refused says why and asks again, and one switched away from with ctrl+alt+F2 keeps its page for the return. The module docs of `src/display` say how it fits together.
 
@@ -45,7 +45,9 @@ It takes a Vulkan driver that shows on a screen itself, as Mesa's do for most gp
 | `display` | `<ScreenServer/>`, linking libseat, libinput, libudev and libxkbcommon |
 | `gpu_screen` | `display`, its page drawn and shown by the gpu, opening the Vulkan loader as it starts |
 | `wayland` | `--server=wayland`, linking libxkbcommon |
-| `desktop` | [a desktop in a window](examples/desktop/main.bsx), `just desktop`: `cli`, `wayland`, a workspace and its shells, linking wgpu |
+| `applications` | `wayland`, what a person has installed opened in a workspace, beside its shells |
+| `login_session` | [a login session's desktop](arch/desktop/main.bsx): `cli`, `applications` and `gpu_screen` |
+| `desktop` | [a desktop in a window](examples/desktop/main.bsx), `just desktop`: `cli` and `applications`, linking wgpu |
 
 An image's package names its runtime's features with the defaults off, so `["cli"]` is a runtime with neither, and `["cli", "display"]` one with a screen.
 

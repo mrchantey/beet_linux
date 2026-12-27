@@ -1,6 +1,7 @@
 """picture.py NAME: what the guest's screen shows, read from the memory its planes scan out, so it is
 the driver's own flip that is seen and not what an emulator made of it. Leaves /pictures/NAME.png and
-prints its size, whether a pointer is drawn over it, and where each block of the page's colors is.
+prints its size, whether a pointer is drawn over it, whether it is light or dark as a whole, and where
+each block of the page's colors is: its middle, and its first and last row.
 """
 
 import ctypes
@@ -69,13 +70,14 @@ def main():
     picture = rows(*lit[0])
     with open(f"/pictures/{sys.argv[1]}.png", "wb") as file:
         file.write(png(width, picture))
-    print(f"screen {width}x{height}", "pointer drawn" if len(lit) > 1 else "no pointer")
+    print(f"screen {width}x{height}", "pointer drawn" if len(lit) > 1 else "no pointer",
+          "light" if sum(map(sum, picture)) > 128 * 3 * width * height else "dark")
     for name, color in COLORS.items():
         found = [(index, row) for index, row in enumerate(picture) if bytes(color) * 4 in row]
         if found:
             middle, row = found[len(found) // 2]
             left, right = row.index(bytes(color) * 4) // 3, row.rindex(bytes(color) * 4) // 3 + 3
-            print(f"{name} at {(left + right) // 2},{middle}")
+            print(f"{name} at {(left + right) // 2},{middle} rows {found[0][0]}-{found[-1][0]}")
 
 
 main()

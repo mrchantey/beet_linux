@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Beet
+Comment=A workspace of terminals, pages and applications
+Exec=/usr/bin/beet-desktop
+TryExec=/usr/bin/beet-desktop
+DesktopNames=Beet

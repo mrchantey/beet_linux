@@ -1,7 +1,7 @@
 use crate::prelude::*;
 use beet::prelude::*;
 
-/// A Pacman package, its folder under `arch/`, authored once in
+/// A Pacman package, its folder under `arch/`, authored in
 /// `arch/arch.bsx` around its verbs, which resolve it by ancestry. Its one
 /// [`BuildContainer`] child is what it builds and is proved in, whose
 /// snapshot is a day of archive.archlinux.org.
@@ -12,10 +12,11 @@ use beet::prelude::*;
 /// 	<slot/>
 /// </ArchPackage>
 /// ```
-#[derive(Debug, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component)]
+#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component, Default)]
 pub struct ArchPackage {
-	/// The package's name and its folder's, ie `beet-bin`.
+	/// The package's name and its folder's, ie `beet-bin`, which
+	/// `arch/package.sh` refuses to go without.
 	pub name: SmolStr,
 }
 
@@ -113,24 +114,24 @@ pub async fn BuildArchPackage(
 		.await
 }
 
-/// Proves the two newest packages built in a disposable Arch guest: install,
-/// upgrade, rollback and removal, each refusal between them, and the page
-/// opening in its terminal, with the machine's own files and its user's
-/// compared after each.
+/// Proves the two newest packages built in a disposable Arch guest: installed,
+/// upgraded, removed and used between, as each package is, with the machine's
+/// own files and its user's compared.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
 pub async fn TestArchPackage(
-	/// A beet built on this machine, to stand for two nights in place of the
-	/// packages built, ie `../beet/target/release/beet`.
+	/// The runtime the package holds, built on this machine to stand for two
+	/// nights in place of the packages built, ie
+	/// `../beet/target/release/beet`.
 	#[param]
-	beet: Option<String>,
+	runtime: Option<String>,
 	/// Print the command and its pinned environment without running it.
 	#[param]
 	dry_run: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	ArchPackage::run(&cx.caller, "test", beet.map(SmolStr::from))
+	ArchPackage::run(&cx.caller, "test", runtime.map(SmolStr::from))
 		.await?
 		.dispatch(dry_run)
 		.await
@@ -178,5 +179,71 @@ mod test {
 			.clone()
 			.xpect_eq(("ARCH_DAY".into(), "2026/12/25".into()));
 		ArchPackage::env(&container("2026-12-25")).xpect_err();
+	}
+
+	/// Each package `main.bsx` declares is the one declaration, given a name.
+	#[beet::test]
+	async fn one_declaration_is_every_package() {
+		let source = BlobStore::new(FsStore::new(
+			AbsPath::new(env!("CARGO_MANIFEST_DIR")).unwrap(),
+		));
+		for name in ["beet-bin", "beet-desktop-bin"] {
+			let mut app = App::new();
+			app.add_plugins((
+				AsyncPlugin,
+				RecordPlugin,
+				SceneStorePlugin,
+				crate::plugin::LinuxPlugin,
+			));
+			let world = app.world_mut();
+			let entry = BlobStore::temp();
+			for (path, text) in [
+				(
+					"main.bsx",
+					format!(
+						r#"<Instance document="arch.bsx" props={{package:"{name}"}}><Entity/></Instance>"#
+					),
+				),
+				(
+					"arch.bsx",
+					source
+						.get(&fwd_path!("arch/arch.bsx"))
+						.await
+						.unwrap()
+						.to_vec()
+						.xmap(String::from_utf8)
+						.unwrap(),
+				),
+			] {
+				entry
+					.insert(&FwdPath::new(path).unwrap(), text)
+					.await
+					.unwrap();
+			}
+			let root = world.spawn_empty().id();
+			world
+				.run_async_local_then(async move |world| {
+					LinkedPackage::compile(
+						&world,
+						&entry,
+						&fwd_path!("main.bsx"),
+						BlobCache::new(BlobStore::temp()),
+					)
+					.await?
+					.build_entry(&world, root)
+					.await
+				})
+				.await
+				.unwrap();
+			AsyncRunner::settle_async_tasks(world).await;
+			world.update_local();
+			world
+				.query::<&ArchPackage>()
+				.single(world)
+				.unwrap()
+				.name
+				.as_str()
+				.xpect_eq(name);
+		}
 	}
 }

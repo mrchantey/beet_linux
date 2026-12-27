@@ -1,0 +1,4 @@
+<!-- what is installed on this machine, each opening where this page was -->
+<main {(DocMeta{title:"Applications"}, RouteMeta{order:1})}>
+	<ApplicationList aria-label="Applications"/>
+</main>

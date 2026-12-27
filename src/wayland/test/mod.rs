@@ -5,6 +5,8 @@
 mod desktop;
 #[cfg(feature = "desktop")]
 mod gpu_frames;
+#[cfg(feature = "desktop")]
+mod login_session;
 mod real_clients;
 pub mod test_client;
 mod test_desk;
@@ -815,6 +817,19 @@ fn paces_the_frames_of_a_window_in_view() {
 		red.hear(&mut desk, |heard| heard == &Heard::FrameShown);
 	}
 	(started.elapsed() >= ClientDisplay::FRAME * 3).xpect_true();
+}
+
+/// A frame asked for by what is not yet part of a window is told of once it is,
+/// as a client that draws only when told of one waits for it.
+#[beet::test]
+fn tells_of_a_frame_asked_for_ahead_of_a_window() {
+	let (mut desk, red, _blue) = two();
+	red.client.order(Order::AddPart {
+		position: IVec2::new(2, 3),
+		size: UVec2::splat(4),
+		color: GREEN,
+	});
+	red.hear(&mut desk, |heard| heard == &Heard::FrameShown);
 }
 
 /// A client launched over a route is its caller's, who alone lists it, closes

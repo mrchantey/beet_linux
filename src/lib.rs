@@ -6,6 +6,8 @@ beet::test_main!();
 
 #[cfg(feature = "tools")]
 mod android;
+#[cfg(all(feature = "applications", target_os = "linux"))]
+mod applications;
 #[cfg(feature = "tools")]
 mod arch;
 #[cfg(feature = "tools")]
@@ -31,6 +33,8 @@ mod wayland;
 pub mod prelude {
 	#[cfg(feature = "tools")]
 	pub use crate::android::*;
+	#[cfg(all(feature = "applications", target_os = "linux"))]
+	pub use crate::applications::*;
 	#[cfg(feature = "tools")]
 	pub use crate::arch::*;
 	#[cfg(feature = "tools")]

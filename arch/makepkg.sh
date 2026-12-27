@@ -3,8 +3,8 @@
 #
 #   makepkg.sh pin <folder> <night> <sources> <pinned folder>   the folder moved to `night`
 #   makepkg.sh build <folder> <sources> <packages>              the package it describes
-#   makepkg.sh stand-in <beet> <night> <sources> <padding>      a local beet laid out as a night's,
-#                                                               larger by `padding`, ie 64M
+#   makepkg.sh stand-in <runtime> <file> <padding>              a local runtime laid out as a night's
+#                                                               release, larger by `padding`, ie 64M
 #
 # `sources` keeps what makepkg fetches, and is where a stand-in for a night is laid out.
 set -euo pipefail
@@ -50,6 +50,6 @@ build)
 	cp "$work/packages/"* "$packages"
 	;;
 stand-in)
-	{ cat "$2"; head -c "$5" /dev/urandom; } | zstd -qf -T0 -o "$4/beet-$3.zst"
+	{ cat "$2"; head -c "$4" /dev/urandom; } | zstd -qf -T0 -o "$3"
 	;;
 esac

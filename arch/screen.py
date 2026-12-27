@@ -9,6 +9,7 @@ exit 0: every case passed, 1: a case failed, 5: the guest stopped answering
 """
 
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -60,9 +61,14 @@ class Desk:
             self.key(key, False)
 
     def type(self, text: str):
-        """a line of lowercase words and paths"""
+        """a line of lowercase words and paths, on a US keyboard"""
+        named = {" ": "spc", ".": "dot", "/": "slash", "-": "minus", "=": "equal", "\n": "ret", "\t": "tab"}
+        shifted = {":": "semicolon", "$": "4"}
         for key in text:
-            self.key({" ": "spc", ".": "dot", "/": "slash", "\n": "ret"}.get(key, key))
+            if key in shifted:
+                self.chord("shift", shifted[key])
+            else:
+                self.key(named.get(key, key))
             time.sleep(0.1)
 
     def click(self, x: float, y: float):
@@ -71,6 +77,38 @@ class Desk:
         time.sleep(1)
         for down in (True, False):
             self.control.send({"type": "btn", "data": {"down": down, "button": "left"}})
+
+
+@contextlib.contextmanager
+def on_screen(work: Path, disks: list, boot: Path, logs: Path, name: str):
+    """a guest with a screen, a keyboard and a pointer, logged in on its console, and its desk. What
+    it leaves on its last disk, its pictures, is kept beside its log"""
+    # the emulator's window, on a screen nobody sees
+    os.environ.update(DISPLAY=":7", LIBGL_ALWAYS_SOFTWARE="1", XDG_RUNTIME_DIR=str(work))
+    unseen = subprocess.Popen(["Xvfb", ":7", "-screen", "0", "1400x900x24", "-nolisten", "tcp"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)
+    if not Path("/dev/udmabuf").exists():
+        subprocess.run(["cc", "-shared", "-fPIC", "-o", work / "udmabuf.so",
+                        Path(__file__).parent / "screen/udmabuf.c"], check=True)
+        os.environ["LD_PRELOAD"] = str(work / "udmabuf.so")
+    logs.mkdir(parents=True, exist_ok=True)
+    guest = Guest(disks, boot, logs / f"{name}-{time.strftime('%Y%m%dT%H%M%S')}.log",
+                  (*DEVICES, "-qmp", f"unix:{work / 'qmp'},server=on,wait=off"))
+    os.environ.pop("LD_PRELOAD", None)
+    try:
+        guest.login("ann", "beets")
+        yield guest, Desk(work / "qmp")
+        guest.type("sudo poweroff\r")
+        guest.process.wait(120)
+    finally:
+        guest.process.kill()
+        guest.process.wait()
+        unseen.kill()
+        kept = logs / f"{name}-pictures"
+        shutil.rmtree(kept, ignore_errors=True)
+        kept.mkdir()
+        subprocess.run(["debugfs", "-R", f"rdump / {kept}", str(disks[-1])], check=True, capture_output=True)
 
 
 def prove(proof: Proof, desk: Desk):
@@ -164,7 +202,6 @@ def main() -> int:
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        args.logs.mkdir(parents=True, exist_ok=True)
         downloads, pictures = work / "downloads", work / "pictures"
         pictures.mkdir()
         shutil.copytree("/packages", downloads / "packages")
@@ -175,31 +212,9 @@ def main() -> int:
         shutil.copytree(args.page, downloads / "page")
         disks = [filesystem(work, "root", Path("/guest"), "6G"), filesystem(work, "downloads", downloads, "3G"),
                  filesystem(work, "pictures", pictures, "64M")]
-        # the emulator's window, on a screen nobody sees
-        os.environ.update(DISPLAY=":7", LIBGL_ALWAYS_SOFTWARE="1", XDG_RUNTIME_DIR=tmp)
-        unseen = subprocess.Popen(["Xvfb", ":7", "-screen", "0", "1400x900x24", "-nolisten", "tcp"],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(2)
-        if not Path("/dev/udmabuf").exists():
-            subprocess.run(["cc", "-shared", "-fPIC", "-o", work / "udmabuf.so",
-                            Path(__file__).parent / "screen/udmabuf.c"], check=True)
-            os.environ["LD_PRELOAD"] = str(work / "udmabuf.so")
-        guest = Guest(disks, Path("/guest/boot"), args.logs / f"screen-{time.strftime('%Y%m%dT%H%M%S')}.log",
-                      (*DEVICES, "-qmp", f"unix:{work / 'qmp'},server=on,wait=off"))
-        os.environ.pop("LD_PRELOAD", None)
-        try:
-            guest.login("ann", "beets")
+        with on_screen(work, disks, Path("/guest/boot"), args.logs, "screen") as (guest, desk):
             proof = Proof(guest)
-            prove(proof, Desk(work / "qmp"))
-            guest.type("sudo poweroff\r")
-            guest.process.wait(120)
-        finally:
-            guest.process.kill()
-            unseen.kill()
-        kept = args.logs / "pictures"
-        shutil.rmtree(kept, ignore_errors=True)
-        kept.mkdir()
-        subprocess.run(["debugfs", "-R", f"rdump / {kept}", str(disks[2])], check=True, capture_output=True)
+            prove(proof, desk)
     return 1 if proof.failed else 0
 
 

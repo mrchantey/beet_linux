@@ -27,10 +27,24 @@ pub struct WaylandClient {
 	owner: Caller,
 	/// The program, as it may be shown.
 	command: SmolStr,
-	/// Whether the first window has taken the key.
-	has_opened: bool,
-	/// Who waits for the first window ([`WaylandClient::until_open`]).
-	waiting: Vec<OnceValue<()>>,
+	/// What it was given.
+	args: Vec<SmolStr>,
+	/// The page showing a window of it by its key, where whoever launched it
+	/// is sent to one.
+	page: Option<KeyedPage>,
+	/// When it was launched.
+	launched: Instant,
+	/// When it last opened a window, and that window's key.
+	last_opened: Option<(Instant, Rkey)>,
+	/// Who waits for the next window it opens, told its key
+	/// ([`WaylandClient::until_open`]).
+	waiting: Vec<OnceValue<Rkey>>,
+	/// The keys of those that handed it what they were launched for, for a
+	/// while.
+	handed: Vec<Rkey>,
+	/// The key of each window a launch waited for, which whoever launched it is
+	/// sent to.
+	awaited: HashSet<Rkey>,
 }
 
 /// A [`WaylandClient`] as its owner is told of it.
@@ -73,11 +87,14 @@ impl WaylandClient {
 	/// How long a program has to open its first window, by when a slow one
 	/// has.
 	pub const OPENS_WITHIN: Duration = Duration::from_secs(60);
+	/// How long a program already running has to open the window another
+	/// launch of it asked of it, by when the one it has is shown instead.
+	const HANDED_WITHIN: Duration = Duration::from_secs(2);
 
 	/// Launches `process` for `owner` in the environment `place` is beneath,
 	/// on the runtime's [`WaylandServer`]. It is given its socket and nothing
 	/// of this launch's own configuration, nor any other display of the
-	/// machine.
+	/// machine. Each window is shown by `page`, where it has one.
 	///
 	/// # Errors
 	/// Errors where `place` is in no environment, no server is serving or the
@@ -86,6 +103,7 @@ impl WaylandClient {
 		place: &AsyncEntity,
 		owner: Caller,
 		process: ChildProcess,
+		page: Option<KeyedPage>,
 	) -> Result<WaylandClientInfo> {
 		let (mut spec, engine) = place
 			.with_state::<EnvironmentQuery, _>(|entity, environments| {
@@ -101,8 +119,13 @@ impl WaylandClient {
 			key: info.key.clone(),
 			owner,
 			command: info.command.clone(),
-			has_opened: false,
+			args: process.args().to_vec(),
+			page,
+			launched: Instant::now(),
+			last_opened: None,
 			waiting: default(),
+			handed: default(),
+			awaited: default(),
 		};
 		let (client, directory) = place
 			.world()
@@ -155,8 +178,7 @@ impl WaylandClient {
 					WaylandServer::NAME
 				)
 			})?;
-		let directory = TempDir::new()?;
-		fs_ext::create_dir_private(directory.path())?;
+		let directory = Self::socket_directory()?;
 		let path = AbsPath::clone(&directory);
 		let listener = Async::<UnixListener>::bind(path.join(Self::SOCKET))?;
 		let display = ClientDisplay::new(&layout)?;
@@ -172,6 +194,20 @@ impl WaylandClient {
 			})
 			.id();
 		(client, path).xok()
+	}
+
+	/// A directory of its own for its socket, which only this process's user
+	/// enters: in the runtime directory a login session gives them, else among
+	/// the machine's temporary ones.
+	fn socket_directory() -> Result<TempDir> {
+		let directory = match env_ext::var("XDG_RUNTIME_DIR") {
+			Ok(runtime) if fs_ext::is_dir(runtime.as_str()) => {
+				TempDir::new_in(AbsPath::new(runtime.as_str())?.join("beet"))?
+			}
+			_ => TempDir::new()?,
+		};
+		fs_ext::create_dir_private(directory.path())?;
+		directory.xok()
 	}
 
 	/// Serves the client as long as it can be, ending it once it cannot.
@@ -247,12 +283,80 @@ impl WaylandClient {
 		}))
 		.await;
 		match exit {
-			Ok(0) => debug!("a Wayland client exited"),
+			Ok(0) => {
+				debug!("a Wayland client exited");
+				Self::hand_on(&client).await?;
+			}
 			Ok(code) => info!("a Wayland client exited {code}"),
 			Err(err) => warn!("a Wayland client was lost: {err}"),
 		}
 		client.despawn().await.ok();
 		OK
+	}
+
+	/// Has whoever waits for a window of `client` wait for one of the same
+	/// program already running, which it may have asked to open one before it
+	/// exited, as a browser does.
+	async fn hand_on(client: &AsyncEntity) -> Result {
+		let running = client
+			.with_state::<Query<(Entity, &mut Self)>, _>(
+				|entity, mut clients| {
+					let (_, mut client) = clients.get_mut(entity).ok()?;
+					if client.last_opened.is_some() {
+						return None;
+					}
+					let waiting = core::mem::take(&mut client.waiting);
+					let key = client.key.clone();
+					let owner = client.owner.clone();
+					let program = (client.command.clone(), client.args.clone());
+					let launched = client.launched;
+					let (running, mut other) =
+						clients.iter_mut().find(|(other, client)| {
+							*other != entity
+								&& client.last_opened.is_some()
+								&& client.owner == owner && (
+								&client.command,
+								&client.args,
+							) == (
+								&program.0, &program.1,
+							)
+						})?;
+					other.waiting.extend(waiting);
+					other.handed.push(key);
+					// it may have opened one by now
+					if other
+						.last_opened
+						.as_ref()
+						.is_some_and(|(opened, _)| *opened > launched)
+					{
+						other.answer_waiting();
+					}
+					Some(running)
+				},
+			)
+			.await?;
+		if let Some(running) = running {
+			time_ext::sleep(Self::HANDED_WITHIN).await;
+			client
+				.world()
+				.entity(running)
+				.get_mut::<Self, _>(|mut client| {
+					client.handed.clear();
+					client.answer_waiting()
+				})
+				.await
+				.ok();
+		}
+		OK
+	}
+
+	/// Tells whoever waits for a window of the last it opened.
+	fn answer_waiting(&mut self) {
+		if let Some((_, key)) = &self.last_opened {
+			for waiting in self.waiting.drain(..) {
+				waiting.signal(key.clone());
+			}
+		}
 	}
 
 	/// Logs each line `output` has.
@@ -263,7 +367,10 @@ impl WaylandClient {
 		}
 	}
 
-	/// Waits for the client `key` names to open its first window.
+	/// Waits for the client `key` names to open its first window, returning
+	/// the key of that: its own, or where it handed what it was launched for to
+	/// the same program already running, that of the window that one shows it
+	/// in.
 	///
 	/// # Errors
 	/// Errors where it goes before it opens one, and where it opens none
@@ -272,18 +379,23 @@ impl WaylandClient {
 		world: &AsyncWorld,
 		key: &Rkey,
 		within: Duration,
-	) -> Result {
+	) -> Result<Rkey> {
 		let (opened, until_open) = OnceValue::oneshot();
 		let client = key.clone();
 		world
 			.with(move |world: &mut World| {
-				let client = world
-					.query::<&mut Self>()
-					.iter_mut(world)
-					.find(|other| other.key == client);
-				match client {
-					Some(client) if client.has_opened => opened.signal(()),
-					Some(mut client) => client.waiting.push(opened),
+				let running =
+					world.query::<&mut Self>().iter_mut(world).find(|other| {
+						other.key == client || other.handed.contains(&client)
+					});
+				match running {
+					Some(other)
+						if other.key == client
+							&& other.last_opened.is_some() =>
+					{
+						opened.signal(client)
+					}
+					Some(mut other) => other.waiting.push(opened),
 					// dropped, which answers with nothing
 					None => {}
 				}
@@ -321,17 +433,26 @@ impl WaylandClient {
 	/// Its program.
 	pub fn command(&self) -> &SmolStr { &self.command }
 
+	/// The page showing a window of it by its key.
+	pub fn page(&self) -> Option<&KeyedPage> { self.page.as_ref() }
+
 	/// The key of the next window it opens, its own for the first alone.
 	pub(super) fn window_key(&mut self) -> Rkey {
-		match core::mem::replace(&mut self.has_opened, true) {
-			false => {
-				for waiting in self.waiting.drain(..) {
-					waiting.signal(());
-				}
-				self.key.clone()
-			}
-			true => Tid::now().into(),
+		let key = match self.last_opened {
+			None => self.key.clone(),
+			Some(_) => Tid::now().into(),
+		};
+		if !self.waiting.is_empty() {
+			self.awaited.insert(key.clone());
 		}
+		self.last_opened = Some((Instant::now(), key.clone()));
+		self.answer_waiting();
+		key
+	}
+
+	/// Whether a launch waited for the window `key` names, and shows it.
+	pub(crate) fn is_awaited(&self, key: &Rkey) -> bool {
+		self.awaited.contains(key)
 	}
 }
 

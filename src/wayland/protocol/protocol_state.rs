@@ -546,6 +546,13 @@ impl CompositorHandler for ProtocolState {
 		let was_mapped = with_states(surface, |states| {
 			WaylandSurfacePixels::of(states).is_attached()
 		});
+		let mut root = surface.clone();
+		while let Some(parent) = get_parent(&root) {
+			root = parent;
+		}
+		let window = self
+			.window_around(&root)
+			.map(|window| window.surface.wl_surface().clone());
 		let mut callbacks = Vec::new();
 		with_surface_tree_upward(
 			surface,
@@ -553,6 +560,10 @@ impl CompositorHandler for ProtocolState {
 			|_, _, _| TraversalAction::DoChildren(()),
 			|_, states, _| {
 				WaylandSurfacePixels::commit(states, &self.allowance);
+				// what is asked of a surface in no window waits until it is
+				if window.is_none() {
+					return;
+				}
 				callbacks.append(
 					&mut states
 						.cached_state
@@ -565,13 +576,6 @@ impl CompositorHandler for ProtocolState {
 		);
 		self.output.enter(surface);
 		self.configure(surface, was_mapped);
-		let mut root = surface.clone();
-		while let Some(parent) = get_parent(&root) {
-			root = parent;
-		}
-		let window = self
-			.window_around(&root)
-			.map(|window| window.surface.wl_surface().clone());
 		if let Some(window) = window.and_then(|window| self.window(&window)) {
 			window.callbacks.append(&mut callbacks);
 		}

@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- a page whose every state is a block of a color of its own, for `../../screen/picture.py` to find -->
+<meta charset="utf-8">
+<title>Garden</title>
+<style>
+	body { margin: 0; }
+	#shown { height: 200px; background: rgb(32, 160, 96); }
+	select { font: 24px sans-serif; width: 100%; height: 60px; }
+</style>
+<div id="shown"></div>
+<select><option>Beets<option>Turnips<option>Leeks</select>
+<script>
+	const show = color => shown.style.background = `rgb(${color})`;
+	const green = "32, 160, 96", blue = "32, 96, 192", orange = "192, 96, 32";
+	onkeydown = ev => ({ w: () => show(blue), d: () => show(green) })[ev.key]?.();
+	shown.onclick = () => show(blue);
+	// chosen in the menu it opens
+	document.querySelector("select").onchange = () => show(orange);
+</script>

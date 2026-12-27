@@ -12,7 +12,8 @@ use beet::prelude::*;
 ///
 /// Each client is given a socket of its own, in a directory only this user
 /// enters and the client's environment shares, so whatever connects is that
-/// client, and it finds no other's.
+/// client, and it finds no other's. Such a server serves nobody but the user of
+/// the process ([`SoleUser`]).
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_add = hook_ext::component_hook(WaylandServer::add_facet))]
@@ -58,6 +59,8 @@ impl WaylandServer {
 	fn add_facet(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
 		let default_boot = self.default_boot;
 		move |entity: &mut EntityCommands| {
+			// what connects is a program its own user launched
+			OperatorServers::declare(entity, Self::NAME);
 			RunningSet::<Request, Response>::add(
 				entity,
 				Self::NAME,

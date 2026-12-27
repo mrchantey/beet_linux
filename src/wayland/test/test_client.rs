@@ -97,7 +97,8 @@ pub enum Order {
 	/// Close it.
 	CloseAnother,
 	/// Show a part of its own at a place of the window, filled with a color,
-	/// committed ahead of the window.
+	/// committed ahead of the window. It asks to be told of a frame before it
+	/// is the window's.
 	AddPart {
 		position: IVec2,
 		size: UVec2,
@@ -564,6 +565,8 @@ impl ClientState {
 				color,
 			} => {
 				let mut part = Drawn::part(&self.globals, &self.queue);
+				part.surface.frame(&self.queue, ());
+				part.surface.commit();
 				let subsurface = self.globals.subcompositor.get_subsurface(
 					&part.surface,
 					&self.window.surface,

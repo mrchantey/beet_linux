@@ -1,0 +1,33 @@
+<!--
+The desktop of a login session on an Arch machine: a workspace of terminals,
+pages and the applications whoever logged in has installed, on the machine's own
+screen. The `beet-desktop-bin` package lists it at the login screen.
+
+    beet-desktop
+
+What it opens is what it mounts. The applications are the machine's own desktop
+entries and theirs, read again as Pacman changes them, and each runs as they do,
+as any desktop's does. A shell is held by a unit of their own systemd, so it is
+there still where this runtime is started again.
+-->
+<Package name="arch-desktop" version="0.1.0">
+	<Dependency path="../../../beet/packages/workspace"/>
+</Package>
+<Collection name="org.beet.ui.pane"/>
+<CallOnReady {(ScreenServer{default_boot:true}, WaylandServer, SweepDescendants)}>
+	<RequireCfg cfg="feature:login_session || feature:desktop"/>
+	<RuntimeConfig title="Desktop" description="A workspace of pages, terminals and applications"/>
+	<FsStore path="~/.local/share/beet/desktop" {(JsonTableStore{path:"records"}, UserTableStore)}/>
+	<Router {Layout(Document("workspace/Shell.bsx"))}>
+		<Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
+		<Route path="shell"><Shell page="/terminal" label="Terminal" cwd="~" held="service"/></Route>
+		<Environment name="applications" home="~" network=Open {DirectEngine}>
+			<Route path="application">
+				<DesktopEntries page="/wayland-window" terminal_page="/terminal" held=Service/>
+			</Route>
+		</Environment>
+		<Route path="terminal/:key" {ScenePage{document:"Terminal.bsx"}}/>
+		<Route path="wayland-window/:key" {ScenePage{document:"WaylandWindow.bsx"}}/>
+		<RoutesFolder src="routes"/>
+	</Router>
+</CallOnReady>

@@ -22,8 +22,10 @@ use beet::prelude::*;
 ///
 /// A page shows a window with [`WaylandView`], and with `page` naming that
 /// page's route `launch` sends its caller there once the first window is open,
-/// the key at its end, ending a program that opens none in a minute. Such a launcher is what a workspace opens in a pane,
-/// under its `label`:
+/// the key at its end, ending a program that opens none in a minute. One that
+/// hands what it was launched for to another of it already running, and exits,
+/// sends them to the window that one opens for it, else the last it has. Such a
+/// launcher is what a workspace opens in a pane, under its `label`:
 ///
 /// ```bsx
 /// <Route path="editor"><WaylandLauncher command="foot" page="/wayland-window"/></Route>
@@ -40,6 +42,9 @@ pub fn WaylandLauncher(
 	/// What it is given.
 	#[prop(default)]
 	args: Vec<SmolStr>,
+	/// Where it starts, its environment's home unless given.
+	#[prop(default)]
+	cwd: Option<SmolStr>,
 	/// Who may launch one beside the process's own person, as [`OpenedTo`]
 	/// reads it, ie `members`.
 	#[prop(default)]
@@ -51,15 +56,19 @@ pub fn WaylandLauncher(
 	/// What a workspace calls it, its command unless given.
 	#[prop(default)]
 	label: Option<SmolStr>,
+	/// Whether a workspace's menu offers it, rather than a page listing many.
+	#[prop(default = true)]
+	listed: bool,
 ) -> Result<impl Bundle> {
 	let page = page.map(KeyedPage::new);
-	let opener = page
-		.as_ref()
-		.map(|page| page.opener(label.unwrap_or_else(|| command.clone())));
+	let opener = page.as_ref().map(|page| {
+		page.opener(label.unwrap_or_else(|| command.clone()), listed)
+	});
 	let launcher = LauncherDecl {
 		opened_to: OpenedTo::parse(open.as_deref())?,
 		command,
 		args,
+		cwd: cwd.as_deref().map(AbsPath::new).transpose()?,
 		page,
 	};
 	children![
@@ -83,6 +92,7 @@ struct LauncherDecl {
 	opened_to: OpenedTo,
 	command: SmolStr,
 	args: Vec<SmolStr>,
+	cwd: Option<AbsPath>,
 	page: Option<KeyedPage>,
 }
 
@@ -123,20 +133,27 @@ async fn LaunchClient(cx: ActionContext<Request>) -> Result<Response> {
 	let LauncherDecl {
 		command,
 		args,
+		cwd,
 		page,
 		..
 	} = cx.caller.get_cloned().await?;
 	let process = ChildProcess::new(command).with_args(args);
-	let client = WaylandClient::launch(&cx.caller, caller, process).await?;
+	let process = match cwd {
+		Some(cwd) => process.with_cwd(cwd),
+		None => process,
+	};
+	let client =
+		WaylandClient::launch(&cx.caller, caller, process, page.clone())
+			.await?;
 	match page {
 		Some(page) => {
-			WaylandClient::until_open(
+			let window = WaylandClient::until_open(
 				cx.caller.world(),
 				&client.key,
 				WaylandClient::OPENS_WITHIN,
 			)
 			.await?;
-			page.see_other(&client.key)
+			page.see_other(window)
 		}
 		None => Response::with_json(&client)?,
 	}

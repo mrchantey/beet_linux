@@ -18,6 +18,8 @@ This repository builds on Beet, which sits beside it at `../beet`. Before workin
 ## Wayland clients
 
 - Programs drawing through Wayland, shown in a page as views, what is served to them and what is not: `src/wayland/mod.rs`. All of it is behind the `wayland` feature, so the host tool builds with no server.
+- What a person has installed, opened in a workspace: `src/applications/mod.rs`
+- Beet as an Arch machine's desktop, its Pacman package and the guest that proves it: `arch/README.md`
 
 ## Commands
 

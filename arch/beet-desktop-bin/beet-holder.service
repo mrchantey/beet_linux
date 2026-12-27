@@ -1,0 +1,11 @@
+# Holds the terminals of a person's Beet desktop, so one starting again finds them as they were.
+# `beet-desktop` starts it, and it stops as that person's last login session ends.
+[Unit]
+Description=Beet's terminals
+Documentation=https://github.com/mrchantey/beet_linux/tree/main/arch
+
+[Service]
+ExecStart=/usr/lib/beet-desktop-bin/beet-linux --server=holder
+Restart=on-failure
+# one job of a terminal killed for its memory is not all of them
+OOMPolicy=continue

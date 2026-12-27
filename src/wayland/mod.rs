@@ -31,7 +31,10 @@
 //!
 //! - Every other client: each has a display, a seat and a selection of its
 //!   own, on a socket in a directory shared with its environment alone, read
-//!   only but by an engine that runs a program on the machine as it is.
+//!   only but by an engine that runs a program on the machine as it is, which
+//!   can enter the directory of another too.
+//! - Every other user of the machine: that directory is this user's alone, in
+//!   the runtime directory of their login session where there is one.
 //! - Whatever its user does elsewhere: it is told only of input in a view of
 //!   its window that has focus and holds the lease.
 //! - The page around it: it is painted in its view's box, its menus too.

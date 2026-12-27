@@ -1,9 +1,11 @@
 <!--
 Beet as Arch Linux installs it, and the only place its build's pins live but
-for the night it wraps, which `beet-bin/PKGBUILD` pins by checksum so that the
-folder alone builds with `makepkg`. The entry slots the verbs beneath it.
+for the night each package wraps, which its `PKGBUILD` pins by checksum so that
+its folder alone builds with `makepkg`. The entry names the `package`, a folder
+beside this, and slots its verbs beneath it.
 -->
-<ArchPackage name="beet-bin">
+<StringField name="package"/>
+<ArchPackage name=$prop:package>
 	<!-- archlinux:base-devel as pulled on 2026-12-26; pacman resolves against
 	     archive.archlinux.org's day, its packages verified by the base's keyring -->
 	<BuildContainer
