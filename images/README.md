@@ -54,7 +54,7 @@ just cli virt/vm --image=screen --step=screenshot:guest --step=key:a # drive the
 
 A build needs `podman`, and an image with a runtime Beet's cross build: `zig`, `cargo-zigbuild` and the `aarch64-unknown-linux-gnu` Rust target.
 
-The first build compiles the glibc toolchain and takes the better part of an hour on 12 cores. Later builds reuse `out/`, where every image shares one compiler cache, `out/ccache`. Another `.config` starts an image over from that cache, since Buildroot neither rebuilds a package whose options changed nor removes one dropped. A browser takes hours more the first time, and up to 4 GB of memory for each file compiled at once. Every download is checked against Buildroot's hashes and cached in `out/dl`, which is gitignored with everything else under `out/`.
+The first build compiles the glibc toolchain and takes the better part of an hour on 12 cores. Later builds reuse `out/`, where every image shares one compiler cache, `out/ccache`. Another `.config` starts an image over from that cache, since Buildroot neither rebuilds a package whose options changed nor removes one dropped. A browser takes hours more the first time, and up to 4 GB of memory for each file compiled at once. `CARGO_BUILD_JOBS` caps both halves of a build, Buildroot's and the runtime's, on a machine with other work to do. Every download is checked against Buildroot's hashes and cached in `out/dl`, which is gitignored with everything else under `out/`.
 
 ## The shared userspace
 
@@ -63,7 +63,7 @@ The first build compiles the glibc toolchain and takes the better part of an hou
 - **Data.** The board's `data_device` is mounted at `/data`: a partition formatted by `systemd-makefs` when blank, or `tmpfs` to hold it in RAM.
 - **Accounts.** `beet` is the non-root service account. Root has no login, and the getty generator is masked and a preset disables `getty@.service`, so no console offers one. Recovery is `systemd.debug_shell=<console>` on the kernel command line, which only whoever boots the image controls: a root shell on the console the board declares, ie `ttyAMA0` on `virt` and `ttyS1` on `rpi3`. Bare, it opens on `/dev/tty9`, which nobody reads over serial.
 - **Secrets.** `beet-secrets.service` generates the installation identity in `/data/secrets` on first boot. Nothing shared is baked into the image.
-- **Diagnostics.** `beet-diag` prints the build, root and data mounts, secret presence, network interfaces, forwarding, memory and failed units, never a secret or unique identifier. `/usr/libexec/beet/report` waits for startup to finish and for the runtime to answer, then prints the diagnostics, a journal excerpt and the readiness line, `BEET_READY <build>` or `BEET_FAILED <build> ..`, which `beet-ready.service` puts on the console. It powers off when `beet.smoke` is on the kernel command line.
+- **Diagnostics.** `beet-diag` prints the build, root and data mounts, secret presence, network interfaces, forwarding, whether a recovery shell is open, memory and failed units, never a secret or unique identifier. `/usr/libexec/beet/report` waits for startup to finish and for the runtime to answer, then prints the diagnostics, a journal excerpt and the readiness line, `BEET_READY <build>` or `BEET_FAILED <build> ..`, which `beet-ready.service` puts on the console. It powers off when `beet.smoke` is on the kernel command line.
 - **Build marker.** `/etc/beet-build` holds the board and a content hash of everything the image is made from: the configuration, every file of its layers, its runtime and its package. `build.sh` computes it once, passes it to the post-build script as `BEET_BUILD` and writes it to `images/beet-build`.
 
 ## The runtime
@@ -77,6 +77,8 @@ A package answers its image's build marker on one route, over the folder the ima
 ```
 
 `BEET_READY` waits for `/image/build` to answer the image's own build marker, never for the unit to start, so a runtime that starts and then serves nothing is a failed boot.
+
+A runtime listens on the loopback alone. A board with a network it should answer on says so in its `overlay/`, setting `BEET_HOST` in a drop-in of `beet-runtime.service`, ie `rpi3` for its cable to the host, so every image of that board answers there and its package is the one a guest is tested with.
 
 ## The kiosk
 

@@ -77,7 +77,7 @@ QemuDirect) boot_diagnostics=('diag root ro' 'diag data ext4' 'diag journal_erro
 RpiNetboot) boot_diagnostics=('diag data tmpfs' 'diag forwarding 0') ;;
 esac
 expect "a cold boot is ready, its runtime answering the image's build marker where it has one" 0 \
-	"^ *[0-9.]+s BEET_READY $build" "diag runtime $runtime" 'diag runtime_restarts 0' 'diag secrets present' \
+	"^ *[0-9.]+s BEET_READY $build" "diag runtime $runtime" 'diag runtime_restarts 0' 'diag secrets present' 'diag recovery inactive' \
 	'diag failed 0' 'BEET_JOURNAL_END' "${boot_diagnostics[@]}" -- \
 	"$repo/images/vm.sh" "$board" "$image"
 
@@ -90,7 +90,7 @@ if [ "$runtime" != none ]; then
 fi
 
 # printed by a shell alone, since the console echoes what is typed as it was
-expect "recovery opens a root shell on the board's console" 0 "BEET_READY $build" 'step wait:recovered-0-42' -- \
+expect "recovery opens a root shell on the board's console" 0 "BEET_READY $build" 'diag recovery active' 'step wait:recovered-0-42' -- \
 	"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
 	--step 'type:echo recovered-$(id -u)-$((40 + 2))' --step 'wait:recovered-0-42'
 
@@ -183,7 +183,7 @@ QemuDirect)
 	;;
 RpiNetboot)
 	expect "the board's audit refuses every forbidden variant" 0 \
-		'ok: refuses a NAT module' 'ok: refuses a card driver' 'ok: refuses data on the card' -- \
+		'ok: refuses a NAT module' 'ok: refuses a card driver' 'ok: refuses data on the card' 'ok: refuses a recovery shell built into the kernel' -- \
 		in_container "$repo/boards/$board/audit.sh" "$objdir" --self-test
 
 	expect "the outputs match the hashes the build recorded" 0 -- \

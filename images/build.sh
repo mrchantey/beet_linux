@@ -9,6 +9,8 @@
 # `linux.config`, `patches/<package>/`, `overlay/` and `additions.txt`, a later one's over an
 # earlier's: the shared userspace, the board, then each fragment.
 #
+# `CARGO_BUILD_JOBS`, which caps the runtime's build, caps Buildroot's jobs too, changing nothing built.
+#
 # exit 2: an unknown layer or a missing pin, 3: an input failed its pin, 4: a layer's symbol did not
 # survive kconfig, 5: the image was not audited
 set -euo pipefail
@@ -84,6 +86,9 @@ in_container() {
 		-e BEET_BOARD -e BEET_LAYERS -e BEET_IMAGE_PACKAGE -e BEET_DATA_DEVICE -e BEET_BUILD \
 		-v "$repo:$repo" -w "$src" "$container_image" "$@"
 }
+
+# the jobs a build runs at once, where unset one more than the machine's processors
+jobs=(${CARGO_BUILD_JOBS:+"BR2_JLEVEL=$CARGO_BUILD_JOBS"})
 
 # print each symbol the config $1 asks for, at the last value it gives, that kconfig resolved
 # otherwise in $2, since it drops a symbol whose dependencies fail
@@ -162,7 +167,7 @@ mv "$objdir/patches.next" "$objdir/patches.txt"
 if [ "$stage" = sysroot ]; then
 	# one target per package, then `staging`, the link to the sysroot
 	# shellcheck disable=SC2046
-	in_container make O="$objdir" $(in_container make -s O="$objdir" show-targets | tr ' ' '\n' | grep -v '^rootfs-') staging-finalize
+	in_container make O="$objdir" "${jobs[@]}" $(in_container make -s O="$objdir" show-targets | tr ' ' '\n' | grep -v '^rootfs-') staging-finalize
 	echo "built the sysroot of $board/$image"
 	exit
 fi
@@ -215,7 +220,7 @@ mv "$objdir/overlay.next" "$objdir/overlay.txt"
 
 # written by the audit of this build alone
 rm -f "$objdir/inventory.txt"
-in_container make O="$objdir"
+in_container make O="$objdir" "${jobs[@]}"
 require_survived "$objdir/linux.config" "$objdir/build/linux-custom/.config"
 [ -s "$objdir/inventory.txt" ] || { echo "refused: $board/$image was built and never audited" >&2; exit 5; }
 

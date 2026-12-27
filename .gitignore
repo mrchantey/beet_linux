@@ -13,6 +13,7 @@ dump.*
 out.txt
 rustc-ice*
 .rustc_info.json
+__pycache__
 
 # Local media and board captures
 /out/

@@ -16,8 +16,9 @@ and `test` run the scripts under `images/` with every pin passed from the
 board, refusing a board with an unpinned input, and print the command instead
 with `--dry-run`, each on the board's `base` image or the one `--image` names. A netboot board's `netboot-card` writes its card's one file
 only with `--execute`, `setup` prints the reviewed root setup for the operator
-to run, and `serve` fills its TFTP root, follows the boot and passes only once
-the board answers with the build served. The pidgeot verbs
+to run, `serve` fills its TFTP root, follows the boot and passes only once
+the board and its runtime answer with the build served, and `ask` answers what
+that runtime does at a path of its package. The pidgeot verbs
 sit within the kiosk APK's declaration, `android/kiosk/kiosk.bsx`:
 `kiosk-build` builds and signs it in its pinned container, printing the command
 with `--dry-run`. The arch verbs sit within the Pacman package's declaration,
@@ -50,6 +51,7 @@ none of its verbs are here: their entry declares the `<TizenTv>` and slots the
     just cli rpi3/build              # build its kernel, device tree and userspace
     just cli rpi3/test               # audit the build and reproduce it
     just cli rpi3/serve              # fill the TFTP root, follow the boot and prove its build
+    just cli rpi3/ask/image/build    # what its runtime answers over the adapter
 -->
 <!-- the package an operator's own entry depends on, by path while checked out
      beside it (`<Dependency alias="beet-linux" path="../beet_linux"/>`), to declare their units
@@ -93,6 +95,7 @@ none of its verbs are here: their entry declares the `<TizenTv>` and slots the
 				<Route path="netboot-card" {NetbootCard}/>
 				<Route path="setup" {NetbootSetup}/>
 				<Route path="serve" {NetbootServe}/>
+				<Route path="ask" {NetbootAsk}/>
 			</Instance>
 		</Route>
 		<Route path="virt">
