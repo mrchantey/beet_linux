@@ -11,7 +11,7 @@ impl Plugin for DisplayPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<ScreenServer>()
 			.register_type::<Seat>()
-			.register_type::<ScreenOutput>()
+			.register_type::<ScreenDriver>()
 			.install(SubtreeParams::declare_on::<ScreenServer, ScreenParams>());
 		#[cfg(all(feature = "display", target_os = "linux"))]
 		app.install_types::<(

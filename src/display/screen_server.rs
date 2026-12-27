@@ -17,7 +17,7 @@ use beet::prelude::*;
 /// beet-linux --server=screen --color-scheme=dark
 /// ```
 ///
-/// A gpu or the cpu shows it, as `--screen-output` says ([`ScreenOutput`]).
+/// A gpu or the cpu shows it, as `--screen-driver` says ([`ScreenDriver`]).
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Default, Component)]
 #[require(Seat)]
@@ -48,8 +48,10 @@ impl ScreenServer {
 						entity,
 						Self::LABEL,
 						default_boot,
-						move |world, server| {
-							Self::spawn_surface(world, server, &connector)
+						move |world, server, request| {
+							Self::spawn_surface(
+								world, server, request, &connector,
+							)
 						},
 					);
 				} else {
@@ -84,13 +86,14 @@ impl ScreenServer {
 	fn spawn_surface(
 		world: &mut World,
 		server: Entity,
+		request: &RequestParts,
 		connector: &str,
 	) -> Result<Entity> {
 		world
 			.spawn((
 				PageHost::bundle(Screen::buffer()),
 				Screen::named(connector),
-				ScreenOutput::of_launch()?,
+				ScreenDriver::of_request(request)?,
 				SeatRef(server),
 			))
 			.id()

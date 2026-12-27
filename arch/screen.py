@@ -109,13 +109,13 @@ def prove(proof: Proof, desk: Desk):
 
     # refused, and survived
     proof.expect("with no driver a gpu asked for is refused, and why is said",
-                 "BEFORE=VK_DRIVER_FILES=/none page 'no gpu shows this screen: .*no driver' --screen-output=gpu && ended")
+                 "BEFORE=VK_DRIVER_FILES=/none page 'no gpu shows this screen: .*no driver' --screen-driver=gpu && ended")
     proof.expect("..and the cpu shows the page where none was asked for", "BEFORE=VK_DRIVER_FILES=/none page 'shown by the cpu'")
     shows("..on the screen", "cpu", "green", hides=("blue", "orange"))
     proof.expect("..as it does where the gpu is only a program", "ended && page 'shown by the cpu' && ended")
 
     # worked
-    proof.expect("the gpu shows the page", f"page '{by_gpu}' --screen-output=gpu && grep -o 'shown by.*' /tmp/page.log")
+    proof.expect("the gpu shows the page", f"page '{by_gpu}' --screen-driver=gpu && grep -o 'shown by.*' /tmp/page.log")
     first = shows("..on the screen", "first", "green", hides=("blue", "orange"), before="sleep 4")
     desk.key("tab")
     desk.key("ret")
@@ -150,7 +150,7 @@ def prove(proof: Proof, desk: Desk):
     # but for the frame the screen was taken from under
     proof.expect("it ends when interrupted, having said nothing went wrong", "ended && sleep 1; tail -1 /tmp/page.log; "
                  "! grep -E 'ERROR|panicked' /tmp/page.log | grep -v 'swap chain texture: Timeout'", shows=("exited",))
-    proof.expect("a second run takes the seat", f"page '{by_gpu}' --screen-output=gpu")
+    proof.expect("a second run takes the seat", f"page '{by_gpu}' --screen-driver=gpu")
     shows("..its page on the screen", "second-run", "green", hides=("blue", "orange"), before="sleep 4")
     proof.expect("..and ends", "ended")
     # what a machine with a real gpu is asked to run

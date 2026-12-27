@@ -1,11 +1,15 @@
 use super::gpu_adapter::*;
 use crate::prelude::*;
+use beet::exports::bevy::render::ExtractSchedule;
+use beet::exports::bevy::render::Render;
+use beet::exports::bevy::render::RenderApp;
 use beet::exports::bevy::render::RenderPlugin;
+use beet::exports::bevy::render::view::window::create_surfaces;
 use beet::prelude::*;
 
 /// Starts the renderer that shows a [`Screen`]'s page by the gpu, where the
 /// launch names the [`ScreenServer`] (`--server=screen`) and its
-/// [`ScreenOutput`] is not the cpu. Any other launch starts none.
+/// [`ScreenDriver`] is not the cpu. Any other launch starts none.
 ///
 /// A renderer is part of the `App`, started before an entry is read, so an entry
 /// whose own server is the screen is shown by the cpu unless its launch names
@@ -41,15 +45,15 @@ impl Plugin for GpuScreenPlugin {
 			.as_ref()
 			.is_some_and(|server| server.passes(ScreenServer::LABEL));
 		// a malformed one is the server's to refuse
-		let output = ScreenOutput::of_launch().unwrap_or(ScreenOutput::Cpu);
+		let choice = ScreenDriver::of_launch().unwrap_or(ScreenDriver::Cpu);
 		if !is_named
-			|| output == ScreenOutput::Cpu
+			|| choice == ScreenDriver::Cpu
 			// a launch opening windows too has their renderer
 			|| app.is_plugin_added::<RenderPlugin>()
 		{
 			return;
 		}
-		match GpuAdapter::start(output) {
+		match GpuAdapter::start(choice) {
 			Ok((adapter, creation)) => {
 				info!("the gpu for this machine's screens: {}", adapter.name());
 				app.add_plugins(SurfaceRenderPlugins.build().set(
@@ -58,7 +62,15 @@ impl Plugin for GpuScreenPlugin {
 						..default()
 					},
 				))
-				.insert_resource(ScreenGpu::new(adapter));
+				.insert_resource(ScreenGpu::new(adapter))
+				.add_systems(Update, GpuFrames::watch);
+				app.sub_app_mut(RenderApp)
+					.add_systems(ExtractSchedule, DriverScreen::extract)
+					.add_systems(
+						Render,
+						DriverScreen::keep_lost_from_wgpu
+							.before(create_surfaces),
+					);
 			}
 			Err(err) => {
 				let reason = err.to_string();

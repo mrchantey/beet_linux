@@ -14,7 +14,7 @@ use std::os::unix::net::UnixStream;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// Ends a driver's wait for a screen another session has taken, for as long as
+/// Ends a driver's wait for a screen another login session has taken, for as long as
 /// the driver holds it.
 ///
 /// logind takes a screen away and only then says so, so a frame on its way is
@@ -36,21 +36,21 @@ impl ScreenGuard {
 	/// How long the renderer is given to let go by itself.
 	const GRACE: Duration = Duration::from_millis(250);
 
-	/// Guards `driver`, the number of the driver's own descriptor of `card`,
+	/// Guards `driver_fd`, the number of the driver's own descriptor of `card`,
 	/// asking after the card once `seat` has something to say or the guard is
 	/// [`alerted`](Self::alert): what the seat says may be read elsewhere
 	/// before the thread it wakes has looked.
 	///
 	/// ## Errors
 	/// Errors where the thread it waits in does not start.
-	pub fn new(card: OwnedFd, seat: OwnedFd, driver: RawFd) -> Result<Self> {
+	pub fn new(card: OwnedFd, seat: OwnedFd, driver_fd: RawFd) -> Result<Self> {
 		let card = Card(card);
-		Self::watch(seat, driver, Self::GRACE, move || card.is_lost())
+		Self::watch(seat, driver_fd, Self::GRACE, move || card.is_lost())
 	}
 
 	fn watch(
 		seat: OwnedFd,
-		driver: RawFd,
+		driver_fd: RawFd,
 		grace: Duration,
 		is_lost: impl 'static + Send + Fn() -> bool,
 	) -> Result<Self> {
@@ -63,8 +63,8 @@ impl ScreenGuard {
 				loop {
 					// asleep until there is reason to ask, then once a grace
 					// while there is
-					if Self::is_ended(&alerts, Some(&seat), None)
-						|| Self::is_ended(&alerts, None, Some(grace))
+					if Self::wait_for_end(&alerts, Some(&seat), None)
+						|| Self::wait_for_end(&alerts, None, Some(grace))
 					{
 						return;
 					}
@@ -72,14 +72,18 @@ impl ScreenGuard {
 						break;
 					}
 				}
+				info!(
+					"the screen was taken with a frame on its way, which is \
+					 given up"
+				);
 				// safety: the number is the driver's until it releases the
 				// display, which waits on this thread
 				if unsafe {
-					libc::dup3(refusal.as_raw_fd(), driver, libc::O_CLOEXEC)
+					libc::dup3(refusal.as_raw_fd(), driver_fd, libc::O_CLOEXEC)
 				} < 0
 				{
 					warn!(
-						"a screen lost to another session was not let go: {}",
+						"a screen lost to another login session was not let go: {}",
 						io::Error::last_os_error()
 					);
 				}
@@ -98,11 +102,13 @@ impl ScreenGuard {
 		Ok(move || drop((&thread_end).write(&[1])))
 	}
 
-	/// A descriptor with nothing to read that refuses whatever a screen is
-	/// asked.
+	/// A descriptor with nothing to read, said at once and never waited for,
+	/// that refuses whatever a screen is asked.
 	fn refusal() -> io::Result<OwnedFd> {
 		// safety: a new descriptor, owned here alone
-		match unsafe { libc::eventfd(0, libc::EFD_CLOEXEC) } {
+		match unsafe {
+			libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK)
+		} {
 			-1 => Err(io::Error::last_os_error()),
 			file => Ok(unsafe { OwnedFd::from_raw_fd(file) }),
 		}
@@ -110,7 +116,7 @@ impl ScreenGuard {
 
 	/// Waits for `seat` or an alert, or else for `timeout`, answering whether
 	/// the guard ended first.
-	fn is_ended(
+	fn wait_for_end(
 		alerts: &UnixStream,
 		seat: Option<&OwnedFd>,
 		timeout: Option<Duration>,
@@ -149,20 +155,20 @@ impl Drop for ScreenGuard {
 	}
 }
 
-/// The device a screen is plugged into.
-struct Card(OwnedFd);
+/// The device a screen is plugged into, by a descriptor of it.
+pub(super) struct Card<File>(pub File);
 
-impl AsFd for Card {
+impl<File: AsFd> AsFd for Card<File> {
 	fn as_fd(&self) -> BorrowedFd<'_> { self.0.as_fd() }
 }
 
-impl Device for Card {}
+impl<File: AsFd> Device for Card<File> {}
 
-impl Card {
+impl<File: AsFd> Card<File> {
 	/// Whether its screens are no longer this process's to show on: only who
 	/// they are may vouch for another, here itself.
 	#[expect(deprecated, reason = "a render node says nothing of a screen")]
-	fn is_lost(&self) -> bool {
+	pub fn is_lost(&self) -> bool {
 		self.generate_auth_token()
 			.and_then(|token| self.authenticate_auth_token(token))
 			.is_err_and(|err| err.kind() == ErrorKind::PermissionDenied)

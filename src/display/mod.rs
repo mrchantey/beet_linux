@@ -14,19 +14,21 @@
 //!     Provider[SeatProvider] -->|opens| Device[SeatDevice: libseat, libinput, udev]
 //!     Device -->|events| Input[SeatInput: keymap, key repeat, pointer]
 //!     Input -->|KeyboardInput, CursorMoved, ..| Surface
-//!     Surface -->|damage| Driver[ScreenDriver: two buffers, what each missed]
+//!     Surface -->|damage| Driver[CpuDriver: two buffers, what each missed]
 //!     Driver -->|page flips| Kms[ScreenDevice: the kernel's modesetting]
 //!     Surface -->|a Window on the screen| Gpu[ScreenGpu: bevy's renderer, Vulkan]
 //!     Gpu -->|the driver's page flips| Kms
 //! ```
 //!
-//! The two that show a page are a [`ScreenOutput`] apart, `--screen-output`, and
-//! share all the rest: the cpu's [`ScreenDriver`], and with the `gpu_screen`
+//! The two that show a page are a [`ScreenDriver`] apart, `--screen-driver`, and
+//! share all the rest: the cpu's [`CpuDriver`], and with the `gpu_screen`
 //! feature the gpu's (`GpuScreenPlugin`), which must let go of a screen before
 //! its seat does and is given it anew on return.
 //!
 //! Every file a seat gives is held behind [`SeatDevice`] and [`ScreenDevice`],
 //! which the tests stand in for.
+#[cfg(all(feature = "display", target_os = "linux"))]
+mod cpu_driver;
 mod display_plugin;
 #[cfg(all(feature = "gpu_screen", target_os = "linux"))]
 mod gpu_adapter;
@@ -40,13 +42,11 @@ mod kms_screen;
 mod linux_seat;
 #[cfg(all(feature = "display", target_os = "linux"))]
 mod screen;
-#[cfg(all(feature = "display", target_os = "linux"))]
 mod screen_driver;
 #[cfg(all(feature = "display", target_os = "linux"))]
 mod screen_gpu;
 #[cfg(all(feature = "gpu_screen", target_os = "linux"))]
 mod screen_guard;
-mod screen_output;
 mod screen_server;
 mod seat;
 #[cfg(all(feature = "display", target_os = "linux"))]
@@ -58,16 +58,16 @@ mod seat_systems;
 #[cfg(all(test, feature = "display", target_os = "linux"))]
 mod test_seat;
 
+#[cfg(all(feature = "display", target_os = "linux"))]
+pub use cpu_driver::*;
 pub use display_plugin::*;
 #[cfg(all(feature = "gpu_screen", target_os = "linux"))]
 pub use gpu_screen_plugin::*;
 #[cfg(all(feature = "display", target_os = "linux"))]
 pub use screen::*;
-#[cfg(all(feature = "display", target_os = "linux"))]
 pub use screen_driver::*;
 #[cfg(all(feature = "display", target_os = "linux"))]
 pub use screen_gpu::*;
-pub use screen_output::*;
 pub use screen_server::*;
 pub use seat::*;
 #[cfg(all(feature = "display", target_os = "linux"))]

@@ -1,5 +1,5 @@
+use super::cpu_driver::PointerShape;
 use super::linux_seat::*;
-use super::screen_driver::PointerShape;
 use crate::prelude::*;
 use beet::exports::bevy::math::IVec2;
 use beet::exports::bevy::math::UVec2;

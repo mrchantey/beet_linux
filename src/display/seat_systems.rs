@@ -30,7 +30,7 @@ impl Plugin for SeatPlugin {
 }
 
 /// Shows each surface holding a [`Screen`] on its seat's, by the cpu or, where
-/// the runtime holds a [`ScreenGpu`], as its [`ScreenOutput`] says.
+/// the runtime holds a [`ScreenGpu`], as its [`ScreenDriver`] says.
 #[derive(Default)]
 pub struct ScreenPlugin;
 
@@ -63,14 +63,14 @@ struct OpenSeat {
 }
 
 struct OpenScreen {
-	driver: OutputDriver,
+	driver: HeldDriver,
 	wake: FileWake,
 }
 
 /// Screens a gpu still draws to, by the seat each is of: hidden, and given up
 /// once the renderer has let go, which is the update after.
 #[derive(Default)]
-struct LeavingScreens(Vec<(Entity, GpuScreen)>);
+struct LeavingScreens(Vec<(Entity, GpuDriver)>);
 
 impl LeavingScreens {
 	/// Whether a screen of `seat` is yet to be given up.
@@ -86,7 +86,7 @@ impl LeavingScreens {
 		screen: OpenScreen,
 		commands: &mut Commands,
 	) {
-		let OutputDriver::Gpu(screen) = screen.driver else {
+		let HeldDriver::Gpu(screen) = screen.driver else {
 			return;
 		};
 		screen.hide(commands.get_entity(surface).ok().as_mut());
@@ -326,7 +326,7 @@ impl OpenSeat {
 				SeatEvent::Held => {
 					// another login session has used its screens since
 					for screen in self.screens.values_mut() {
-						if let OutputDriver::Cpu(driver) = &mut screen.driver {
+						if let HeldDriver::Cpu(driver) = &mut screen.driver {
 							driver.restart();
 						}
 					}
@@ -336,13 +336,18 @@ impl OpenSeat {
 					if let Some(surface) = surface {
 						self.input.release(surface, now, messages);
 					}
-					state.set_if_neq(SeatState::Away);
+					if state.set_if_neq(SeatState::Away) {
+						info!(
+							"the seat is another login session's, the page \
+							 kept until it is back"
+						);
+					}
 					// a gpu's frame shown to a screen it has lost waits on it
 					// forever, so its screens are closed until the seat is back
 					self.close_screens(
 						seat,
 						leaving,
-						|driver| matches!(driver, OutputDriver::Gpu(_)),
+						|driver| matches!(driver, HeldDriver::Gpu(_)),
 						screens,
 						commands,
 					);
@@ -404,7 +409,7 @@ impl OpenSeat {
 		&mut self,
 		seat: Entity,
 		leaving: &mut LeavingScreens,
-		is_closed: impl Fn(&OutputDriver) -> bool,
+		is_closed: impl Fn(&HeldDriver) -> bool,
 		screens: &mut Query<(Entity, &mut ScreenState)>,
 		commands: &mut Commands,
 	) {
@@ -436,7 +441,8 @@ fn open_screens(
 		&mut ScreenState,
 		&mut PixelBuffer,
 		&mut SurfaceMetrics,
-		Option<&ScreenOutput>,
+		Option<&ScreenDriver>,
+		Has<GpuFailure>,
 		Has<ScreenWatch>,
 	)>,
 	mut commands: Commands,
@@ -457,7 +463,8 @@ fn open_screens(
 		mut state,
 		mut buffer,
 		mut metrics,
-		output,
+		choice,
+		has_failed,
 		is_watched,
 	) in surfaces.iter_mut()
 	{
@@ -472,15 +479,16 @@ fn open_screens(
 		};
 		let opened = seat.device.open_screen(screen).and_then(|device| {
 			let (mode, watched) = (device.mode(), device.watched()?);
-			let driver = OutputDriver::open(
+			let driver = HeldDriver::open(
 				device,
-				output.copied().unwrap_or_default(),
+				choice.copied().unwrap_or_default(),
 				gpu.as_deref(),
+				has_failed,
 				&mut commands.entity(entity),
 			)?;
 			// a gpu reads of its own flips
 			let watched =
-				watched.filter(|_| matches!(driver, OutputDriver::Cpu(_)));
+				watched.filter(|_| matches!(driver, HeldDriver::Cpu(_)));
 			(driver, mode, watched).xok()
 		});
 		match opened {
@@ -497,6 +505,10 @@ fn open_screens(
 				*state = ScreenState::Open(mode);
 				let (wake, woken) =
 					FileWake::new(watched.into_iter().collect());
+				if matches!(driver, HeldDriver::Gpu(_)) {
+					// the one before it is no fault of this one's
+					commands.entity(entity).try_remove::<GpuFailure>();
+				}
 				seat.screens.insert(entity, OpenScreen { driver, wake });
 				commands
 					.entity(entity)
@@ -521,7 +533,12 @@ fn show_screens(
 	mut leaving: NonSendMut<LeavingScreens>,
 	provider: Res<SeatProvider>,
 	seats: Query<&SeatState>,
-	mut surfaces: Query<(&mut PixelBuffer, Option<&Pointer>, &mut ScreenState)>,
+	mut surfaces: Query<(
+		&mut PixelBuffer,
+		Option<&Pointer>,
+		&mut ScreenState,
+		Option<&GpuFailure>,
+	)>,
 	mut commands: Commands,
 ) {
 	for (entity, seat) in open.0.iter_mut() {
@@ -529,7 +546,7 @@ fn show_screens(
 			continue;
 		}
 		let refused = seat.screens.extract_if(|surface, screen| {
-			let Ok((mut buffer, pointer, mut state)) =
+			let Ok((mut buffer, pointer, mut state, failure)) =
 				surfaces.get_mut(*surface)
 			else {
 				return false;
@@ -538,9 +555,12 @@ fn show_screens(
 				.and_then(|pointer| pointer.position)
 				.map(|position| position.as_ivec2());
 			let shown = match &mut screen.driver {
-				OutputDriver::Gpu(gpu) => gpu.point(pointer),
+				HeldDriver::Gpu(gpu) => match failure {
+					Some(GpuFailure(reason)) => Err(bevyhow!("{reason}")),
+					None => gpu.point(pointer),
+				},
 				// taking its damage is no change to the page
-				OutputDriver::Cpu(driver) => show_by_cpu(
+				HeldDriver::Cpu(driver) => show_by_cpu(
 					driver,
 					buffer.bypass_change_detection(),
 					pointer,
@@ -568,7 +588,7 @@ fn show_screens(
 }
 
 fn show_by_cpu(
-	driver: &mut ScreenDriver,
+	driver: &mut CpuDriver,
 	buffer: &mut PixelBuffer,
 	pointer: Option<beet::exports::bevy::math::IVec2>,
 ) -> Result {
@@ -655,6 +675,13 @@ mod test {
 	}
 
 	impl Case {
+		/// Shown by a gpu, its screen `seat`'s.
+		fn with_gpu(seat: &TestSeat) -> Self {
+			let mut case = Self::new(seat.clone());
+			case.app.insert_resource(ScreenGpu::new(TestGpu::new(seat)));
+			case
+		}
+
 		fn new(seat: TestSeat) -> Self {
 			let mut app = App::new();
 			app.add_plugins((
@@ -1185,9 +1212,7 @@ mod test {
 	#[beet::test]
 	async fn a_gpu_shows_the_page() {
 		let seat = TestSeat::new(UVec2::new(320, 240));
-		let mut case = Case::new(seat.clone());
-		case.app
-			.insert_resource(ScreenGpu::new(TestGpu::new(&seat)));
+		let mut case = Case::with_gpu(&seat);
 		case.until_open().await;
 		seat.take_log().xpect_eq(vec![
 			"taken",
@@ -1209,9 +1234,7 @@ mod test {
 	#[beet::test]
 	async fn a_gpu_lets_go_before_the_seat_does() {
 		let seat = TestSeat::new(UVec2::new(320, 240));
-		let mut case = Case::new(seat.clone());
-		case.app
-			.insert_resource(ScreenGpu::new(TestGpu::new(&seat)));
+		let mut case = Case::with_gpu(&seat);
 		case.until_open().await;
 		seat.take_log();
 		case.send([SeatEvent::Away]);
@@ -1237,9 +1260,7 @@ mod test {
 	#[beet::test]
 	async fn a_gpu_follows_a_screen_unplugged() {
 		let seat = TestSeat::new(UVec2::new(320, 240));
-		let mut case = Case::new(seat.clone());
-		case.app
-			.insert_resource(ScreenGpu::new(TestGpu::new(&seat)));
+		let mut case = Case::with_gpu(&seat);
 		case.until_open().await;
 		seat.take_log();
 		seat.screen.plug(false);
@@ -1253,19 +1274,56 @@ mod test {
 			.xpect_eq(vec!["screen opened", "shown by the gpu"]);
 	}
 
+	/// A gpu that stops showing the page loses the screen, to the cpu unless it
+	/// alone was asked for.
+	#[beet::test]
+	async fn a_gpu_that_fails_loses_the_screen() {
+		for choice in [ScreenDriver::Auto, ScreenDriver::Gpu] {
+			let seat = TestSeat::new(UVec2::new(320, 240));
+			let mut case = Case::with_gpu(&seat);
+			let surface = case.surface;
+			case.app.world_mut().entity_mut(surface).insert(choice);
+			case.until_open().await;
+			seat.take_log();
+			case.app
+				.world_mut()
+				.entity_mut(surface)
+				.insert(GpuFailure("it shows no frame".into()));
+			case.until(|world| {
+				world.get::<ScreenState>(surface)
+					== Some(&ScreenState::Refused("it shows no frame".into()))
+			})
+			.await;
+			case.until_open().await;
+			let log = seat.take_log();
+			log[..3].xpect_eq([
+				"hidden by the gpu",
+				"given up by the gpu",
+				"screen opened",
+			]);
+			case.app
+				.world()
+				.entity(surface)
+				.contains::<DrawnByTestGpu>()
+				.xpect_eq(choice == ScreenDriver::Gpu);
+			// the page is still worked, whichever shows it
+			case.press(KEY_TAB);
+			case.press(KEY_ENTER);
+			case.is_unfolded().xpect_true();
+		}
+	}
+
 	/// A mode the kernel refuses is said whichever shows the page, and asked
 	/// for again.
 	#[beet::test]
 	async fn a_refused_mode_is_said_and_asked_for_again() {
-		for output in [ScreenOutput::Gpu, ScreenOutput::Auto, ScreenOutput::Cpu]
+		for choice in [ScreenDriver::Gpu, ScreenDriver::Auto, ScreenDriver::Cpu]
 		{
 			let seat = TestSeat::new(UVec2::new(320, 240));
 			seat.screen.refuse(Some("the mode is out of its range"));
-			let mut case = Case::new(seat.clone());
-			case.app
-				.insert_resource(ScreenGpu::new(TestGpu::new(&seat)));
+			let mut case = Case::with_gpu(&seat);
 			let surface = case.surface;
-			case.app.world_mut().entity_mut(surface).insert(output);
+			case.app.world_mut().entity_mut(surface).insert(choice);
 			case.until(|world| {
 				matches!(
 					world.get::<ScreenState>(surface),
@@ -1281,20 +1339,20 @@ mod test {
 				.world()
 				.entity(surface)
 				.contains::<DrawnByTestGpu>()
-				.xpect_eq(output != ScreenOutput::Cpu);
+				.xpect_eq(choice != ScreenDriver::Cpu);
 		}
 	}
 
-	/// The cpu takes over from a gpu refused or only a program, unless the gpu
+	/// The cpu takes over from a gpu refused or a software one, unless the gpu
 	/// is what was asked for.
 	#[beet::test]
 	async fn the_cpu_takes_over_from_a_refused_gpu() {
-		let opened = async |gpu: fn(&TestSeat) -> ScreenGpu, output| {
+		let opened = async |gpu: fn(&TestSeat) -> ScreenGpu, choice| {
 			let seat = TestSeat::new(UVec2::new(320, 240));
 			let mut case = Case::new(seat.clone());
 			case.app.insert_resource(gpu(&seat));
 			let surface = case.surface;
-			case.app.world_mut().entity_mut(surface).insert(output);
+			case.app.world_mut().entity_mut(surface).insert(choice);
 			case.until(|world| {
 				!matches!(
 					world.get::<ScreenState>(surface),
@@ -1319,17 +1377,17 @@ mod test {
 		let absent: fn(&TestSeat) -> ScreenGpu =
 			|_| ScreenGpu::refused("no driver");
 		for gpu in [refused, software, absent] {
-			for output in [ScreenOutput::Auto, ScreenOutput::Cpu] {
-				let (state, is_gpu) = opened(gpu, output).await;
+			for choice in [ScreenDriver::Auto, ScreenDriver::Cpu] {
+				let (state, is_gpu) = opened(gpu, choice).await;
 				matches!(state, ScreenState::Open(_)).xpect_true();
 				is_gpu.xpect_false();
 			}
 		}
-		opened(software, ScreenOutput::Gpu).await.1.xpect_true();
+		opened(software, ScreenDriver::Gpu).await.1.xpect_true();
 		for (gpu, reason) in
 			[(refused, "the display is another's"), (absent, "no driver")]
 		{
-			let (state, is_gpu) = opened(gpu, ScreenOutput::Gpu).await;
+			let (state, is_gpu) = opened(gpu, ScreenDriver::Gpu).await;
 			is_gpu.xpect_false();
 			let ScreenState::Refused(said) = state else {
 				panic!("the screen is {state:?}");
