@@ -4,7 +4,7 @@ Description=Answer the host with this boot's build
 CollectMode=inactive-or-failed
 
 [Service]
-ExecStart=-/usr/libexec/beet/answer-host
+ExecStart=-/usr/libexec/beet/answer-boot
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal

@@ -1,6 +1,6 @@
 <!--
 The base image's package: a runtime answering for the image it boots in, over
-http on the loopback alone, the only network a guest has. An image with a
+http on the loopback alone unless its board sets `BEET_HOST`. An image with a
 package of its own names that in its place, answering `/image/build` as this one
 does, which is what the image's readiness waits for.
 -->

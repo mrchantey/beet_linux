@@ -62,6 +62,7 @@ impl Plugin for ToolsPlugin {
 			.register_type::<NetbootCard>()
 			.register_type::<NetbootSetup>()
 			.register_type::<NetbootServe>()
+			.register_type::<NetbootRuntimeGet>()
 			.register_type::<TizenTv>()
 			.register_type::<TvInfo>()
 			.register_type::<TvPair>()
@@ -77,5 +78,41 @@ impl Plugin for ToolsPlugin {
 			.register_type::<TizenKioskInstall>()
 			.register_type::<TizenKioskLaunch>()
 			.register_type::<TizenKioskCert>();
+	}
+}
+
+#[cfg(all(test, feature = "cli", feature = "tools"))]
+mod test {
+	use super::*;
+
+	/// A load is quiet about a name nothing registers, so a verb left out of
+	/// [`ToolsPlugin`] is a route that is not found.
+	#[beet::test]
+	fn registers_every_type_the_entry_names() {
+		let mut app = App::new();
+		app.add_plugins((BeetPlugins, LinuxPlugin));
+		// the entry, then each document it or another instantiates
+		let mut documents = vec![FwdPath::new("main.bsx").unwrap()];
+		let mut i = 0;
+		while let Some(document) = documents.get(i).cloned() {
+			let path = AbsPath::workspace_root().join(document.as_str());
+			let markup = fs_ext::read_to_string(path).unwrap();
+			let template = TemplateLoader::new(app.world_mut())
+				.with_path(document.clone())
+				.read(&MediaBytes::new_bsx(&markup))
+				.unwrap();
+			if let Err(error) = template.refuse_unregistered() {
+				panic!("{document}: {error}");
+			}
+			for instance in template.instances().unwrap() {
+				if !documents.contains(&instance) {
+					documents.push(instance);
+				}
+			}
+			i += 1;
+		}
+		documents
+			.contains(&FwdPath::new("boards/rpi3/board.bsx").unwrap())
+			.xpect_true();
 	}
 }

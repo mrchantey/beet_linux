@@ -9,6 +9,8 @@
 # `linux.config`, `users.table`, `patches/<package>/`, `overlay/` and `additions.txt`, a later one's
 # over an earlier's: the shared userspace, the board, then each fragment.
 #
+# `CARGO_BUILD_JOBS`, which caps the runtime's build, caps Buildroot's jobs too, changing nothing built.
+#
 # exit 2: an unknown layer or a missing pin, 3: an input failed its pin, 4: a layer's symbol did not
 # survive kconfig, 5: the image was not audited
 set -euo pipefail
@@ -17,7 +19,7 @@ usage="usage: images/build.sh <board> <image> sysroot|image"
 board=${1:?$usage} image=${2:?$usage} stage=${3:?$usage}
 . "$repo/images/container.sh"
 pin_image_container
-require_pins BEET_BOARD BEET_IMAGE BEET_LAYERS BEET_DATA_DEVICE BUILDROOT_URL BUILDROOT_VERSION BUILDROOT_SHA256 \
+require_pins BEET_BOARD BEET_IMAGE BEET_LAYERS BEET_DATA_SOURCE BUILDROOT_URL BUILDROOT_VERSION BUILDROOT_SHA256 \
 	BEET_KERNEL_URL BEET_KERNEL_VERSION BEET_KERNEL_SHA256
 [ "$BEET_BOARD/$BEET_IMAGE" = "$board/$image" ] ||
 	{ echo "refused: pins are for $BEET_BOARD/$BEET_IMAGE, not $board/$image" >&2; exit 2; }
@@ -78,9 +80,12 @@ ensure_container
 in_container() {
 	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$out/dl" \
 		-e "BR2_CCACHE_DIR=$out/ccache" -e CCACHE_RECACHE -e "GIT_CEILING_DIRECTORIES=$repo" \
-		-e BEET_BOARD -e BEET_LAYERS -e BEET_IMAGE_PACKAGE -e BEET_DATA_DEVICE -e BEET_BUILD \
+		-e BEET_BOARD -e BEET_LAYERS -e BEET_IMAGE_PACKAGE -e BEET_DATA_SOURCE -e BEET_BUILD \
 		-v "$repo:$repo" -w "$src" "$container_image" "$@"
 }
+
+# the jobs a build runs at once, where unset one more than the machine's processors
+jobs=(${CARGO_BUILD_JOBS:+"BR2_JLEVEL=$CARGO_BUILD_JOBS"})
 
 # print each symbol the config $1 asks for, at the last value it gives, that kconfig resolved
 # otherwise in $2, since it drops a symbol whose dependencies fail
@@ -175,7 +180,7 @@ mv "$objdir/patches.next" "$objdir/patches.txt"
 if [ "$stage" = sysroot ]; then
 	# one target per package, then `staging`, the link to the sysroot
 	# shellcheck disable=SC2046
-	in_container make O="$objdir" $(in_container make -s O="$objdir" show-targets | tr ' ' '\n' | grep -v '^rootfs-') staging-finalize
+	in_container make O="$objdir" "${jobs[@]}" $(in_container make -s O="$objdir" show-targets | tr ' ' '\n' | grep -v '^rootfs-') staging-finalize
 	echo "built the sysroot of $board/$image"
 	exit
 fi
@@ -184,7 +189,8 @@ fi
 	{ echo "refused: the runtime of $BEET_IMAGE_PACKAGE is not laid out in $package" >&2; exit 2; }
 
 # the build marker, a content hash of the configuration and every file the image is made from: each
-# layer's parts, the scripts that assemble them, and the image's runtime and package
+# layer's parts, the scripts that assemble them, the image's runtime and package, and the firmware a
+# netboot board is served beside it
 inputs=(images/{package,Config.in,external.desc,external.mk,build.sh,post-build.sh,audit.sh,refuse.sh})
 for layer in "${layers[@]}"; do
 	if [ "$layer" = images ]; then
@@ -197,7 +203,8 @@ for layer in "${layers[@]}"; do
 done
 BEET_BUILD=$(
 	{
-		printf '%s\n' "$container_image" "$BUILDROOT_SHA256" "$BEET_KERNEL_SHA256" "$BEET_DATA_DEVICE" "${layers[@]}"
+		printf '%s\n' "$container_image" "$BUILDROOT_SHA256" "$BEET_KERNEL_SHA256" "$BEET_DATA_SOURCE" "${layers[@]}" \
+			"${BEET_GPU_FIRMWARE_SHA256:-}" "${BEET_GPU_FIXUP_SHA256:-}"
 		sha256sum <"$objdir/.config"
 		cd "$repo" && hash_files "${inputs[@]}"
 		[ -z "${BEET_IMAGE_PACKAGE:-}" ] || { cd "$package" && hash_files .; }
@@ -230,7 +237,7 @@ mv "$objdir/overlay.next" "$objdir/overlay.txt"
 
 # written by the audit of this build alone
 rm -f "$objdir/inventory.txt"
-in_container make O="$objdir"
+in_container make O="$objdir" "${jobs[@]}"
 require_survived "$objdir/linux.config" "$objdir/build/linux-custom/.config"
 [ -s "$objdir/inventory.txt" ] || { echo "refused: $board/$image was built and never audited" >&2; exit 5; }
 
@@ -238,7 +245,7 @@ require_survived "$objdir/linux.config" "$objdir/build/linux-custom/.config"
 echo "$BEET_BUILD" >"$objdir/images/beet-build"
 in_container make -s O="$objdir" show-info >"$objdir/show-info.json"
 {
-	for role in BUILDROOT BEET_KERNEL; do
+	for role in BUILDROOT BEET_KERNEL BEET_GPU_FIRMWARE BEET_GPU_FIXUP; do
 		url=${role}_URL sha=${role}_SHA256 license=${role}_LICENSE
 		[ -z "${!url:-}" ] || printf '%s %s %s\n' "${!sha}" "${!url}" "${!license:-}"
 	done

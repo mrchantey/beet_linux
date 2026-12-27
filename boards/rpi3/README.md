@@ -9,6 +9,8 @@ flowchart TD
     host -->|start.elf, fixup.dat, config.txt| gpu[VideoCore firmware]
     gpu -->|Image, device tree, rootfs.cpio.gz, cmdline.txt| linux[mainline kernel, userspace in RAM]
     linux -->|its kernel log and its build marker| host
+    linux --> runtime[Beet runtime]
+    runtime -->|its package's routes| host
 ```
 
 ## Files
@@ -19,7 +21,7 @@ flowchart TD
 | `config.txt` | the firmware's configuration, served over TFTP: the kernel, device tree and userspace by name, the mini UART console and the watchdog |
 | `buildroot.config` | the board's Buildroot config over the shared userspace's: CPU, kernel, device tree and an initramfs |
 | `linux.config` | the mainline kernel's configuration, with no storage, radio, bridge or NAT driver |
-| `overlay/` | the board's userspace: the kernel log sent to the host, the answer to it and the watchdog |
+| `overlay/` | the board's userspace: the kernel log sent to the host, the answer to it, the runtime's address on the cable and the watchdog |
 | `audit.sh` | the audit every build passes before it can be served, past the one every image passes, `images/audit.sh` |
 | `additions.txt` | what the board adds past the shared userspace, its kernel's drivers and its units |
 | `post-image.sh` | runs the audit, then puts `config.txt` beside the images |
@@ -35,27 +37,36 @@ just cli rpi3/netboot-card --execute  # write bootcode.bin and read it back by h
 just cli rpi3/setup                   # print the root setup for the adapter found
 just cli rpi3/build                   # the kernel, device tree and userspace, audited
 just cli rpi3/vm                      # boot them in QEMU's emulated Pi, with no Ethernet
-just cli rpi3/test                    # the audit's self-test, the emulated boot and a reproducing rebuild
+just cli rpi3/test                    # the audit's self-test, the emulated boots, and the kernel and image made again
 just cli rpi3/serve                   # fill the TFTP root, follow the boot and prove its build
+just cli rpi3/runtime/image/build     # what its runtime answers at a path of its package
+just cli rpi3/serve --recovery        # the same boot with a root shell on the serial console
 ```
 
 `netboot-card` refuses a fixed disk, a card with more or fewer than one FAT partition, and a card holding anything but a `bootcode.bin`. Its write is the only one the card takes. `serve` prints each lease, each TFTP request and the kernel's log as the boot's progress, redacting the Pi's serial, the folder its firmware asks for first, and MAC addresses.
 
 ## Proving a build
 
-`serve` passes only once the Pi answers with the marker of the build served, the content hash `/etc/beet-build` holds. The host asks, sending its marker to the Pi on port 7341:
+`serve` passes only once the Pi answers with the marker of the build served, the content hash `/etc/beet-build` holds, of the image and the firmware served beside it. The host asks, sending its marker to the Pi on port 7341, and `recovery` after it where it serves a [shell](#recovery):
 
 | Answer | Meaning |
 | --- | --- |
 | a report ending `BEET_READY <build>` | the build served, started clean |
-| a report ending `BEET_FAILED <build> ..` | the build served, with its failed units and their journal |
-| `BEET_STALE <build>` | another build, which reboots to fetch the one served |
+| a report ending `BEET_FAILED <build> ..` | the build served, with its failed units and their journal, or the jobs a startup over two minutes waits on |
+| `BEET_STALE <build>` | another build, or a shell where none is served or the reverse, which reboots to fetch the boot served |
+| `BEET_REFUSED ..` | a question that is no build marker |
+
+The board waits for its own runtime before it reports, then `serve` asks that runtime for the marker itself, over the adapter at `http://<board_address>:8337/image/build`, and passes only on the build served. `rpi3/runtime/<path>` reads any other route of its package the same way.
 
 So a new build is one `rpi3/build` and one `rpi3/serve`, with no hand on the board. A hang resets by the SoC's watchdog, started by the firmware before the kernel and kept by systemd, and a panic reboots after 10 s.
 
 The kernel's log reaches the mini UART from its first line, and the host by netconsole. netconsole starts once the Ethernet is up and replays everything before it, so a boot that dies before then is read on the UART alone.
 
 The host opens both conversations, sending the Pi a datagram a second that its log answers, so the firewall needs no rule for either.
+
+## Recovery
+
+No image opens a login or a shell. `serve --recovery` adds `systemd.debug_shell=ttyS1` to the `cmdline.txt` it serves, which opens a root shell on the mini UART, read through a serial adapter on GPIO 14 and 15, until the next `serve` without it. That file in the host's TFTP root is the only place to ask for one: the build is refused if its kernel or device tree holds a command line of its own. A boot says whether a shell is open in its report, `diag recovery active` or `inactive`.
 
 ## The host
 
@@ -67,7 +78,7 @@ The root setup takes the least the loop needs, and nothing after it runs as root
 - **The firewall.** When ufw is active, DHCP and TFTP are allowed in on the adapter alone.
 - **The TFTP root.** Owned by the operator and outside their home, which the sandboxed dnsmasq cannot read. `serve` writes it as the operator, and follows dnsmasq through the journal, which `wheel` reads.
 - **The Pi's address.** Its firmware leases one by DHCP. Its kernel takes `board_address` from the command line `serve` writes, with no gateway.
-- **Forwarding.** The setup refuses to run while IPv4 forwarding is on and never turns it on, so the Pi reaches the host and nothing else.
+- **Forwarding.** The setup refuses to run while IPv4 forwarding is on and never turns it on, so the Pi reaches the host and nothing else. `serve` refuses while the adapter forwards, which something else on the host may have turned on since.
 
 `sudo boards/rpi3/netboot-setup.sh remove` undoes everything but the TFTP root, the adapter taking its port's name when next plugged in.
 

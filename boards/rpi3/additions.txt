@@ -1,6 +1,6 @@
 # what the Pi adds past the shared userspace, checked by images/audit.sh
 
-unit beet-host.socket
+unit beet-boot-report.socket
 unit beet-netconsole.service
 
 # its kernel's drivers
