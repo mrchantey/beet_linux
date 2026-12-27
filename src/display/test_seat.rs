@@ -251,15 +251,14 @@ impl ScreenAdapter for TestGpu {
 			bevybail!("{reason}");
 		}
 		let drawn = Arc::new(());
-		let hold: Arc<dyn std::any::Any + Send + Sync> = drawn.clone();
-		surface.insert(DrawnByTestGpu(drawn));
-		self.seat.log("shown by the gpu");
 		let seat = self.seat.clone();
-		GpuHold::new(Arc::downgrade(&hold), move || {
+		let hold = GpuHold::new(&drawn, move || {
 			seat.log("given up by the gpu");
 			OK
-		})
-		.xok()
+		});
+		surface.insert(DrawnByTestGpu(drawn));
+		self.seat.log("shown by the gpu");
+		hold.xok()
 	}
 
 	fn hide(&self, surface: &mut EntityCommands) {

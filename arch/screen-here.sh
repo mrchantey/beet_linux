@@ -53,7 +53,7 @@ sudo chvt "$terminal"
 sudo systemd-run --quiet --collect --unit="$unit" --uid="$(id -u)" --working-directory="$HOME" \
 	-p PAMName=login -p TTYPath="/dev/tty$terminal" -p StandardInput=tty -p TTYVTDisallocate=yes \
 	-p StandardOutput="append:$log" -p StandardError="append:$log" -p KillSignal=SIGINT -p RemainAfterExit=yes \
-	-- "$beet" --server=screen --screen-output=gpu --entry=main.bsx --package="fs:$page"
+	-- "$beet" --server=screen --screen-driver=gpu --entry=main.bsx --package="fs:$page"
 shown 1 || failed "the gpu shows the page"
 echo "ok   $(grep -om1 'the page is on.*' "$log")"
 sleep 8

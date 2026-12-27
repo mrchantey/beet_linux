@@ -16,7 +16,7 @@ pub trait ScreenAdapter: 'static + Send + Sync {
 	/// What it is, ie its name and driver.
 	fn name(&self) -> SmolStr;
 
-	/// Whether it is a program running on the cpu.
+	/// Whether it is software, drawing on the cpu.
 	fn is_software(&self) -> bool;
 
 	/// Has `surface` shown on the screen `scanout` names, in the mode it is in,
@@ -36,6 +36,12 @@ pub trait ScreenAdapter: 'static + Send + Sync {
 	fn hide(&self, surface: &mut EntityCommands);
 }
 
+/// On a surface a gpu showed: why it shows it no longer, found by whoever
+/// watches its frames. The screen is refused for it, and opened again as its
+/// [`ScreenDriver`] says, by the cpu where that is [`ScreenDriver::Auto`].
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+pub struct GpuFailure(pub SmolStr);
+
 /// What a gpu shows a screen by, the screen lit.
 #[derive(Debug)]
 pub struct Scanout {
@@ -43,7 +49,7 @@ pub struct Scanout {
 	pub card: OwnedFd,
 	/// Readable once that seat has something to say, the screen's loss among
 	/// it.
-	pub seat: OwnedFd,
+	pub seat_events: OwnedFd,
 	/// The kernel's number for the plane showing on it.
 	pub plane: u32,
 	/// The kernel's number for its connector.
@@ -64,12 +70,13 @@ pub struct GpuHold {
 impl GpuHold {
 	/// A hold lasting as long as `drawn` is held anywhere, `release` then
 	/// giving the screen up.
-	pub fn new(
-		drawn: Weak<dyn Any + Send + Sync>,
+	pub fn new<Drawn: 'static + Send + Sync>(
+		drawn: &Arc<Drawn>,
 		release: impl 'static + FnOnce() -> Result,
 	) -> Self {
+		let drawn: Arc<dyn Any + Send + Sync> = drawn.clone();
 		Self {
-			drawn,
+			drawn: Arc::downgrade(&drawn),
 			on_hide: None,
 			release: Box::new(release),
 		}
@@ -97,30 +104,30 @@ impl ScreenGpu {
 		Self(Err(reason.into()))
 	}
 
-	/// The gpu `output` asks for, `None` where the cpu is to show the page.
+	/// The gpu `choice` asks for, `None` where the cpu is to show the page.
 	///
 	/// ## Errors
 	/// Errors where it asks for no other and there is none.
 	fn choose(
 		gpu: Option<&Self>,
-		output: ScreenOutput,
+		choice: ScreenDriver,
 	) -> Result<Option<Arc<dyn ScreenAdapter>>> {
-		match (output, gpu) {
-			(ScreenOutput::Cpu, _) | (ScreenOutput::Auto, None) => None.xok(),
-			(ScreenOutput::Auto, Some(Self(gpu))) => gpu
+		match (choice, gpu) {
+			(ScreenDriver::Cpu, _) | (ScreenDriver::Auto, None) => None.xok(),
+			(ScreenDriver::Auto, Some(Self(gpu))) => gpu
 				.as_ref()
 				.ok()
 				.filter(|adapter| !adapter.is_software())
 				.cloned()
 				.xok(),
-			(ScreenOutput::Gpu, Some(Self(Ok(adapter)))) => {
+			(ScreenDriver::Gpu, Some(Self(Ok(adapter)))) => {
 				adapter.clone().xsome().xok()
 			}
-			(ScreenOutput::Gpu, Some(Self(Err(reason)))) => {
+			(ScreenDriver::Gpu, Some(Self(Err(reason)))) => {
 				bevybail!("no gpu shows this screen: {reason}")
 			}
-			(ScreenOutput::Gpu, None) => bevybail!(
-				"no gpu shows this screen: `--screen-output=gpu` takes a \
+			(ScreenDriver::Gpu, None) => bevybail!(
+				"no gpu shows this screen: `--screen-driver=gpu` takes a \
 				 runtime built with the `gpu_screen` feature, launched with \
 				 `--server=screen`"
 			),
@@ -129,24 +136,29 @@ impl ScreenGpu {
 }
 
 /// What shows a surface on the screen of a seat held.
-pub(super) enum OutputDriver {
-	Cpu(ScreenDriver),
-	Gpu(GpuScreen),
+pub(super) enum HeldDriver {
+	Cpu(CpuDriver),
+	Gpu(GpuDriver),
 }
 
-impl OutputDriver {
-	/// Shows `surface` on `device` by what `output` asks for, the cpu taking
-	/// over from a gpu refused where it may.
+impl HeldDriver {
+	/// Shows `surface` on `device` by what `choice` asks for, the cpu taking
+	/// over from a gpu refused, or one that `has_failed` it, where it may.
 	pub fn open(
 		mut device: Box<dyn ScreenDevice>,
-		output: ScreenOutput,
+		choice: ScreenDriver,
 		gpu: Option<&ScreenGpu>,
+		has_failed: bool,
 		surface: &mut EntityCommands,
 	) -> Result<Self> {
-		if let Some(adapter) = ScreenGpu::choose(gpu, output)? {
-			match GpuScreen::take(&*adapter, &mut *device, surface) {
+		let choice = match (choice, has_failed) {
+			(ScreenDriver::Auto, true) => ScreenDriver::Cpu,
+			(choice, _) => choice,
+		};
+		if let Some(adapter) = ScreenGpu::choose(gpu, choice)? {
+			match GpuDriver::take(&*adapter, &mut *device, surface) {
 				Ok(hold) => {
-					return Self::Gpu(GpuScreen {
+					return Self::Gpu(GpuDriver {
 						hold,
 						pointer: None,
 						adapter,
@@ -154,11 +166,11 @@ impl OutputDriver {
 					})
 					.xok();
 				}
-				Err(err) if output == ScreenOutput::Gpu => return Err(err),
+				Err(err) if choice == ScreenDriver::Gpu => return Err(err),
 				Err(err) => warn!("{err}\nthe cpu shows the page instead"),
 			}
 		}
-		Self::Cpu(ScreenDriver::new(device)).xok()
+		Self::Cpu(CpuDriver::new(device)).xok()
 	}
 
 	pub fn device(&self) -> &dyn ScreenDevice {
@@ -173,7 +185,11 @@ impl OutputDriver {
 		match self {
 			Self::Cpu(_) => "the cpu".into(),
 			Self::Gpu(screen) => {
-				format!("the gpu, {}", screen.adapter.name()).into()
+				let kind = match screen.adapter.is_software() {
+					true => "a software gpu",
+					false => "the gpu",
+				};
+				format!("{kind}, {}", screen.adapter.name()).into()
 			}
 		}
 	}
@@ -181,7 +197,7 @@ impl OutputDriver {
 
 /// A screen whose frames are the renderer's own, the pointer alone drawn over
 /// them here.
-pub(super) struct GpuScreen {
+pub(super) struct GpuDriver {
 	hold: GpuHold,
 	/// Where the pointer is drawn.
 	pointer: Option<IVec2>,
@@ -190,7 +206,7 @@ pub(super) struct GpuScreen {
 	device: Box<dyn ScreenDevice>,
 }
 
-impl GpuScreen {
+impl GpuDriver {
 	/// Lights `device`, which a gpu shows on in the mode it finds it in, and
 	/// has `adapter` show `surface` there.
 	fn take(
@@ -198,7 +214,7 @@ impl GpuScreen {
 		device: &mut dyn ScreenDevice,
 		surface: &mut EntityCommands,
 	) -> Result<GpuHold> {
-		// not the buffer a `ScreenDriver` writes first, should it take over
+		// not the buffer a `CpuDriver` writes first, should it take over
 		device.start(1)?;
 		// no pointer yet, asked for now as a page worked blind is no page
 		device.point(None)?;
