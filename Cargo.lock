@@ -891,6 +891,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "beet_fork_alacritty_terminal"
+version = "0.26.0-beet.1"
+dependencies = [
+ "base64 0.22.1",
+ "beet_fork_vte",
+ "bitflags 2.13.2",
+ "log",
+ "parking_lot",
+ "regex-automata",
+ "unicode-width",
+]
+
+[[package]]
 name = "beet_fork_hakoniwa"
 version = "1.8.1-beet.1"
 dependencies = [
@@ -914,6 +927,9 @@ name = "beet_fork_vte"
 version = "0.15.0-beet.1"
 dependencies = [
  "arrayvec",
+ "bitflags 2.13.2",
+ "cursor-icon",
+ "log",
  "memchr",
 ]
 
@@ -1086,6 +1102,7 @@ dependencies = [
  "base64 0.22.1",
  "beet_action",
  "beet_core",
+ "beet_fork_alacritty_terminal",
  "beet_fork_vte",
  "beet_net",
  "beet_scene",
