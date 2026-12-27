@@ -89,6 +89,22 @@ The unit reaches the loopback and no other host. Within it Cog's content filter,
 
 A package a kiosk shows answers `/`, holds every screen it has in that page, and ships the runtime its page needs in the tab, which the build lays out with it.
 
+## Programs with windows of their own
+
+The `wayland` fragment holds two programs Beet did not build, `foot` and `weston-terminal`, over a board's screen fragment: `<Image name="wayland" fragments=["screen", "wayland"] package="images/packages/wayland"/>`. The runtime is their Wayland server (`src/wayland`), so no other is in the image: `package/weston` leaves out the compositor its terminal comes with. Each draws by shared memory, on the CPU.
+
+The package is a workspace, and what it opens is what it mounts: one `<WaylandLauncher/>` a program, naming its command and the page showing its window. A launch names no command, so any other program is refused, and so is a caller other than whoever is at the screen, the runtime's own `http` among them.
+
+Each program runs in the `<Environment>` its launcher is beneath, held by Beet's sandbox. It sees the image read only, no screen, keyboard, pointer or data, and no network, the machine's loopback included, in the memory declared. `beet-runtime.service` is delegated its cgroup for this, so the kernel holds each sandbox to its ceiling with nobody logged in, ending a program past its own whole and leaving the others running.
+
+To offer another program or another version of one:
+
+1. Add its Buildroot package to the fragment's `buildroot.config`, with the fonts and locale it needs. A version Buildroot does not pin is a package of its own under `package/`, with its hash.
+2. Add its launcher to the package, under an environment declaring what it may have.
+3. Build. The audit names each package, library and unit the fragment's `additions.txt` does not declare, and passes once it does.
+
+The image then has a build marker of its own, `/etc/beet-build`, which its runtime answers.
+
 ## The audit
 
 `audit.sh` runs over the finished root as each filesystem is made, so an image that fails is never written. It refuses a login of any kind, anything turning forwarding on, a missing build marker, a declared package or its runtime absent, and a runtime needing a library the image lacks.

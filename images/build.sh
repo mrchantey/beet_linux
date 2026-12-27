@@ -154,13 +154,17 @@ hash_files() {
 	find "$@" -type l -printf '%p %l\n' | sort
 }
 
-# nor a package whose patches changed, built for the board or for the host
-for layer in "${layers[@]}"; do
-	[ ! -d "$repo/$layer/patches" ] || (cd "$repo" && hash_files "$layer/patches")
-done | LC_ALL=C sort >"$objdir/patches.next"
+# nor a package whose patches changed, built for the board or for the host, or the hooks `package/`
+# gives one
+{
+	for layer in "${layers[@]}"; do
+		[ ! -d "$repo/$layer/patches" ] || (cd "$repo" && hash_files "$layer/patches")
+	done
+	(cd "$repo" && hash_files images/package)
+} | LC_ALL=C sort >"$objdir/patches.next"
 if [ -d "$objdir/build" ]; then
 	touch "$objdir/patches.txt"
-	for patched in $(LC_ALL=C comm -3 "$objdir/patches.txt" "$objdir/patches.next" | sed -E 's#.*/patches/([^/]+)/.*#\1#' | sort -u); do
+	for patched in $(LC_ALL=C comm -3 "$objdir/patches.txt" "$objdir/patches.next" | sed -nE 's#.*/(patches|package)/([^/]+)/.*#\2#p' | sort -u); do
 		in_container make -s O="$objdir" "$patched-dirclean"
 		! compgen -G "$objdir/build/host-$patched-[0-9]*" >/dev/null || in_container make -s O="$objdir" "host-$patched-dirclean"
 	done
@@ -180,7 +184,7 @@ fi
 
 # the build marker, a content hash of the configuration and every file the image is made from: each
 # layer's parts, the scripts that assemble them, and the image's runtime and package
-inputs=(images/{Config.in,external.desc,external.mk,build.sh,post-build.sh,audit.sh,refuse.sh})
+inputs=(images/{package,Config.in,external.desc,external.mk,build.sh,post-build.sh,audit.sh,refuse.sh})
 for layer in "${layers[@]}"; do
 	if [ "$layer" = images ]; then
 		for part in buildroot.config linux.config users.table patches overlay additions.txt; do

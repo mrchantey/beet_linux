@@ -1,0 +1,39 @@
+<!--
+The Wayland image's package: a workspace on the machine's own screen, opening
+two terminals of others, each drawing a window of its own that a pane shows.
+The runtime is their Wayland server, and each runs in a sandbox of its own,
+seeing the image read only and no screen, keyboard or network, in the memory
+its environment declares.
+
+It opens what it mounts, so an image offering another program is another
+launcher here and another package in a fragment. What each terminal runs fills
+it with a color of its own, which `images/test.sh` reads off the screen.
+-->
+<Package name="beet-wayland" version="0.1.0">
+	<Dependency path="../../../../beet/packages/workspace"/>
+	<Runtime name="beet" platform="linux-arm64" features=["cli", "display", "wayland"]/>
+</Package>
+<Collection name="org.beet.ui.pane"/>
+<CallOnReady {(HttpServer, ScreenServer{default_boot:true}, WaylandServer, SweepDescendants)}>
+	<!-- the panes, kept while the machine is on, as the programs in them are -->
+	<FsStore path="/var/cache/beet/desk" {(JsonTableStore{path:"records"}, UserTableStore)}/>
+	<Router {(RequestLogger, Layout(Document("workspace/Shell.bsx")))}>
+		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
+		<Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
+		<Environment name="foot" home="/tmp" memory_mib=64 inherit=["PATH"]
+			envs={LC_ALL:"C.UTF-8", BLOCKS:"25 214 45 57"} {HakoniwaEngine}>
+			<Route path="foot">
+				<WaylandLauncher command="foot" args=["--config=/dev/null", "/usr/libexec/beet/terminal-blocks"]
+					page="/wayland-window" label="Foot"/>
+			</Route>
+		</Environment>
+		<Environment name="weston-terminal" home="/tmp" memory_mib=64 inherit=["PATH"]
+			envs={LC_ALL:"C.UTF-8", BLOCKS:"29 200 118 160"} {HakoniwaEngine}>
+			<Route path="weston-terminal">
+				<WaylandLauncher command="weston-terminal" args=["--shell=/usr/libexec/beet/terminal-blocks"]
+					page="/wayland-window" label="Weston Terminal"/>
+			</Route>
+		</Environment>
+		<Route path="wayland-window/:key" {ScenePage{document:"WaylandWindow.bsx"}}/>
+	</Router>
+</CallOnReady>

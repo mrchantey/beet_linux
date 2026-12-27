@@ -16,6 +16,8 @@ screenshot:<name>     the guest's screen, as <log dir>/<name>.png
 shows:<rrggbb>        until the guest's screen shows that color anywhere, printing the
                       seconds it took
 hides:<rrggbb>        until it shows that color nowhere, printing the same
+beside:<rrggbb>,<rrggbb>  until each shows and the first lies wholly left of the second
+above:<rrggbb>,<rrggbb>   the same, the first wholly above the second
 type:<text>           a line typed on the console, which a recovery shell reads
 key:<qcode>[-<qcode>..]  press keys together and release them, ie `a` or
                       `ctrl-alt-f2`
@@ -137,6 +139,11 @@ class Picture:
             return None
         return tuple((min(axis) + max(axis)) // 2 for axis in zip(*places))
 
+    def are_in_order(self, axis: int, first: str, second: str) -> bool:
+        """whether both are shown, every pixel of `first` before any of `second` along `axis`"""
+        ends, starts = ([place[axis] for place in self.places(color)] for color in (first, second))
+        return bool(ends and starts) and max(ends) < min(starts)
+
     def places(self, color: str):
         """where each pixel of `rrggbb` is, row by row"""
         wanted, found = bytes.fromhex(color), -1
@@ -214,19 +221,19 @@ class Guest:
         control.run("screendump", filename=str(ppm))
         return Picture(ppm)
 
-    def look(self, control: Control, color: str, shown: bool) -> None:
-        """wait until the screen shows a color, or no longer does"""
+    def until(self, control: Control, holds, wanted: str) -> None:
+        """wait until the screen `holds`, printing how long it took"""
         since = time.monotonic()
         while True:
             # the console is read meanwhile, since a guest whose console is full waits on it
             self.read(wait=0)
-            if self.picture(control).holds(color) == shown:
+            if holds(self.picture(control)):
                 break
             if time.monotonic() - since > STEP_TIMEOUT:
                 self.screenshot(control, "failed")
-                raise StepFailed(f"the screen {'never showed' if shown else 'still shows'} {color}")
+                raise StepFailed(f"the screen never showed {wanted}")
             time.sleep(0.05)
-        print(f"{self.elapsed():6.1f}s {'shown' if shown else 'gone'} after {time.monotonic() - since:.2f}s", flush=True)
+        print(f"{self.elapsed():6.1f}s seen after {time.monotonic() - since:.2f}s", flush=True)
 
     def move(self, control: Control, x: int, y: int) -> None:
         """put the pointer at a part of the screen"""
@@ -247,8 +254,14 @@ class Guest:
                 self.proc.stdin.flush()
             elif verb == "screenshot":
                 self.screenshot(control, value)
-            elif verb in ("shows", "hides"):
-                self.look(control, value, shown=verb == "shows")
+            elif verb == "shows":
+                self.until(control, lambda picture: picture.holds(value), value)
+            elif verb == "hides":
+                self.until(control, lambda picture: not picture.holds(value), f"a picture without {value}")
+            elif verb == "beside":
+                self.until(control, lambda picture: picture.are_in_order(0, *value.split(",")), f"{value} side by side")
+            elif verb == "above":
+                self.until(control, lambda picture: picture.are_in_order(1, *value.split(",")), f"{value} one above the other")
             elif verb == "key":
                 keys = [{"type": "qcode", "data": key} for key in value.split("-")]
                 control.send(*({"type": "key", "data": {"down": True, "key": key}} for key in keys))

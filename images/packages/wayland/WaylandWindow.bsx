@@ -1,0 +1,2 @@
+<!-- the page of one Wayland window, read by the key its url gives -->
+<Instance document="WaylandWindowOf.bsx" {RequestProps}/>

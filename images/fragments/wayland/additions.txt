@@ -1,0 +1,24 @@
+# what two programs drawing their own windows add, checked by images/audit.sh
+
+# the programs, weston being its terminal alone
+package foot
+package weston
+
+# what they draw with
+package cairo
+package dejavu
+package fcft
+package fontconfig
+package freetype
+package libffi
+package libpng
+package libzlib
+package pixman
+package wayland
+
+# what weston and wayland are built against, linked by nothing in the image
+package hwdata
+package libdisplay-info
+package libdrm
+package libpthread-stubs
+package libxml2

@@ -26,5 +26,8 @@ under `fragments/`. The entry slots each board beneath it.
 	<ImageFragment name="tls"/>
 	<!-- a browser showing one local page full screen, over a screen's fragment -->
 	<ImageFragment name="kiosk"/>
+	<!-- two programs of others that draw their own windows, over a screen's
+	     fragment, the runtime being the Wayland server they draw through -->
+	<ImageFragment name="wayland"/>
 	<slot/>
 </Userspace>

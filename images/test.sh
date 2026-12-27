@@ -3,9 +3,10 @@
 # `just cli <board>/build`, which pass every pin from the image's declaration. Every image refuses
 # wrong pins, inputs and undeclared additions, boots to readiness in QEMU and opens a recovery shell
 # on its console. One with a package is ready only once its runtime answers, one with a screen
-# shows it and hears its keyboard and pointer, and a kiosk shows its page through each way it can
-# fail. A netboot board's audit also refuses each forbidden variant, and a rebuild reproduces
-# everything it serves.
+# shows it and hears its keyboard and pointer, a kiosk shows its page through each way it can
+# fail, and a workspace opens the programs of others, holds each to its sandbox and outlives them.
+# A netboot board's audit also refuses each forbidden variant, and a rebuild reproduces everything it
+# serves.
 #
 #   images/test.sh <board> <image>
 set -uo pipefail
@@ -107,6 +108,12 @@ QemuDirect)
 		'BEET_FAILED .*beet-smoke-broken.service' 'beet-smoke-broken.service: Main process exited' -- \
 		"$repo/images/vm.sh" "$board" "$image" --append beet.smoke.break
 
+	# prints the runtime's line matching $1 once it is logged, the match written so that
+	# typing it is no match itself
+	logs() {
+		echo "until journalctl -b -u beet-runtime --no-pager -o cat | grep -m1 '$1'; do sleep 1; done"
+	}
+
 	# a kiosk's browser draws over what the guest shows by itself
 	if [[ " $BEET_LAYERS " == *" images/fragments/kiosk "* ]]; then
 		# the kiosk package's page before its press and after, and the plain error
@@ -155,6 +162,64 @@ QemuDirect)
 			"BEET_READY $build" "step shows:$before" 'step wait:loaded-data:http:' -- \
 			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE $(runtime_runs "$late")" \
 			--step "shows:$before" --step "type:$loaded" --step 'wait:loaded-data:http:'
+	# a workspace opens two programs of others, each filling its terminal with a color of its own
+	elif [[ " $BEET_LAYERS " == *" images/fragments/wayland "* ]]; then
+		# each one's fill, and its blocks: a key was typed, by turns, it was given another size, and it
+		# is kept to its sandbox. The two terminals mix the same 256 colors differently
+		foot=005faf foot_typed=ffaf00 foot_sized=00d7ff foot_kept=5f00ff
+		weston=00552a weston_typed=d500aa weston_sized=55d500 weston_kept=aa0000
+		open_foot=(--step key:alt-o --step key:ret --step "shows:$foot")
+		open_weston=(--step key:alt-o --step key:tab --step key:ret --step "shows:$weston")
+		shell=(--append "systemd.debug_shell=$BEET_CONSOLE")
+		scopes='/sys/fs/cgroup/system.slice/beet-runtime.service/beet-env-*.scope'
+		alive='echo restarted-$(systemctl show -P NRestarts beet-runtime)'
+
+		# a key heard twice, or by both, would hide the block it shows
+		expect "two programs open side by side, a key reaches the focused one alone, and one is resized and moved" 0 \
+			"BEET_READY $build" "step beside:$weston,$foot" -- \
+			"$repo/images/vm.sh" "$board" "$image" \
+			"${open_foot[@]}" --step key:a --step "shows:$foot_typed" "${open_weston[@]}" --step "beside:$foot,$weston" \
+			--step key:a --step "shows:$weston_typed" --step "shows:$foot_typed" --step screenshot:wayland \
+			--step key:alt-left --step key:a --step "hides:$foot_typed" --step "shows:$weston_typed" \
+			--step "hides:$foot_sized" --step key:shift-alt-right --step "shows:$foot_sized" --step "hides:$foot_typed" \
+			--step key:ctrl-alt-right --step "above:$weston,$foot" --step key:ctrl-alt-right --step "beside:$weston,$foot"
+
+		# the program tries each way out itself, and one holding memory without end is killed whole at the
+		# ceiling its environment declares, the other going on
+		expect "each program is kept to its sandbox, and one past its memory is ended alone" 0 \
+			'step wait:.limits-67108864-1-67108864-1' "step hides:$weston" "step shows:$foot_typed" 'step wait:.restarted-0' -- \
+			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+			"${open_foot[@]}" --step key:t --step "shows:$foot_kept" \
+			"${open_weston[@]}" --step key:t --step "shows:$weston_kept" --step "shows:$foot_kept" \
+			--step "type:echo limits\$(for scope in $scopes; do printf -- '-%s' \$(cat \$scope/memory.max \$scope/memory.oom.group); done)" \
+			--step 'wait:^limits-67108864-1-67108864-1' \
+			--step key:m --step "hides:$weston" --step "type:$(logs 'memory ceilin[g]')" --step 'wait:memory ceiling' \
+			--step key:alt-left --step key:a --step "shows:$foot_typed" --step "type:$alive" --step 'wait:^restarted-0'
+
+		# killed as a crash ends one, then opened again in its place
+		expect "a program that crashes leaves the other worked and is opened again" 0 'step wait:.restarted-0' -- \
+			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+			"${open_weston[@]}" "${open_foot[@]}" --step 'type:killall -9 foot' --step "hides:$foot" --step screenshot:crashed \
+			--step key:alt-left --step key:a --step "shows:$weston_typed" \
+			--step key:alt-right --step key:tab --step key:ret --step "shows:$foot" --step key:a --step "shows:$foot_typed" \
+			--step key:shift-alt-w --step "hides:$foot" --step "shows:$weston_typed" \
+			--step "type:$alive" --step 'wait:^restarted-0'
+
+		expect "a program that does not start leaves the workspace as it was" 0 'step wait:.restarted-0' -- \
+			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+			"${open_weston[@]}" --step 'type:mount --bind /bin/false /usr/bin/foot; echo broken-$((40 + 2))' --step 'wait:^broken-42' \
+			--step key:alt-o --step key:ret --step "type:$(logs 'exited before it opene[d]')" --step 'wait:exited before it opened' \
+			--step 'type:umount /usr/bin/foot; echo mended-$((40 + 2))' --step 'wait:^mended-42' \
+			--step screenshot:unopened --step "shows:$weston" "${open_foot[@]}" --step key:a --step "shows:$foot_typed" \
+			--step "type:$alive" --step 'wait:^restarted-0'
+
+		# asked on the machine's own loopback, which is nobody the entry opens a program to
+		expect "only what the entry declares is launched, and by the user at the screen alone" 0 \
+			'step wait:.*undeclared-404' 'step wait:.*declared-403' -- \
+			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+			--step "type:answered() { wget -SO- http://127.0.0.1:8337/\$1/launch 2>&1 | grep -oE '(HTTP/1.1|error:.*) [0-9]{3}' | grep -oE '[0-9]{3}' | head -1; }" \
+			--step 'type:echo undeclared-$(answered bash)' --step 'wait:^undeclared-404' \
+			--step 'type:echo declared-$(answered foot)' --step 'wait:^declared-403' --step "hides:$foot"
 	elif [[ " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
 		# the page's own colors: what a key opens, what the pointer opens and what it points at
 		by_key=2060c0 by_pointer=c06020 pointed=20a060
@@ -170,12 +235,6 @@ QemuDirect)
 		expect "the seat is given to another terminal and taken again" 0 "step hides:$by_key" -- \
 			"$repo/images/vm.sh" "$board" "$image" "${open_by_key[@]}" \
 			--step key:ctrl-alt-f2 --step "hides:$by_key" --step key:ctrl-alt-f1 --step "shows:$by_key"
-
-		# prints the runtime's line matching $1 once it is logged, the match written so that
-		# typing it is no match itself
-		logs() {
-			echo "until journalctl -b -u beet-runtime --no-pager -o cat | grep -m1 '$1'; do sleep 1; done"
-		}
 
 		# a lost seat is asked for again by the same process, a refused one until it is given
 		expect "a lost seat is reported and taken again once it is given" 0 'step wait:.*the seat was lost' -- \
