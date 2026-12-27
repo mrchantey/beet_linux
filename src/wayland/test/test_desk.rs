@@ -417,6 +417,18 @@ impl Scripted {
 		self.hear(desk, |heard| heard == &Heard::Done)
 	}
 
+	/// Has it ask to be told of a frame, until one is shown, which it may hear
+	/// of before its order is done.
+	#[track_caller]
+	pub fn see_frame(&self, desk: &mut Desk) {
+		if !self
+			.order(desk, Order::AskFrame)
+			.contains(&Heard::FrameShown)
+		{
+			self.hear(desk, |heard| heard == &Heard::FrameShown);
+		}
+	}
+
 	/// All it hears until something `is_last`.
 	#[track_caller]
 	pub fn hear(

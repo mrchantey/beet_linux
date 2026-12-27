@@ -541,8 +541,7 @@ fn outlives_a_crash() {
 		.xpect_true();
 	desk.world().get::<Focus>(live).xpect_some();
 	desk.world().get::<Focus>(dead).xpect_none();
-	blue.order(&mut desk, Order::AskFrame);
-	blue.hear(&mut desk, |heard| heard == &Heard::FrameShown);
+	blue.see_frame(&mut desk);
 	desk.press(KeyCode::KeyB, Key::Character("b".into()), "b");
 	blue.hear(&mut desk, |heard| {
 		heard
