@@ -3,9 +3,9 @@
 # `just cli <board>/build`, which pass every pin from the image's declaration. Every image refuses
 # wrong pins, inputs and undeclared additions, boots to readiness in QEMU and opens a recovery shell
 # on its console. One with a package is ready only once its runtime answers, one with a screen
-# shows it and hears its keyboard and pointer, and a kiosk shows its page through each way it can
-# fail. A netboot board's audit also refuses each forbidden variant, and a rebuild reproduces
-# everything it serves.
+# shows it and hears its keyboard and pointer, one with a terminal keeps its program through its
+# runtime's restarts, and a kiosk shows its page through each way it can fail. A netboot board's
+# audit also refuses each forbidden variant, and a rebuild reproduces everything it serves.
 #
 #   images/test.sh <board> <image>
 set -uo pipefail
@@ -130,6 +130,47 @@ QemuDirect)
 			"BEET_READY $build" "step shows:$before" -- \
 			"$repo/images/vm.sh" "$board" "$image" \
 			--append "systemd.set_credential_binary=systemd.unit-dropin.beet-runtime.service:$late" --step "shows:$before"
+	elif [[ " $BEET_LAYERS " == *" images/fragments/terminal "* ]]; then
+		# the bands the counter draws: one for the last of its keys pressed, one once it is resized
+		one=2060c0 two=20a060 resized=a02060
+		# the first the workspace offers, its terminal taking the keys that follow
+		open_counter=(--step key:alt-o --step key:ret)
+		runtime_answers=(--step 'type:/usr/libexec/beet/runtime-marker 120' --step "wait:^$build")
+
+		expect "a program in a terminal is typed into and resized, and goes on while its pane is closed" 0 			"BEET_READY $build" "step shows:$one" "step shows:$resized" -- \
+			"$repo/images/vm.sh" "$board" "$image" "${open_counter[@]}" --step key:1 --step "shows:$one" --step screenshot:terminal \
+			"${open_counter[@]}" --step key:2 --step "shows:$two" --step key:shift-alt-left --step "shows:$resized" \
+			--step key:alt-w --step "hides:$two" --step key:alt-o --step key:tab --step key:ret --step "shows:$two"
+
+		# a band is the program's own memory, so one started again would show none
+		expect "a program goes on through its runtime stopping and being killed" 0 'step wait:held-1' -- \
+			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
+			"${open_counter[@]}" --step key:1 --step "shows:$one" \
+			--step 'type:systemctl restart beet-runtime' --step "hides:$one" "${runtime_answers[@]}" --step "shows:$one" \
+			--step 'type:systemctl kill -s KILL beet-runtime' --step "hides:$one" "${runtime_answers[@]}" --step "shows:$one" \
+			--step 'type:echo held-$(pgrep -fc "^/bin/bash /usr/libexec/beet/counte[r]")' --step 'wait:^held-1'
+
+		if [[ " $BEET_LAYERS " == *" images/fragments/shell "* ]]; then
+			# each key of a line typed at the guest's own keyboard, then return
+			keys() {
+				local line=$1 key i
+				for ((i = 0; i < ${#line}; i++)); do
+					key=${line:i:1}
+					case $key in ' ') key=spc ;; /) key=slash ;; esac
+					printf -- '--step\nkey:%s\n' "$key"
+				done
+				printf -- '--step\nkey:ret\n'
+			}
+			readarray -t run_counter < <(keys /usr/libexec/beet/counter)
+			readarray -t leave < <(keys exit)
+			expect "a shell in a terminal has its job stopped by Ctrl-C and is left" 0 \
+				'step wait:left-0' -- \
+				"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
+				--step key:alt-o --step key:tab --step key:ret "${run_counter[@]}" --step key:1 --step "shows:$one" \
+				--step key:ctrl-c --step "hides:$one" "${run_counter[@]}" --step key:2 --step "shows:$two" \
+				--step key:ctrl-c --step "hides:$two" "${leave[@]}" \
+				--step 'type:while pgrep -x bash -U beet >/dev/null; do sleep 1; done; echo left-$(pgrep -cx bash -U beet)' --step 'wait:^left-0'
+		fi
 	elif [[ " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
 		# the page's own colors: what a key opens, what the pointer opens and what it points at
 		by_key=2060c0 by_pointer=c06020 pointed=20a060
