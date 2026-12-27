@@ -22,6 +22,8 @@ const DOCUMENTS: &[&str] = &[
 /// In css px.
 const SIZE: UVec2 = UVec2::new(900, 360);
 const ENDED: &str = "This has ended.";
+/// What the shell prompts with, where its own tells its version and user.
+const PROMPT: &str = "desktop$";
 
 /// What its entry says that a suite cannot: records kept on this machine, a
 /// person's own shell, held beyond this runtime, and a program run in a sandbox.
@@ -29,7 +31,7 @@ const REPLACED: &[(&str, &str)] = &[
 	(r#"<FsStore path=".beet/desktop" "#, "<Entity "),
 	(
 		"<Shell ",
-		r#"<Shell held="runtime" command="bash" args=["--norc", "--noprofile", "-i"] "#,
+		r#"<Shell held="runtime" command="env" args=["PS1=desktop$ ", "bash", "--norc", "--noprofile", "-i"] "#,
 	),
 	(
 		r#"command="foot""#,
@@ -73,7 +75,7 @@ fn linux_plugin(app: &mut App) {
 /// Opens the shell from the menu, once it prompts and takes what is typed.
 async fn open_shell(host: &mut PixelHost) {
 	host.click_text("Terminal").await;
-	host.wait_for("bash-").await;
+	host.wait_for(PROMPT).await;
 	until_typing_into(host, "Terminal").await;
 }
 
@@ -299,7 +301,7 @@ async fn is_found_as_it_was_left() {
 	let even = host.share_of("Notes").await;
 	// the edge of the last pane is its left one
 	host.chord(&[Key::Shift, Key::Alt], Key::ArrowLeft).await;
-	host.wait_for_share("Notes", |share| share > even).await;
+	host.wait_for_share("Notes", |share| share.x > even.x).await;
 	let shares = shares(&mut host).await;
 	host.goto("/notes").await;
 	host.wait_for_absence("42").await;
@@ -313,7 +315,7 @@ async fn is_found_as_it_was_left() {
 	self::shares(&mut host).await.xpect_eq(shares);
 	// the first of them, the shell's
 	host.click_text("Open another").await;
-	host.wait_for("bash-").await;
+	host.wait_for(PROMPT).await;
 	host.count_text(ENDED).await.xpect_eq(1);
 	arranged(&mut host).await.xpect_eq("Terminal Program Notes");
 }
@@ -324,7 +326,7 @@ async fn arranged(host: &mut PixelHost) -> String {
 }
 
 /// How much of the desktop each pane has.
-async fn shares(host: &mut PixelHost) -> Vec<u32> {
+async fn shares(host: &mut PixelHost) -> Vec<UVec2> {
 	let mut shares = Vec::new();
 	for title in ["Terminal", "Program", "Notes"] {
 		shares.push(host.share_of(title).await);
