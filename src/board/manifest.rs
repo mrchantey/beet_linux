@@ -219,10 +219,10 @@ impl BoardManifest {
 
 	/// The environment `images/build.sh`, `vm.sh` and `test.sh` read, every
 	/// pin taken from the board's declaration: the board, its boot method and
-	/// console, the image, its data device, layers, package and guest devices,
+	/// console, the image, its data source, layers, package and guest devices,
 	/// the container, and each input's url, version, sha256 and license under
 	/// its role's [`SourceRole::env_prefix`]. Refuses a board with an unpinned
-	/// input, no build container or no data device, since a build that fetches whatever is current cannot be rebuilt.
+	/// input, no build container or no data source, since a build that fetches whatever is current cannot be rebuilt.
 	pub fn image_env(&self) -> Result<Vec<(SmolStr, SmolStr)>> {
 		let unpinned = self
 			.unpinned()
@@ -241,14 +241,14 @@ impl BoardManifest {
 				self.board.name
 			);
 		};
-		let Some(data_device) = &self.board.data_device else {
-			bevybail!("board `{}` declares no data device", self.board.name);
+		let Some(data_source) = &self.board.data_source else {
+			bevybail!("board `{}` declares no data source", self.board.name);
 		};
 		let mut env = vec![
 			("BEET_BOARD".into(), self.board.name.clone()),
 			("BEET_BOOT".into(), format!("{:?}", self.board.boot).into()),
 			("BEET_CONSOLE".into(), self.board.console.clone()),
-			("BEET_DATA_DEVICE".into(), data_device.clone()),
+			("BEET_DATA_SOURCE".into(), data_source.clone()),
 			("BEET_IMAGE".into(), self.image.name.clone()),
 			("BEET_LAYERS".into(), self.layers().join(" ").into()),
 			(
@@ -303,7 +303,7 @@ impl BoardManifest {
 			boot,
 			board.ram_mib,
 			board.console,
-			board.data_device.as_deref().unwrap_or("undeclared"),
+			board.data_source.as_deref().unwrap_or("undeclared"),
 			self.userspace.libc,
 			self.userspace.init,
 			self.image.name,
@@ -420,7 +420,7 @@ pub(super) mod test {
 			boot,
 			ram_mib: 1024,
 			console: "ttyAMA0".into(),
-			data_device: Some("/dev/vdb".into()),
+			data_source: Some("/dev/vdb".into()),
 		}
 	}
 
@@ -634,7 +634,7 @@ pub(super) mod test {
 	fn image_env_carries_every_pin() {
 		let env = virt(pinned_sources()).unwrap().image_env().unwrap();
 		env_value(&env, "BEET_BOARD").xpect_eq("virt");
-		env_value(&env, "BEET_DATA_DEVICE").xpect_eq("/dev/vdb");
+		env_value(&env, "BEET_DATA_SOURCE").xpect_eq("/dev/vdb");
 		env_value(&env, "BEET_IMAGE").xpect_eq("base");
 		env_value(&env, "BEET_CONSOLE").xpect_eq("ttyAMA0");
 		env_value(&env, "BEET_LAYERS").xpect_eq("images boards/virt");
@@ -700,7 +700,7 @@ pub(super) mod test {
 			.to_string()
 			.xpect_contains("unpinned inputs");
 		let mut no_data = board("virt", BootMethod::QemuDirect);
-		no_data.data_device = None;
+		no_data.data_source = None;
 		BoardManifest::new(
 			no_data,
 			userspace(),
@@ -711,7 +711,7 @@ pub(super) mod test {
 		.image_env()
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("no data device");
+		.xpect_contains("no data source");
 		BoardManifest::new(
 			board("virt", BootMethod::QemuDirect),
 			userspace(),

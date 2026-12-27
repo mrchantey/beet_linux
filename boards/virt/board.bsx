@@ -3,7 +3,7 @@ An ARM64 QEMU virt guest, the shared userspace's test bed, and the only place
 its pins live. Its Buildroot and kernel configs and its overlay are beside this
 file; the entry slots its verbs beneath it.
 -->
-<Board name="virt" platform="linux-arm64" boot="QemuDirect" ram_mib=1024 console="ttyAMA0" data_device="/dev/vdb">
+<Board name="virt" platform="linux-arm64" boot="QemuDirect" ram_mib=1024 console="ttyAMA0" data_source="/dev/vdb">
 	<!-- the kernel Buildroot 2025.02.20 pins as its latest, its hash in
 	     Buildroot's linux/linux.hash -->
 	<ImageSource role="Kernel"

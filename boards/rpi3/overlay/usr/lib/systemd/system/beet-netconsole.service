@@ -2,7 +2,6 @@
 Description=Send the kernel log to the host, from its first line
 # its target is on the kernel command line, which modprobe reads
 ConditionKernelCommandLine=netconsole.netconsole
-ConditionPathExists=/sys/class/net/eth0
 # as early as userspace runs, so a boot that stops later is still read
 DefaultDependencies=no
 Before=sysinit.target

@@ -9,7 +9,7 @@ use beet::prelude::*;
 /// `boards/<name>/board.bsx`, its verbs slotted in by the entry:
 ///
 /// ```bsx
-/// <Board name="virt" platform="linux-arm64" boot="QemuDirect" ram_mib=1024 console="ttyAMA0" data_device="/dev/vdb">
+/// <Board name="virt" platform="linux-arm64" boot="QemuDirect" ram_mib=1024 console="ttyAMA0" data_source="/dev/vdb">
 /// 	<ImageSource role="Kernel" url="https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.117.tar.xz" rev="6.12.117" sha256="74e99aa5e60e242e0a165fed8cb2ea0d054bf7a401f01861d403d75733456613" license="GPL-2.0-only"/>
 /// 	<slot/>
 /// </Board>
@@ -31,7 +31,7 @@ pub struct Board {
 	/// `/dev/vdb`, or `tmpfs` to hold it in RAM, gone with each boot. A board
 	/// without one cannot be built.
 	#[reflect(default)]
-	pub data_device: Option<SmolStr>,
+	pub data_source: Option<SmolStr>,
 }
 
 /// The userspace every board beneath shares, its [`ImageSource`] children

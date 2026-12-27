@@ -4,15 +4,15 @@
 set -euo pipefail
 target=$1
 # passed by build.sh from the image's declaration
-: "${BEET_BOARD:?}" "${BEET_DATA_DEVICE:?}" "${BEET_BUILD:?}"
+: "${BEET_BOARD:?}" "${BEET_DATA_SOURCE:?}" "${BEET_BUILD:?}"
 
 # the writable data mount: a partition formatted by systemd-makefs when blank, or RAM
 mkdir -p "$target/data"
 sed -i '\| /data |d' "$target/etc/fstab"
-if [ "$BEET_DATA_DEVICE" = tmpfs ]; then
+if [ "$BEET_DATA_SOURCE" = tmpfs ]; then
 	echo "tmpfs /data tmpfs defaults,nosuid,nodev,mode=0755 0 0" >>"$target/etc/fstab"
 else
-	echo "$BEET_DATA_DEVICE /data ext4 defaults,nosuid,nodev,x-systemd.makefs,x-systemd.device-timeout=10s 0 2" >>"$target/etc/fstab"
+	echo "$BEET_DATA_SOURCE /data ext4 defaults,nosuid,nodev,x-systemd.makefs,x-systemd.device-timeout=10s 0 2" >>"$target/etc/fstab"
 fi
 
 # enable every beet unit in the target it installs into, after Buildroot's preset-all

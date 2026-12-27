@@ -95,6 +95,31 @@ impl NetbootHost {
 		Ok(())
 	}
 
+	/// Refuses while this machine forwards what arrives on the board's
+	/// adapter, so it never routes for the board.
+	pub async fn refuse_forwarding(&self) -> Result<()> {
+		self.check_forwarding(&UsbEthernet::all().await?)
+	}
+
+	fn check_forwarding(&self, adapters: &[UsbEthernet]) -> Result<()> {
+		let is_link = |adapter: &&UsbEthernet| {
+			adapter.addresses.iter().any(|address| {
+				address.split('/').next() == Some(self.address.as_str())
+			})
+		};
+		match adapters
+			.iter()
+			.filter(is_link)
+			.find(|adapter| adapter.forwarding)
+		{
+			Some(adapter) => bevybail!(
+				"refused: this machine would route for the board, turn forwarding off on its adapter: {}",
+				adapter.describe()
+			),
+			None => Ok(()),
+		}
+	}
+
 	/// The first and last address the board may lease.
 	pub fn dhcp_range(&self) -> Result<(Ipv4Addr, Ipv4Addr)> {
 		let [a, b, c, _] = self.ipv4()?.octets();
@@ -239,6 +264,27 @@ mod test {
 	}
 
 	#[beet::test]
+	fn refuses_an_adapter_that_forwards() {
+		let adapter = |address: &str, forwarding| UsbEthernet {
+			interface: "beet-rpi3".into(),
+			forwarding,
+			addresses: vec![address.into()],
+			..default()
+		};
+		let host = host("10.53.14.1", "/srv/tftp/rpi3");
+		// another adapter's forwarding is no way off the board's link
+		host.check_forwarding(&[
+			adapter("10.53.14.1/24", false),
+			adapter("10.53.14.10/24", true),
+		])
+		.unwrap();
+		host.check_forwarding(&[adapter("10.53.14.1/24", true)])
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("beet-rpi3");
+	}
+
+	#[beet::test]
 	fn the_setup_script_installs_what_the_routes_read() {
 		let board = Board {
 			name: "rpi3".into(),
@@ -246,7 +292,7 @@ mod test {
 			boot: BootMethod::RpiNetboot,
 			ram_mib: 1024,
 			console: "ttyS1".into(),
-			data_device: None,
+			data_source: None,
 		};
 		let script = NetbootHost::setup_script(&board).unwrap();
 		fs_ext::read_to_string(AbsPath::workspace_root().join(script.as_str()))

@@ -6,8 +6,8 @@
 # shows it and hears its keyboard and pointer, a kiosk shows its page through each way it can
 # fail, a workspace opens the programs of others, holds each to its sandbox, finds no shell behind
 # their own keys and outlives them, and one in a terminal is kept through its runtime's restarts.
-# A netboot board's audit also refuses each forbidden variant, and a rebuild reproduces everything it
-# serves.
+# A netboot board's audit also refuses each forbidden variant, it answers the machine serving its boot,
+# and its kernel compiled again and its image assembled again are the same.
 #
 #   images/test.sh <board> <image>
 set -uo pipefail
@@ -77,10 +77,11 @@ runtime=none
 [ -z "${BEET_IMAGE_PACKAGE:-}" ] || runtime=$build
 case "$BEET_BOOT" in
 QemuDirect) boot_diagnostics=('diag root ro' 'diag data ext4' 'diag journal_errors 0') ;;
-RpiNetboot) boot_diagnostics=('diag data tmpfs' 'diag forwarding 0') ;;
+# nine errors of the emulated Pi's own, its firmware answering for no power domain and no expander GPIO
+RpiNetboot) boot_diagnostics=('diag root ro' 'diag data tmpfs' 'diag forwarding 0' 'diag journal_errors 9$') ;;
 esac
 expect "a cold boot is ready, its runtime answering the image's build marker where it has one" 0 \
-	"^ *[0-9.]+s BEET_READY $build" "diag runtime $runtime" 'diag runtime_restarts 0' 'diag secrets present' \
+	"^ *[0-9.]+s BEET_READY $build" "diag runtime $runtime" 'diag runtime_restarts 0' 'diag secrets present' 'diag recovery inactive' \
 	'diag failed 0' 'BEET_JOURNAL_END' "${boot_diagnostics[@]}" -- \
 	"$repo/images/vm.sh" "$board" "$image"
 
@@ -99,7 +100,7 @@ if [ "$runtime" != none ]; then
 fi
 
 # printed by a shell alone, since the console echoes what is typed as it was
-expect "recovery opens a root shell on the board's console" 0 "BEET_READY $build" 'step wait:recovered-0-42' -- \
+expect "recovery opens a root shell on the board's console" 0 "BEET_READY $build" 'diag recovery active' 'step wait:recovered-0-42' -- \
 	"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
 	--step 'type:echo recovered-$(id -u)-$((40 + 2))' --step 'wait:recovered-0-42'
 
@@ -364,8 +365,19 @@ QemuDirect)
 		"$repo/images/vm.sh" "$board" "$image" --append systemd.mask=beet-ready.service --timeout 240
 	;;
 RpiNetboot)
+	# asked from its own shell, as the machine serving it asks over the cable: a question it refuses, the
+	# boot it runs, then that build with no shell, which reboots it. A prefix tells an answer from the
+	# question echoed
+	question="bash -c 'exec 3<>/dev/tcp/127.0.0.1/7341; echo \$0 >&3; sed s/^/answered-/ <&3'"
+	expect "the board answers for its boot, and reboots where another is served" 0 \
+		'step wait:answered-BEET_REFUSED' "step wait:answered-BEET_READY $build" "step wait:answered-BEET_STALE $build" 'step wait:reboot: ' -- \
+		"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
+		--step "type:$question nonsense" --step 'wait:answered-BEET_REFUSED' \
+		--step "type:$question '$build recovery'" --step "wait:answered-BEET_READY $build" \
+		--step "type:$question $build" --step "wait:answered-BEET_STALE $build" --step 'wait:reboot: Restarting system'
+
 	expect "the board's audit refuses every forbidden variant" 0 \
-		'ok: refuses a NAT module' 'ok: refuses a card driver' 'ok: refuses data on the card' -- \
+		'ok: refuses a NAT module' 'ok: refuses a card driver' 'ok: refuses data on the card' 'ok: refuses a recovery shell built into the kernel' -- \
 		in_container "$repo/boards/$board/audit.sh" "$objdir" --self-test
 
 	expect "the outputs match the hashes the build recorded" 0 -- \
@@ -404,16 +416,17 @@ printf 'corrupt' >>"$tmp/$(basename "$download")"
 expect "a corrupted download fails its package hash" 2 'ERROR: .*has wrong sha256 hash' -- \
 	"$src/support/download/check-hash" "$tmp/$(basename "$download")" "$(basename "$download")" "$src/package/bash/bash.hash"
 
-# a rebuild of the kernel and every image from scratch reproduces the recorded hashes
+# the kernel compiled again, and the image assembled again from the packages and runtime already
+# built, reproduce the recorded hashes
 if [ "$BEET_BOOT" = RpiNetboot ]; then
 	recorded=$(cat "$objdir/images.sha256")
 	# compiled again, never read back from the compiler cache
 	export CCACHE_RECACHE=1
 	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$repo/out/dl" \
 		-v "$repo:$repo" -w "$objdir" "$container_image" make -s linux-dirclean >/dev/null
-	expect "a rebuild of the kernel and userspace image succeeds" 0 "built $board" -- \
+	expect "the kernel is compiled and the image assembled again" 0 "built $board" -- \
 		"$repo/images/build.sh" "$board" "$image" image
-	expect "the rebuild matches the first build's hashes" 0 -- \
+	expect "both match the first build's hashes" 0 -- \
 		test "$recorded" = "$(cat "$objdir/images.sha256")"
 fi
 

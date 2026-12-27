@@ -33,6 +33,8 @@ audit_config() {
 		grep -qx "CONFIG_$symbol=y" "$1" || echo "missing CONFIG_$symbol=y"
 	done
 	grep -qx 'CONFIG_NETCONSOLE=m' "$1" || echo "missing CONFIG_NETCONSOLE=m, whose loading replays the boot log"
+	# the host's cmdline.txt is the only command line, so the only way to a recovery shell
+	grep -qx 'CONFIG_CMDLINE=""' "$1" || echo "a command line is built into the kernel"
 }
 
 # every failure in the device tree $1
@@ -71,6 +73,8 @@ config_with CONFIG_IPV6_SIT=y
 refuses "a tunnel" 'forbidden CONFIG_IPV6_SIT=y' audit_config "$tmp/config"
 config_with CONFIG_MMC=y
 refuses "a card driver" 'forbidden CONFIG_MMC=y' audit_config "$tmp/config"
+sed 's/^CONFIG_CMDLINE=.*/CONFIG_CMDLINE="systemd.debug_shell=ttyS1"/' "$config" >"$tmp/config"
+refuses "a recovery shell built into the kernel" 'a command line is built into the kernel' audit_config "$tmp/config"
 grep -v '^CONFIG_BCM2835_WDT=' "$config" >"$tmp/config"
 refuses "a kernel with no watchdog" 'missing CONFIG_BCM2835_WDT' audit_config "$tmp/config"
 
