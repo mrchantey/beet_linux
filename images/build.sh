@@ -180,7 +180,11 @@ for layer in "${layers[@]}"; do
 		mapfile -t -O "${#inputs[@]}" inputs < <(cd "$repo" && find "$layer" -mindepth 1 -maxdepth 1 ! -name '*.md' ! -name '*.bsx')
 	fi
 done
-hash_files() { find "$@" \( -type f -o -type l \) -print0 | sort -z | xargs -0 sha256sum; }
+# a link by what it names, which may be a folder
+hash_files() {
+	find "$@" -type f -print0 | sort -z | xargs -0 sha256sum
+	find "$@" -type l -printf '%p %l\n' | sort
+}
 BEET_BUILD=$(
 	{
 		printf '%s\n' "$container_image" "$BUILDROOT_SHA256" "$BEET_KERNEL_SHA256" "$BEET_DATA_DEVICE" "${layers[@]}"
@@ -207,7 +211,9 @@ if [ -f "$objdir/overlay.txt" ] && [ -d "$objdir/target" ]; then
 	if cut -d, -f2- "$objdir"/build/*/.files-list.txt | grep -Fx -f "$objdir/overlay.lost" >/dev/null; then
 		start_over
 	else
-		(cd "$objdir/target" && xargs -rd '\n' rm -f -- <"$objdir/overlay.lost")
+		# each folder it left empty too, which a link may take the place of
+		(cd "$objdir/target" && xargs -rd '\n' rm -f -- <"$objdir/overlay.lost" &&
+			sed 's#/[^/]*$##' "$objdir/overlay.lost" | sort -ru | xargs -rd '\n' rmdir -p --ignore-fail-on-non-empty -- 2>/dev/null || true)
 	fi
 	rm "$objdir/overlay.lost"
 fi

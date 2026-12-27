@@ -59,7 +59,7 @@ The first build compiles the glibc toolchain and takes the better part of an hou
 ## The shared userspace
 
 - **Init.** systemd 256 on glibc, with a read-only root, an ext4 disk or an initramfs by the board, and `/var` a tmpfs populated from a factory. Networking daemons are off.
-- **Runtime.** `beet-runtime.service` runs the image's package, `/usr/share/beet/package`, as the `beet` account. The root is read only, so the runtime compiles the package in memory. An image that declares no package runs none.
+- **Runtime.** `beet-runtime.service` runs the image's package, `/usr/share/beet/package`, as the `beet` account. That is a link into `/usr/share/beet/sources`, where the package and each path dependency lie as they do in their checkouts. The root is read only, so the runtime compiles them in memory. An image that declares no package runs none.
 - **Data.** The board's `data_device` is mounted at `/data`: a partition formatted by `systemd-makefs` when blank, or `tmpfs` to hold it in RAM.
 - **Accounts.** `beet` is the non-root service account. Root has no login, and the getty generator is masked and a preset disables `getty@.service`, so no console offers one. Recovery is `systemd.debug_shell=<console>` on the kernel command line, which only whoever boots the image controls: a root shell on the console the board declares, ie `ttyAMA0` on `virt` and `ttyS1` on `rpi3`. Bare, it opens on `/dev/tty9`, which nobody reads over serial.
 - **Secrets.** `beet-secrets.service` generates the installation identity in `/data/secrets` on first boot. Nothing shared is baked into the image.

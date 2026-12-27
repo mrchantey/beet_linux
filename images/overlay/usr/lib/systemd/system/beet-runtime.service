@@ -4,7 +4,8 @@ ConditionPathExists=/usr/share/beet/package
 
 [Service]
 User=beet
-ExecStart=/usr/bin/beet --package=fs:/usr/share/beet/package
+# from the folder the package's link names, which its path dependencies lie beside
+ExecStart=/usr/bin/beet --package=fs:.
 WorkingDirectory=/usr/share/beet/package
 CacheDirectory=beet
 Environment=HOME=/var/cache/beet XDG_CACHE_HOME=/var/cache

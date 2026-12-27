@@ -51,6 +51,9 @@ tools = [
 	"dep:rsa",
 	"dep:x509-cert",
 	"dep:zip",
+	# the types an image's package takes its collections' fields from, ie the
+	# workspace's panes, which laying it out compiles
+	"beet/workspace",
 ]
 # A page on this machine's own screen (`ScreenServer`), worked by its keyboard
 # and pointer with no window server beneath it. Links libseat, libinput, libudev

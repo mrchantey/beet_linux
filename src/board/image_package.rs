@@ -2,9 +2,15 @@ use crate::prelude::*;
 use beet::prelude::*;
 
 /// An image's package and the runtime it declares, laid out as they lie in
-/// the image: the package in [`PACKAGE`](Self::PACKAGE) and its runtime at
+/// the image: the package at [`PACKAGE`](Self::PACKAGE) and its runtime at
 /// [`RUNTIME`](Self::RUNTIME), under `package/` in the image's build
 /// directory, which `images/build.sh` copies over every layer's overlay.
+///
+/// A path dependency is found by where it lies from the package naming it, so
+/// each lies in [`SOURCES`](Self::SOURCES) as it does here, beneath the
+/// deepest folder holding them all, and [`PACKAGE`](Self::PACKAGE) is a link
+/// to the image's own. Its runtime runs from the folder the link names, a
+/// path through the link itself reaching none of the others.
 #[derive(Debug, Clone)]
 pub struct ImagePackage {
 	/// The package's folder in this repository.
@@ -20,9 +26,11 @@ pub struct ImagePackage {
 }
 
 impl ImagePackage {
-	/// Where an image keeps its package, which its runtime compiles in
+	/// Where an image finds its package, which its runtime compiles in
 	/// memory as it boots, the root being read only.
 	pub const PACKAGE: &'static str = "usr/share/beet/package";
+	/// Where an image keeps its package and every path dependency.
+	pub const SOURCES: &'static str = "usr/share/beet/sources";
 	/// Where an image keeps its runtime.
 	pub const RUNTIME: &'static str = "usr/bin/beet";
 
@@ -45,13 +53,13 @@ impl ImagePackage {
 	}
 
 	/// Lays the package and its runtime out, clearing what an earlier build
-	/// laid out: the package's own files, as a compile lists them, with the
-	/// runtimes its pages run in a browser, and the one runtime it declares
-	/// for the board's platform, built against the image's sysroot. A package
-	/// that does not compile from its own files alone is refused, since the
-	/// image holds no other.
+	/// laid out: the package's files and each path dependency's, as a compile
+	/// lists them, with the runtimes its pages run in a browser, and the one
+	/// runtime it declares for the board's platform, built against the
+	/// image's sysroot. A package that does not compile from those files
+	/// alone is refused, since the image holds no other.
 	pub async fn lay_out(&self, world: &AsyncWorld) -> Result<String> {
-		// 1. the package's files and its pages' runtimes, and those alone
+		// 1. the packages' files and the pages' runtimes, and those alone
 		let runtime = self.lay_out_package(world).await?;
 		// 2. the runtime, built elsewhere so it never becomes a package file
 		let build = self.root.join("../runtime");
@@ -72,11 +80,8 @@ impl ImagePackage {
 		if fs_ext::exists(&self.root)? {
 			fs_ext::remove(&self.root)?;
 		}
-		let dir = self.root.join(Self::PACKAGE);
-		fs_ext::create_dir_all(&dir)?;
-		let laid_out = BlobStore::new(FsStore::new(dir.clone()));
 
-		// compiled into memory, then its branch written back as a directory
+		// compiled into memory, then each branch written back as a directory
 		let source = BlobStore::new(FsStore::new(self.source.clone()));
 		let parsers =
 			world.with(|world: &mut World| DocParsers::of(world)).await;
@@ -85,13 +90,36 @@ impl ImagePackage {
 				.await?;
 		let compiler = Self::compiler(world).await;
 		let package = compiler.compile(&source, &entry).await?.package;
-		SourceSync::new(
-			&laid_out,
-			&entry,
-			Branch::new(package.name.clone(), BranchName::MAIN),
-		)
-		.pull(&compiler.space_of(package.name.as_str())?)
-		.await?;
+		let folders = self.folders(&parsers, &compiler).await?;
+		let sources = self.root.join(Self::SOURCES);
+		let place = |folder: &AbsPath| {
+			sources.join(PackageFolder::place(&folders, folder))
+		};
+		for PackageFolder {
+			folder,
+			entry,
+			name,
+		} in &folders
+		{
+			let dir = place(folder);
+			fs_ext::create_dir_all(&dir)?;
+			SourceSync::new(
+				&BlobStore::new(FsStore::new(dir.clone())),
+				entry,
+				Branch::new(name.clone(), BranchName::MAIN),
+			)
+			.pull(&compiler.space_of(name.as_str())?)
+			.await?;
+		}
+		let dir = place(&self.source);
+		let laid_out = BlobStore::new(FsStore::new(dir.clone()));
+		// relative, since the layout is read here and in the image
+		let link = self.root.join(Self::PACKAGE);
+		let target = link.parent().and_then(|beside| dir.strip_prefix(&beside));
+		std::os::unix::fs::symlink(
+			target.unwrap_or_default().as_str(),
+			link.as_str(),
+		)?;
 
 		// a page's runtime is a file of the package, which serves it
 		let (_, runtimes) =
@@ -105,13 +133,15 @@ impl ImagePackage {
 			.build(&dir, &ExportRuntimes(web))
 			.await?;
 
-		// from its own files alone, as the image's runtime compiles it
+		// from what was laid out alone, as the image's runtime compiles it
 		Self::compiler(world)
 			.await
 			.compile(&laid_out, &entry)
 			.await?;
 		// what each synced at, which nothing in an image reads
-		fs_ext::remove(dir.join(".beet"))?;
+		for PackageFolder { folder, .. } in &folders {
+			fs_ext::remove(place(folder).join(".beet"))?;
+		}
 		let mut runtimes = native
 			.into_iter()
 			.filter(|runtime| runtime.platform == self.platform);
@@ -130,12 +160,83 @@ impl ImagePackage {
 		}
 	}
 
+	/// The package's folder, then that of each path dependency beneath it,
+	/// as `compiler` compiled them.
+	async fn folders(
+		&self,
+		parsers: &DocParsers,
+		compiler: &PackageCompiler,
+	) -> Result<Vec<PackageFolder>> {
+		let mut folders = Vec::<PackageFolder>::new();
+		let mut unread = vec![self.source.clone()];
+		while let Some(folder) = unread.pop() {
+			if folders.iter().any(|read| read.folder == folder) {
+				continue;
+			}
+			let store = BlobStore::new(FsStore::new(folder.clone()));
+			let entry =
+				PackageCompiler::entry_in(parsers, &store, &FwdPath::default())
+					.await?;
+			let name = compiler.package(&store, &entry).await?.name;
+			let dependencies =
+				PackageLoader::new(compiler.space_of(name.as_str())?)
+					.read(&name, &PackageVariant::Branch(BranchName::MAIN))
+					.await?
+					.dependencies()?;
+			unread.extend(
+				dependencies
+					.0
+					.values()
+					.filter_map(|dependency| dependency.path.as_ref())
+					.map(|path| folder.join(path)),
+			);
+			folders.push(PackageFolder {
+				folder,
+				entry,
+				name,
+			});
+		}
+		folders.xok()
+	}
+
 	/// A compiler reading what `world` does, writing into memory.
 	async fn compiler(world: &AsyncWorld) -> PackageCompiler {
 		let pds = PackageLoader::local_pds(&BlobStore::temp());
 		world
 			.with(|world: &mut World| PackageCompiler::of_world(world, pds))
 			.await
+	}
+}
+
+/// One package an image runs from.
+#[derive(Debug, Clone)]
+struct PackageFolder {
+	/// Its folder on this machine.
+	folder: AbsPath,
+	/// Its entry in that folder.
+	entry: FwdPath,
+	name: PackageName,
+}
+
+impl PackageFolder {
+	/// Where `folder` lies beneath the deepest folder holding all `folders`.
+	fn place(folders: &[Self], folder: &AbsPath) -> SmolPath {
+		let segments = folder.as_smol_path().segments();
+		let shared = folders
+			.iter()
+			.map(|other| {
+				other
+					.folder
+					.as_smol_path()
+					.segments()
+					.iter()
+					.zip(&segments)
+					.take_while(|(other, segment)| other == segment)
+					.count()
+			})
+			.min()
+			.unwrap_or_default();
+		SmolPath::from_segments(&segments[shared..])
 	}
 }
 
@@ -206,6 +307,71 @@ mod test {
 			"main.bsx".to_string(),
 			"notes/today.md".to_string(),
 			"runtime/beet-thin/thin-web/main.js".to_string(),
+		]);
+	}
+
+	/// A dependency beside the package's checkout lies as it did from it, its
+	/// own dependency too, read through what the link names.
+	#[beet::test]
+	async fn lays_out_path_dependencies() {
+		let dir = TempDir::new().unwrap();
+		lay_out(
+			&dir,
+			&[
+				(
+					"main.bsx",
+					r#"<Package name="desk">
+	<Dependency path="../shared/panes"/>
+	<Runtime name="beet" platform="linux-arm64" features=["scene"]/>
+</Package>
+<Instance document="panes/Pane.bsx"/>"#,
+				),
+				(
+					"../shared/panes/main.bsx",
+					r#"<Package name="panes">
+	<Dependency path="../marks"/>
+	<Export path="Pane.bsx"/>
+</Package>
+<p>panes</p>"#,
+				),
+				(
+					"../shared/panes/Pane.bsx",
+					r#"<Instance document="marks/Mark.bsx"/>"#,
+				),
+				(
+					"../shared/marks/main.bsx",
+					r#"<Package name="marks"><Export path="Mark.bsx"/></Package><p>marks</p>"#,
+				),
+				("../shared/marks/Mark.bsx", "<b>x</b>"),
+				("../shared/notes.md", "in no package"),
+			],
+			Platform::LinuxArm64,
+		)
+		.await
+		.unwrap();
+		let root = dir.join("package");
+		std::fs::read_link(root.join(ImagePackage::PACKAGE).as_str())
+			.unwrap()
+			.to_string_lossy()
+			.xpect_eq("sources/source");
+		let sources = root.join(ImagePackage::SOURCES);
+		let mut files = ReadDir::files_recursive(&sources)
+			.unwrap()
+			.into_iter()
+			.map(|file| {
+				file.strip_prefix(sources.as_str())
+					.unwrap()
+					.to_string_lossy()
+					.to_string()
+			})
+			.collect::<Vec<_>>();
+		files.sort();
+		files.xpect_eq(vec![
+			"shared/marks/Mark.bsx".to_string(),
+			"shared/marks/main.bsx".to_string(),
+			"shared/panes/Pane.bsx".to_string(),
+			"shared/panes/main.bsx".to_string(),
+			"source/main.bsx".to_string(),
 		]);
 	}
 
