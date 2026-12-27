@@ -32,7 +32,7 @@ beet-linux --server=screen --screen-driver=gpu  # the gpu, or its reason and no 
 beet-linux --server=screen --screen-driver=cpu
 ```
 
-It takes a Vulkan driver that shows on a screen itself, as Mesa's do for most gpus and from 26.3 for a virtual machine's; the docs of `GpuScreenPlugin` list what is asked of one. A gpu that is only a program, ie a virtual machine's, is used where it is asked for by name.
+It takes a Vulkan driver that shows on a screen itself, as Mesa's do for most gpus and from 26.3 for a virtual machine's; the docs of `GpuScreenPlugin` list what is asked of one. A software gpu, ie a virtual machine's, is used where it is asked for by name.
 
 ## The runtime
 

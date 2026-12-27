@@ -52,11 +52,11 @@ just cli arch/test --beet=../beet/target/release/beet   # or a local beet standi
 
 ```sh
 cargo build --release --features=cli,gpu_screen
-just cli arch/screen --beet=target/release/beet-linux
+just cli arch/screen --runtime=target/release/beet-linux
 ```
 
-`arch/screen` boots the same guest with a screen, a keyboard, a pointer and a virtual GPU, logs in at its own terminal as an ordinary person, and opens [`images/packages/screen`](../images/packages/screen/main.bsx) there with no window server: the GPU refused and the CPU taking over, the page worked by key and by click, left with Ctrl+Alt+F3 and returned to, taken away while a frame is on its way, ended and run again. Each picture is read from the memory the guest's screen shows, and kept under `out/arch/logs/pictures`.
+`arch/screen` boots the same guest with a screen, a keyboard, a pointer and a software GPU, logs in at its own terminal as an ordinary person, and opens [`images/packages/screen`](../images/packages/screen/main.bsx) there with no window server: the GPU refused and the CPU taking over, for want of a driver and of the right to its device, the page worked by key and by click, left with Ctrl+Alt+F3 and returned to, taken away while a frame is on its way, ended and run again. Each picture is read from the memory the guest's screen shows, and kept under `out/arch/logs/pictures`.
 
-On a machine with a GPU of its own, `just screen-here` does the same with no guest, on that machine's screen: it asks for sudo, takes the screen from the desktop for about half a minute and gives it back.
+On a machine with a GPU of its own, `just screen-here` shows the same page on that machine's own screen, with no guest: it asks for sudo, takes the screen from the desktop for about half a minute and gives it back. It checks that the GPU's frames reach the screen, that the page leaves for the desktop and returns, and that it ends well. What the page looks like, and that Tab and Enter work it, is for whoever watches.
 
-The virtual GPU is a program on the machine running the test. It proves how a page takes a screen, lets go of it and is refused one, and says nothing of a real GPU's driver or speed. It asks for Mesa 26.3 in the guest, which the pinned day has.
+The guest's GPU is software on the machine running the test. It proves how a page takes a screen, lets go of it and is refused one, and says nothing of a real GPU's driver or speed. It asks for Mesa 26.3 in the guest, which the pinned day has.
