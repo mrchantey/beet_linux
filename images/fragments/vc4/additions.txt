@@ -1,0 +1,19 @@
+# what a Raspberry Pi's display adds, checked by images/audit.sh
+
+# the display, and what reads the screen's modes over HDMI
+driver drm_display_helper
+driver drm_dma_helper
+driver drm_mipi_dsi
+driver i2c_bcm2835
+driver i2c_brcmstb
+driver regmap_i2c
+driver vc4
+
+# HDMI's sound, which the display's driver is built with
+driver snd
+driver snd_pcm
+driver snd_pcm_dmaengine
+driver snd_soc_core
+driver snd_soc_hdmi_codec
+driver snd_timer
+driver soundcore

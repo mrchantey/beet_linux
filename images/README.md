@@ -89,6 +89,10 @@ The unit reaches the loopback and no other host. Within it Cog's content filter,
 
 A package a kiosk shows answers `/`, holds every screen it has in that page, and ships the runtime its page needs in the tab, which the build lays out with it.
 
+## A Raspberry Pi's screen
+
+The `screen` fragment takes a seat's display, keyboard and pointer, whatever drives them. A board with hardware of its own adds that as another fragment, so an image showing nothing is without it: `vc4` is a Raspberry Pi's HDMI, ie `fragments=["screen", "vc4"]`. A USB keyboard or pointer needs nothing more, the Pi's kernel having their drivers.
+
 ## Programs with windows of their own
 
 The `wayland` fragment holds two programs Beet did not build, `foot` and `weston-terminal`, over a board's screen fragment: `<Image name="wayland" fragments=["screen", "wayland"] package="images/packages/wayland"/>`. The runtime is their Wayland server (`src/wayland`), so no other is in the image: `package/weston` leaves out the compositor its terminal comes with. Each draws by shared memory, on the CPU.
@@ -119,4 +123,4 @@ A boot exits 0 on `BEET_READY` and a clean power off, and each way it fails has 
 
 A guest has the devices its image's fragments ask for and no network. `--step`, one per action, drives it over QEMU's control channel once it is ready: a screenshot, a wait for a color to be shown or gone, a line typed on its console, keys pressed, the pointer moved or clicked, or a wait for a line of its console. `vm.py` lists them.
 
-A board boots on the QEMU machine nearest it, `virt` its own and `rpi3` the emulated `raspi3b`, whose Ethernet QEMU does not emulate. Each boot writes its full serial log to `out/vm/`. A root disk boots from a throwaway qcow2 overlay and `/data` from a blank disk, so the built images are never written.
+A board boots on the QEMU machine nearest it, `virt` its own and `rpi3` the emulated `raspi3b`, whose Ethernet and display QEMU does not emulate. Its keyboard and pointer are on its USB port, and what it shows is the board's alone to tell. Each boot writes its full serial log to `out/vm/`. A root disk boots from a throwaway qcow2 overlay and `/data` from a blank disk, so the built images are never written.

@@ -22,6 +22,8 @@ under `fragments/`. The entry slots each board beneath it.
 	<!-- a display with a console over it, a keyboard and a pointer, and the daemon
 	     giving them to a runtime -->
 	<ImageFragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
+	<!-- a Raspberry Pi's own display, over a screen's fragment -->
+	<ImageFragment name="vc4"/>
 	<!-- the library a runtime with Beet's `native-tls` links -->
 	<ImageFragment name="tls"/>
 	<!-- a browser showing one local page full screen, over a screen's fragment -->

@@ -54,6 +54,9 @@ REPORT_PREFIXES = ("diag ", "BEET_", "Kernel panic", "reboot: ")
 
 # the virtio device behind each device a fragment asks the guest for
 DEVICES = {"Screen": "virtio-gpu-pci", "Keyboard": "virtio-keyboard-pci", "Pointer": "virtio-tablet-pci"}
+# the same on the emulated Pi's USB port, whose display hardware QEMU has none of, so its screen is
+# the board's alone to show
+USB_DEVICES = {"Keyboard": "usb-kbd", "Pointer": "usb-tablet"}
 
 
 def virt(images: Path, append: str, devices: list, tmp: Path) -> list:
@@ -79,8 +82,6 @@ def raspi3b(images: Path, append: str, devices: list, _tmp: Path) -> list:
 
     Arming the SoC's watchdog resets this machine at once, so systemd leaves it alone here.
     """
-    if devices:
-        raise SystemExit(f"refused: the emulated raspi3b takes no {', '.join(devices)}")
     return [
         "qemu-system-aarch64", "-M", "raspi3b", "-display", "none", "-no-reboot", "-nic", "none",
         "-serial", "null", "-serial", "stdio", "-monitor", "none",
@@ -88,6 +89,7 @@ def raspi3b(images: Path, append: str, devices: list, _tmp: Path) -> list:
         "-dtb", str(images / "bcm2837-rpi-3-b.dtb"),
         "-initrd", str(images / "rootfs.cpio.gz"),
         "-append", f"console=ttyS1,115200 systemd.watchdog_sec=0 {append}",
+        *(arg for device in devices if device in USB_DEVICES for arg in ("-device", USB_DEVICES[device])),
     ]
 
 

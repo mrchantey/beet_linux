@@ -11,6 +11,9 @@ initramfs rootfs.cpio.gz followkernel
 enable_uart=1
 uart_2ndstage=1
 
+# a picture on HDMI is the kernel's alone, no warning of the firmware's drawn over it
+avoid_warnings=2
+
 # the SoC's watchdog runs from before the kernel, so one that hangs before it
 # takes the watchdog over is reset, and asks the host again
 kernel_watchdog_timeout=60
