@@ -21,3 +21,6 @@ rustc-ice*
 *.qcow2
 *.dtb
 *.dump
+
+# what python compiles of the scripts
+__pycache__/
