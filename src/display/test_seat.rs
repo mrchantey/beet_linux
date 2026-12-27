@@ -192,7 +192,7 @@ impl ScreenDevice for TestScreen {
 	fn scanout(&self) -> Result<Scanout> {
 		Scanout {
 			card: File::open("/dev/null")?.into(),
-			seat: File::open("/dev/null")?.into(),
+			seat_events: File::open("/dev/null")?.into(),
 			plane: 1,
 			connector: 2,
 			refresh_millihertz: 60_000,

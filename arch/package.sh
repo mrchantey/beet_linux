@@ -6,7 +6,7 @@
 #   arch/package.sh build <package>             build it into out/arch/packages
 #   arch/package.sh test <package> [<beet>]     prove the two newest packages built in a clean guest,
 #                                               or two made from a local beet standing for two nights
-#   arch/package.sh screen <package> <beet-linux>
+#   arch/package.sh screen <package> <runtime>
 #                                               prove a page on the guest's own screen, by its gpu
 #
 # exit 2: a missing pin or unknown package, 3: an input failed its pin
@@ -96,9 +96,10 @@ test)
 	in_container "${devices[@]}" -- python3 /arch/guest.py "/out/$packages/${built[0]}" "/out/$packages/${built[1]}" /out/logs
 	;;
 screen)
-	beet=$(realpath "${1:?expected a beet-linux with the gpu_screen feature, ie target/release/beet-linux}")
+	runtime=$(realpath "${1:?expected a beet-linux with the gpu_screen feature, ie target/release/beet-linux}")
 	[ ! -w /dev/udmabuf ] || devices+=(--device /dev/udmabuf)
-	in_container "${devices[@]}" --network none -v "$beet:/beet-linux:ro" -v "$repo/images/packages/screen:/page:ro" -- \
+	in_container "${devices[@]}" --network none -v "$runtime:/beet-linux:ro" -v "$repo/images/packages/screen:/page:ro" \
+		-v "$repo/images/vm.py:/images/vm.py:ro" -e PYTHONPATH=/images -- \
 		python3 -B /arch/screen.py /beet-linux /page /out/logs
 	;;
 *)

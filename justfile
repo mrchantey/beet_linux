@@ -29,6 +29,8 @@ fmt *args:
 # The native suite (the beet harness; pass `--snap` to update snapshots).
 test *args:
 	cargo test --features=cli,gpu_screen,wayland {{args}}
+	# what an image with a screen is built with, its page the cpu's to show
+	cargo check --features=cli,display
 
 # A page by this machine's own gpu, on its own screen: `arch/screen-here.sh`,
 # which takes the screen from the desktop for about half a minute.

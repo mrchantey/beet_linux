@@ -331,7 +331,7 @@ impl ScreenDevice for KmsScreen {
 		let pixels = columns as f64 * rows as f64;
 		Scanout {
 			card: self.card.as_fd().try_clone_to_owned()?,
-			seat: self.card.0.seat().watched()?,
+			seat_events: self.card.0.seat().watched()?,
 			plane: self.plane()?.into(),
 			connector: self.connector.into(),
 			// the clock is in thousands of pixels a second
