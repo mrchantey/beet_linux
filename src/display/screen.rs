@@ -4,8 +4,9 @@ use beet::prelude::*;
 
 /// The screen a surface is shown on, on the entity holding its `PixelBuffer`
 /// beside the [`SeatRef`] naming the seat it is a screen of. The surface takes
-/// the screen's size and scale as it opens, and what each frame repaints is
-/// shown by the CPU, with nothing painted while the page rests.
+/// the screen's size and scale as it opens, and is shown by the gpu or the cpu
+/// as the [`ScreenDriver`] beside it says, with nothing painted while the page
+/// rests.
 ///
 /// ```
 /// # #![allow(unused)]

@@ -149,7 +149,7 @@ pub trait ScreenDevice {
 
 	/// Draws the pointer over whatever is shown, its tip at `tip`, or hides it,
 	/// without a frame of its own: for a screen shown by a gpu, a
-	/// [`ScreenDriver`] drawing its own.
+	/// [`CpuDriver`] drawing its own.
 	///
 	/// ## Errors
 	/// Errors where the device draws none.
