@@ -6,7 +6,8 @@ use beet::prelude::*;
 /// beside the [`SeatRef`] naming the seat it is a screen of. The surface takes
 /// the screen's size and scale as it opens, and is shown by the gpu or the cpu
 /// as the [`ScreenDriver`] beside it says, with nothing painted while the page
-/// rests.
+/// rests. Its seat's keyboard works it, so its pages read what a [`Keyboard`]
+/// binds.
 ///
 /// ```
 /// # #![allow(unused)]
@@ -17,7 +18,7 @@ use beet::prelude::*;
 /// world.spawn((Screen::buffer(), Screen::named("HDMI-A-1"), SeatRef(seat)));
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Component)]
-#[require(ScreenState)]
+#[require(ScreenState, Keyboard)]
 pub struct Screen {
 	/// The connector it is plugged into, ie `HDMI-A-1`, the first with a screen
 	/// where empty.

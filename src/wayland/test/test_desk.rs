@@ -199,6 +199,7 @@ impl Desk {
 			.spawn((
 				PixelBuffer::new(size, format),
 				Pointer::default(),
+				Keyboard,
 				SurfaceRef::self_referential(),
 				SurfaceCaller(Caller::Package),
 			))
