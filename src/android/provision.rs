@@ -260,7 +260,8 @@ impl AndroidOp {
 
 	/// The changes that leave the board `capture` shows on `network` alone:
 	/// the settings first, so the join is validated and timed by the box,
-	/// then every other network forgotten, Wi-Fi on and the box's joined.
+	/// then every other network forgotten, Wi-Fi on and the box's joined, again
+	/// where the board holds no address on it.
 	fn join(capture: &Capture, network: &NetworkLogin) -> Vec<Self> {
 		let host = network.host.to_string();
 		let mut ops = Self::SETTINGS
@@ -284,7 +285,11 @@ impl AndroidOp {
 		if capture.get("net.wifi_on") != Some("1") {
 			ops.push(Self::EnableWifi);
 		}
-		if capture.get("net.box_network") != Some("match") {
+		// a board that saved the box but holds no address on it may have saved
+		// a passphrase since changed, which joining again replaces
+		if capture.get("net.box_network") != Some("match")
+			|| capture.get("net.wlan_subnet") != Some(&*network.subnet())
+		{
 			ops.push(Self::JoinNetwork(network.clone()));
 		}
 		ops
@@ -626,6 +631,19 @@ mod test {
 		AndroidOp::plan(&stock, &capture, Some(&login), None, None, None)
 			.unwrap()
 			.xpect_eq(vec![AndroidOp::ForgetNetwork("3".into())]);
+	}
+
+	/// A board that saved the box's network but is not on it joins again, its
+	/// saved passphrase perhaps an old one.
+	#[beet::test]
+	fn rejoins_a_board_off_its_network() {
+		let (stock, mut capture, login) =
+			StockAndroid::pidgeot_networked_fixture();
+		capture.insert("net.wlan_subnet", "");
+		capture.insert("net.global_addresses", "0");
+		AndroidOp::plan(&stock, &capture, Some(&login), None, None, None)
+			.unwrap()
+			.xpect_eq(vec![AndroidOp::JoinNetwork(login)]);
 	}
 
 	#[beet::test]

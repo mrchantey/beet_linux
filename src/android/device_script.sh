@@ -40,15 +40,17 @@ echo "net.airplane=$(settings get global airplane_mode_on)"
 echo "net.wifi_status=$(cmd wifi status 2>&1 | head -1)"
 nets=$(cmd wifi list-networks 2>&1 | grep -vE "^(No networks|Network Id)" | grep .)
 echo "net.saved_networks=$(echo "$nets" | grep -c .)"
-# each saved network by id, the SSID column between the id and the security
-# type compared by its hash
+# each saved network by id, the box's told by the hash of its SSID, the column
+# between the id and the security type, and by being WPA2, so an open network
+# taking its name is another
 box=absent; others=""
 IFS="
 "
 for line in $nets; do
   ssid=$(echo "$line" | sed -E "s/^[0-9]+ +//; s/ +[^ ]+ *$//")
+  security=$(echo "$line" | sed -E "s/ +$//; s/.* //")
   hash=$(printf "%s" "$ssid" | sha256sum | cut -c1-64)
-  if [ -n "__NETWORK_SHA256__" ] && [ "$hash" = "__NETWORK_SHA256__" ]; then box=match
+  if [ -n "__NETWORK_SHA256__" ] && [ "$hash.${security%%-*}" = "__NETWORK_SHA256__.wpa2" ]; then box=match
   else others="$others ${line%% *}"; fi
 done
 unset IFS

@@ -90,6 +90,24 @@ impl StockAndroid {
 			.await?
 	}
 
+	/// The hosts the nearest [`StockAndroid`] above `entity` and everything
+	/// inside it reach, refusing a board that declares none.
+	pub async fn reached_hosts(entity: &AsyncEntity) -> Result<AllowedHosts> {
+		entity
+			.with_state::<(AncestorQuery<(), With<Self>>, AllowedHostsQuery), _>(
+				|entity, (boards, hosts)| {
+					hosts.reached_by(boards.get_entity(entity)?).ok_or_else(
+						|| {
+							bevyhow!(
+								"refused: the board declares no `AllowedHosts`"
+							)
+						},
+					)
+				},
+			)
+			.await?
+	}
+
 	/// The USB vendor id shared by every identity of the board, ie `2207`.
 	pub fn usb_vendor(&self) -> &str {
 		self.adb_usb.split(':').next().unwrap_or_default()

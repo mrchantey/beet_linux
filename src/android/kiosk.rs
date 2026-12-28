@@ -284,8 +284,10 @@ pub async fn KioskBuild(
 /// the board over `adb reverse`, so the board reaches it with every network
 /// off: the port mapped, the kiosk restarted so its first request crosses
 /// the proxy, each tunnel logged as it ends, until `--seconds` pass, then
-/// the mapping removed. The proxy admits the kiosk's credential alone, to
-/// public hosts on `443`. Without `--execute` it only prints each step.
+/// the mapping removed. The proxy admits the kiosk's credential alone, to the
+/// hosts the board declares it reaches ([`AllowedHostsQuery`]), as the box it
+/// stands in for does, refusing to serve where it declares none. Without
+/// `--execute` it only prints each step.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
@@ -311,6 +313,7 @@ pub async fn KioskProxy(
 	};
 	AndroidOp::check_component(&activity)?;
 	let kiosk = KioskApk::of(&cx.caller).await?;
+	let hosts = StockAndroid::reached_hosts(&cx.caller).await?;
 	let transport = AdbTransport::find(&stock).await?;
 	let mapping = format!("tcp:{port}");
 	let map = ["reverse", mapping.as_str(), mapping.as_str()];
@@ -319,7 +322,10 @@ pub async fn KioskProxy(
 	if !execute {
 		return [
 			"dry run, nothing is changed, `--execute` runs:".to_string(),
-			format!("serve the proxy on 127.0.0.1:{port} for {seconds} s"),
+			format!(
+				"serve the proxy on 127.0.0.1:{port} for {seconds} s, to {}",
+				hosts.host_list()
+			),
 			format!("  adb -t {} {}", transport.id(), map.join(" ")),
 			format!("  adb -t {} {}", transport.id(), restart.join(" ")),
 			format!("  adb -t {} {}", transport.id(), unmap.join(" ")),
@@ -329,11 +335,15 @@ pub async fn KioskProxy(
 		.xok();
 	}
 	let password = required_secret(&cx.caller, &kiosk.proxy_password).await?;
-	let proxy = ForwardProxy::new(DigestCredential::new(
-		&kiosk.proxy_username,
-		&kiosk.proxy_realm,
-		password.expose(),
-	))?;
+	let proxy = ForwardProxy::new(
+		DigestCredential::new(
+			&kiosk.proxy_username,
+			&kiosk.proxy_realm,
+			password.expose(),
+		),
+		hosts,
+	)?
+	.with_realm(kiosk.proxy_realm.clone());
 	let listener =
 		AsyncIoListener::bind(StreamAddr::from(([127, 0, 0, 1], port)))?;
 	info!("proxy listening on 127.0.0.1:{port}");

@@ -71,7 +71,7 @@ impl AdbTransport {
 		Self { id: id.into() }.xok()
 	}
 
-	/// The board's transport on this host now.
+	/// The board's transport on this machine now.
 	pub async fn find(stock: &StockAndroid) -> Result<Self> {
 		let devices = ChildProcess::new("adb")
 			.with_args(["devices", "-l"])

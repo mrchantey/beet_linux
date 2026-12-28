@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 /// `area.name`, ie `prop.ro.build.fingerprint` or `net.wifi_on`.
 ///
 /// Every value is filtered on the device by [`DEVICE_SCRIPT`] before it
-/// reaches the host, so a capture holds no serial, MAC or raw boot argument.
+/// reaches this machine, so a capture holds no serial, MAC or raw boot argument.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Capture(BTreeMap<SmolStr, SmolStr>);
 
@@ -188,7 +188,7 @@ mod test {
 		let login = NetworkLogin::fixture();
 		Capture::device_script(&stock, Some(&login))
 			.unwrap()
-			.xpect_contains(&format!("= \"{}\" ]", login.ssid_sha256()))
+			.xpect_contains(&format!("= \"{}.wpa2\" ]", login.ssid_sha256()))
 			.xnot()
 			.xpect_contains("beet-box");
 		Capture::device_script(&stock, None)
