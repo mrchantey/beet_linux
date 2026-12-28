@@ -61,7 +61,7 @@ impl LaterWindow {
 				title: beside
 					.map(|pane| pane.title.clone())
 					.or(Some(named.title.clone())),
-				opener: beside.and_then(|pane| pane.opener.clone()),
+				opener: beside.and_then(|pane| pane.opener().cloned()),
 				replaces: first.filter(|_| !has_first),
 			});
 		}

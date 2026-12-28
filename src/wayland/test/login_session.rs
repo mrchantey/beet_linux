@@ -174,7 +174,7 @@ async fn shows_a_programs_next_window_while_it_is_open() {
 		.world_mut()
 		.query::<&Pane>()
 		.iter(host.app.world())
-		.map(|pane| (pane.title.to_string(), pane.opener.is_some()))
+		.map(|pane| (pane.title.to_string(), pane.opener().is_some()))
 		.collect::<Vec<_>>()
 		.xpect_eq(vec![("Radio".to_string(), true); 2]);
 	order(host, &radio, Order::CloseAnother).await;

@@ -1086,6 +1086,7 @@ dependencies = [
  "bevy",
  "bitflags 2.13.2",
  "extend",
+ "futures-lite",
  "serde",
  "thiserror 2.0.21",
  "variadics_please",
