@@ -1,0 +1,4 @@
+# what a development image adds to one with a terminal, checked by images/audit.sh: the program is
+# every image's, which this one lets a person open
+
+terminal /usr/bin/bash

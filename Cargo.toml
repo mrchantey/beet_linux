@@ -46,6 +46,8 @@ tools = [
 	"beet/udp",
 	# an image's runtime built
 	"beet/infra",
+	# a package compiled as it is laid out, which keeps a workspace's panes
+	"beet/workspace",
 	"dep:sha2",
 	"dep:base64",
 	"dep:rsa",
@@ -87,6 +89,14 @@ login_session = ["cli", "applications", "gpu_screen"]
 # A desktop in a window (`examples/desktop`): a workspace of pages, terminals and
 # programs with windows of their own. Opt-in, since a window links wgpu.
 desktop = ["cli", "applications", "beet/window"]
+# Programs in terminals on that screen, arranged by a workspace, each in the
+# sandbox its entry declares.
+terminal = [
+	"display",
+	"beet/env_sandbox",
+	"beet/shell",
+	"beet/workspace",
+]
 
 [dependencies]
 # The local beet checkout, the facade rather than the individual crates so
