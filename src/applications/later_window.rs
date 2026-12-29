@@ -41,10 +41,14 @@ impl LaterWindow {
 			}) else {
 				continue;
 			};
-			let first = panes
-				.panes(workspace)
-				.map(|(pane, _)| pane)
-				.find(|pane| Self::is_of(&panes, *pane, client.key()));
+			// the page of its first window, and the pane that has shown it
+			let first = panes.panes(workspace).find_map(|(entity, pane)| {
+				pane.history
+					.entries
+					.iter()
+					.find(|entry| entry.shows(client.key()))
+					.map(|entry| (entity, pane, entry))
+			});
 			let has_first = children
 				.iter()
 				.filter_map(|window| subjects.get(window).ok())
@@ -53,16 +57,20 @@ impl LaterWindow {
 			if client.is_awaited(&subject.key) {
 				continue;
 			}
-			let beside = first.and_then(|pane| panes.get(pane));
 			commands.trigger(OpenPane {
 				entity: workspace,
 				route: page.url(&subject.key).into(),
 				// as its first is called, else in its own words
-				title: beside
-					.map(|pane| pane.title.clone())
+				title: first
+					.map(|(_, _, entry)| entry.title.clone())
 					.or(Some(named.title.clone())),
-				opener: beside.and_then(|pane| pane.opener().cloned()),
-				replaces: first.filter(|_| !has_first),
+				opener: first.and_then(|(_, _, entry)| entry.opener.clone()),
+				// one its user has gone on from is left where it is
+				replaces: first
+					.filter(|(_, pane, entry)| {
+						!has_first && pane.history.current() == Some(*entry)
+					})
+					.map(|(pane, ..)| pane),
 			});
 		}
 	}
@@ -86,12 +94,5 @@ impl LaterWindow {
 				op: PaneOp::Close,
 			});
 		}
-	}
-
-	/// Whether `pane` was opened on what `key` names.
-	fn is_of(panes: &PaneQuery, pane: Entity, key: &Rkey) -> bool {
-		panes.record_of(pane).is_some_and(|(_, record)| {
-			matches!(&record.id, Some(RecordId::Named { key: named, .. }) if named == key)
-		})
 	}
 }

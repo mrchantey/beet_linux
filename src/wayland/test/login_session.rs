@@ -140,10 +140,8 @@ async fn logs_out() {
 		});
 	host.app.update();
 	exit.get().xpect_none();
-	// past its pane's tab and that one's way to close
-	for _ in 0..3 {
-		host.press(Key::Tab).await;
-	}
+	// its user is on the page's first line, its one control next
+	host.press(Key::Tab).await;
 	host.press(Key::Enter).await;
 	exit.get().unwrap().xpect_eq(AppExit::Success);
 }
@@ -174,7 +172,7 @@ async fn shows_a_programs_next_window_while_it_is_open() {
 		.world_mut()
 		.query::<&Pane>()
 		.iter(host.app.world())
-		.map(|pane| (pane.title.to_string(), pane.opener().is_some()))
+		.map(|pane| (pane.label().to_string(), pane.opener().is_some()))
 		.collect::<Vec<_>>()
 		.xpect_eq(vec![("Radio".to_string(), true); 2]);
 	order(host, &radio, Order::CloseAnother).await;
@@ -184,6 +182,52 @@ async fn shows_a_programs_next_window_while_it_is_open() {
 	.await;
 	host.shows("This has ended.").await.xpect_false();
 	session.arranged().await.xpect_eq("Radio");
+}
+
+/// The window a program opens as its first closes is where that one was, called
+/// as it was.
+#[beet::test(timeout_ms = 60_000)]
+async fn shows_the_next_window_where_the_first_was() {
+	let mut session =
+		Session::boot(&[("Radio", SCRIPTED), ("Kettle", SCRIPTED)]).await;
+	let host = &mut session.host;
+	host.click_text("Applications").await;
+	let radio = open_scripted(host, "Radio").await;
+	host.click_text("Applications").await;
+	let _kettle = open_scripted(host, "Kettle").await;
+	host.wait_for_arrangement("Radio Kettle*").await;
+	order(host, &radio, Order::Reopen).await;
+	host.wait_for_absence("This has ended.").await;
+	session.arranged().await.xpect_eq("Radio Kettle");
+}
+
+/// A pane its user has gone on from is no longer its program's, so the next
+/// window opens beside it.
+#[beet::test(timeout_ms = 60_000)]
+async fn leaves_a_pane_gone_on_from() {
+	let mut session = Session::boot(&[("Radio", SCRIPTED)]).await;
+	let host = &mut session.host;
+	host.click_text("Applications").await;
+	let radio = open_scripted(host, "Radio").await;
+	let world = host.app.world_mut();
+	world
+		.query::<&mut Pane>()
+		.single_mut(world)
+		.unwrap()
+		.history
+		.push(PaneEntry {
+			page: "/keys".into(),
+			title: "Keys".into(),
+			opener: None,
+		});
+	host.wait_for("Goes to the pane to the left.").await;
+	order(host, &radio, Order::Reopen).await;
+	poll(host, "a second pane", |host| {
+		let world = host.app.world_mut();
+		(world.query::<&Pane>().iter(world).count() == 2).then_some(())
+	})
+	.await;
+	session.arranged().await.xpect_eq("Keys Radio");
 }
 
 /// A program running already is asked again for a window as a browser is, the
