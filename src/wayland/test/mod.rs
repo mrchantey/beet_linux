@@ -44,14 +44,14 @@ fn two() -> (Desk, Scripted, Scripted) {
 fn sizes_a_window_by_the_view_holding_its_lease() {
 	let (mut desk, red, blue) = two();
 	desk.frame(red.window).size().xpect_eq(UVec2::new(30, 20));
-	desk.take(red.window);
+	desk.take(desk.panel, red.window);
 	desk.until("red fills its pane", |desk| {
 		desk.frame(red.window).size() == PANE
 	});
 	desk.frame(blue.window).size().xpect_eq(UVec2::new(30, 20));
 	desk.settle();
-	desk.pixel(119, 119).xpect_eq([255, 0, 0]);
-	desk.pixel(125, 5).xpect_eq([0, 0, 255]);
+	desk.picture().pixel(119, 119).xpect_eq(RED);
+	desk.picture().pixel(125, 5).xpect_eq(BLUE);
 	red.hear(
 		&mut desk,
 		|heard| matches!(heard, Heard::Configured { size, .. } if *size == PANE),
@@ -71,9 +71,9 @@ fn sizes_a_window_by_the_view_holding_its_lease() {
 #[beet::test]
 fn types_into_the_focused_window_alone() {
 	let (mut desk, red, blue) = two();
-	desk.take(red.window);
-	desk.take(blue.window);
-	desk.press(KeyCode::KeyB, Key::Character("b".into()), "b");
+	desk.take(desk.panel, red.window);
+	desk.take(desk.panel, blue.window);
+	desk.press(desk.panel, KeyCode::KeyB, Key::Character("b".into()), "b");
 	let is_b = |heard: &Heard| {
 		heard
 			== &Heard::Key {
@@ -89,7 +89,7 @@ fn types_into_the_focused_window_alone() {
 	heard.contains(&Heard::KeyboardLeft).xpect_true();
 	heard.iter().any(is_b).xpect_false();
 	// back again, by focus alone since the lease is still held
-	let view = desk.view(red.window);
+	let view = desk.view(desk.panel, red.window);
 	desk.world().entity_mut(view).insert(Focus);
 	desk.settle();
 	red.hear(&mut desk, |heard| {
@@ -102,11 +102,11 @@ fn types_into_the_focused_window_alone() {
 #[beet::test]
 fn translates_the_pointer() {
 	let (mut desk, _red, blue) = two();
-	desk.take(blue.window);
+	desk.take(desk.panel, blue.window);
 	desk.until("blue fills its pane", |desk| {
 		desk.frame(blue.window).size() == PANE
 	});
-	desk.click(Vec2::new(130., 7.), MouseButton::Left);
+	desk.click(desk.panel, Vec2::new(130., 7.), MouseButton::Left);
 	let heard = blue.hear(&mut desk, |heard| heard == &Heard::Pressed(0x110));
 	heard
 		.contains(&Heard::Pointed {
@@ -115,7 +115,7 @@ fn translates_the_pointer() {
 		})
 		.xpect_true();
 	// and nowhere once it is off that pane
-	desk.hover(Vec2::new(5., 7.));
+	desk.hover(desk.panel, Vec2::new(5., 7.));
 	blue.hear(&mut desk, |heard| heard == &Heard::PointerLeft);
 }
 
@@ -128,7 +128,7 @@ fn draws_at_the_scale_of_its_surface() {
 	let red = desk.script("red", RED);
 	desk.rescale(2.);
 	desk.open(&[&red.key]);
-	desk.take(red.window);
+	desk.take(desk.panel, red.window);
 	// told before its size, which it would else draw at the scale it was
 	let size = PANE / 2;
 	let told = red.hear(&mut desk, |heard| {
@@ -144,10 +144,10 @@ fn draws_at_the_scale_of_its_surface() {
 		desk.frame(red.window).size() == PANE
 	});
 	desk.settle();
-	desk.pixel(0, 0).xpect_eq([255, 0, 0]);
-	desk.pixel(119, 119).xpect_eq([255, 0, 0]);
+	desk.picture().pixel(0, 0).xpect_eq(RED);
+	desk.picture().pixel(119, 119).xpect_eq(RED);
 	// a window's own positions are css pixels
-	desk.click(Vec2::new(50.5, 20.5), MouseButton::Left);
+	desk.click(desk.panel, Vec2::new(50.5, 20.5), MouseButton::Left);
 	red.hear(&mut desk, |heard| heard == &Heard::Pressed(0x110))
 		.contains(&Heard::Pointed {
 			menu: false,
@@ -160,26 +160,26 @@ fn draws_at_the_scale_of_its_surface() {
 		color: BLUE,
 	});
 	desk.until("each pixel is its own", |desk| {
-		desk.pixel(118, 119) == [0, 0, 255]
+		desk.picture().pixel(118, 119) == BLUE
 	});
-	desk.pixel(119, 119).xpect_eq([255; 3]);
+	desk.picture().pixel(119, 119).xpect_eq([255; 4]);
 	let changed = URect::new(20, 20, 40, 40);
 	red.order(&mut desk, Order::Scribble(GREEN));
 	red.order(&mut desk, Order::Touch(changed));
 	desk.until("what changed is painted", |desk| {
-		desk.pixel(20, 20) == [0, 255, 0]
+		desk.picture().pixel(20, 20) == GREEN
 	});
-	desk.pixel(38, 39).xpect_eq([0, 255, 0]);
-	desk.pixel(40, 39).xpect_eq([0, 0, 255]);
+	desk.picture().pixel(38, 39).xpect_eq(GREEN);
+	desk.picture().pixel(40, 39).xpect_eq(BLUE);
 	red.client.order(Order::OpenMenu {
 		under: URect::new(5, 5, 25, 10),
 		size: UVec2::new(20, 15),
 		color: RED,
 	});
 	desk.until("the menu is painted", |desk| {
-		desk.pixel(10, 20) == [255, 0, 0]
+		desk.picture().pixel(10, 20) == RED
 	});
-	desk.pixel(49, 49).xpect_eq([255, 0, 0]);
+	desk.picture().pixel(49, 49).xpect_eq(RED);
 	desk.world()
 		.query::<&WaylandPopup>()
 		.single(desk.app.world())
@@ -206,7 +206,7 @@ fn draws_two_windows_at_two_scales() {
 	let mut desk = Desk::new();
 	let red = desk.script("red", RED);
 	desk.open(&[&red.key]);
-	desk.take(red.window);
+	desk.take(desk.panel, red.window);
 	red.order(&mut desk, Order::OpenAnother(BLUE));
 	let mut another = None;
 	desk.until("the other opens", |desk| {
@@ -221,21 +221,21 @@ fn draws_two_windows_at_two_scales() {
 	let (another, key) = another.unwrap();
 	let near = desk.turn_to_another(2.);
 	desk.open(&[&key]);
-	desk.take(another);
+	desk.take(desk.panel, another);
 	red.hear(&mut desk, |heard| heard == &Heard::Scaled(2));
 	desk.until("each fills its pane", |desk| {
 		[red.window, another]
 			.into_iter()
 			.all(|window| desk.frame(window).size() == PANE)
-			&& desk.pixel(119, 119) == [0, 0, 255]
+			&& desk.picture().pixel(119, 119) == BLUE
 	});
 	desk.panel = near;
-	desk.pixel(119, 119).xpect_eq([255, 0, 0]);
+	desk.picture().pixel(119, 119).xpect_eq(RED);
 	red.client.order(Order::CloseAnother);
 	red.hear(&mut desk, |heard| heard == &Heard::Scaled(1));
 	red.order(&mut desk, Order::Fill(GREEN));
 	desk.until("the one left is drawn", |desk| {
-		desk.pixel(119, 119) == [0, 255, 0]
+		desk.picture().pixel(119, 119) == GREEN
 	});
 }
 
@@ -244,8 +244,8 @@ fn draws_two_windows_at_two_scales() {
 #[beet::test]
 fn places_a_menu_in_its_window() {
 	let (mut desk, red, blue) = two();
-	desk.take(blue.window);
-	desk.take(red.window);
+	desk.take(desk.panel, blue.window);
+	desk.take(desk.panel, red.window);
 	desk.until("red fills its pane", |desk| {
 		desk.frame(red.window).size() == PANE
 	});
@@ -263,11 +263,11 @@ fn places_a_menu_in_its_window() {
 		.contains(&Heard::MenuPlaced { position, size })
 		.xpect_true();
 	desk.until("the menu is painted", |desk| {
-		desk.pixel(10, 20) == [0, 255, 0]
+		desk.picture().pixel(10, 20) == GREEN
 	});
-	desk.pixel(49, 49).xpect_eq([0, 255, 0]);
-	desk.pixel(9, 20).xpect_eq([255, 0, 0]);
-	desk.pixel(50, 49).xpect_eq([255, 0, 0]);
+	desk.picture().pixel(49, 49).xpect_eq(GREEN);
+	desk.picture().pixel(9, 20).xpect_eq(RED);
+	desk.picture().pixel(50, 49).xpect_eq(RED);
 	desk.world()
 		.query::<(&ChildOf, &WaylandPopup)>()
 		.iter(desk.app.world())
@@ -275,18 +275,20 @@ fn places_a_menu_in_its_window() {
 		.collect::<Vec<_>>()
 		.xpect_eq(vec![(red.window, WaylandPopup { position, size })]);
 	desk.picture().xpect_file_snapshot_as("menu");
-	desk.click(Vec2::new(12., 25.), MouseButton::Left);
+	desk.click(desk.panel, Vec2::new(12., 25.), MouseButton::Left);
 	red.hear(&mut desk, |heard| heard == &Heard::Pressed(0x110))
 		.contains(&Heard::Pointed {
 			menu: true,
 			position: IVec2::new(2, 5),
 		})
 		.xpect_true();
-	let view = desk.view(blue.window);
+	let view = desk.view(desk.panel, blue.window);
 	desk.world().entity_mut(view).insert(Focus);
 	desk.settle();
 	red.hear(&mut desk, |heard| heard == &Heard::MenuDone);
-	desk.until("the menu is gone", |desk| desk.pixel(10, 20) == [255, 0, 0]);
+	desk.until("the menu is gone", |desk| {
+		desk.picture().pixel(10, 20) == RED
+	});
 	desk.world()
 		.query::<&WaylandPopup>()
 		.iter(desk.app.world())
@@ -299,8 +301,8 @@ fn places_a_menu_in_its_window() {
 #[beet::test]
 fn stacks_a_menu_on_a_menu() {
 	let (mut desk, red, blue) = two();
-	desk.take(blue.window);
-	desk.take(red.window);
+	desk.take(desk.panel, blue.window);
+	desk.take(desk.panel, red.window);
 	desk.until("red fills its pane", |desk| {
 		desk.frame(red.window).size() == PANE
 	});
@@ -316,13 +318,13 @@ fn stacks_a_menu_on_a_menu() {
 		color: BLUE,
 	});
 	desk.until("the second menu is painted", |desk| {
-		desk.pixel(59, 44) == [0, 0, 255]
+		desk.picture().pixel(59, 44) == BLUE
 	});
 	// over the first where both are
-	desk.pixel(40, 30).xpect_eq([0, 0, 255]);
-	desk.pixel(39, 30).xpect_eq([0, 255, 0]);
-	desk.pixel(40, 29).xpect_eq([0, 255, 0]);
-	desk.pixel(60, 44).xpect_eq([255, 0, 0]);
+	desk.picture().pixel(40, 30).xpect_eq(BLUE);
+	desk.picture().pixel(39, 30).xpect_eq(GREEN);
+	desk.picture().pixel(40, 29).xpect_eq(GREEN);
+	desk.picture().pixel(60, 44).xpect_eq(RED);
 	let mut popups = desk
 		.world()
 		.query::<(&ChildOf, &WaylandPopup)>()
@@ -340,14 +342,15 @@ fn stacks_a_menu_on_a_menu() {
 			size: sizes[1],
 		}),
 	]);
-	let view = desk.view(blue.window);
+	let view = desk.view(desk.panel, blue.window);
 	desk.world().entity_mut(view).insert(Focus);
 	desk.settle();
 	for _ in 0..2 {
 		red.hear(&mut desk, |heard| heard == &Heard::MenuDone);
 	}
 	desk.until("both menus are gone", |desk| {
-		desk.pixel(40, 30) == [255, 0, 0] && desk.pixel(10, 20) == [255, 0, 0]
+		desk.picture().pixel(40, 30) == RED
+			&& desk.picture().pixel(10, 20) == RED
 	});
 }
 
@@ -357,7 +360,7 @@ fn stacks_a_menu_on_a_menu() {
 #[beet::test]
 fn keeps_a_menu_in_its_window() {
 	let (mut desk, red, blue) = two();
-	desk.take(red.window);
+	desk.take(desk.panel, red.window);
 	desk.until("red fills its pane", |desk| {
 		desk.frame(red.window).size() == PANE
 	});
@@ -374,16 +377,17 @@ fn keeps_a_menu_in_its_window() {
 	});
 	red.hear(&mut desk, placed(80, 90));
 	desk.until("the menu is in the corner", |desk| {
-		desk.pixel(119, 119) == [0, 255, 0]
+		desk.picture().pixel(119, 119) == GREEN
 	});
-	desk.pixel(79, 119).xpect_eq([255, 0, 0]);
+	desk.picture().pixel(79, 119).xpect_eq(RED);
 	let panel = desk.panel;
 	desk.world()
 		.entity_mut(panel)
 		.insert(PixelBuffer::new(UVec2::new(200, 120), PixelFormat::Rgb888));
 	red.hear(&mut desk, placed(60, 90));
 	desk.until("the menu is in the nearer corner", |desk| {
-		desk.pixel(99, 119) == [0, 255, 0] && desk.pixel(59, 119) == [255, 0, 0]
+		desk.picture().pixel(99, 119) == GREEN
+			&& desk.picture().pixel(59, 119) == RED
 	});
 	red.client.order(Order::MoveMenu {
 		under: URect::new(0, 100, 20, 110),
@@ -391,10 +395,11 @@ fn keeps_a_menu_in_its_window() {
 	});
 	red.hear(&mut desk, placed(0, 90));
 	desk.until("the menu is in the other", |desk| {
-		desk.pixel(0, 119) == [0, 255, 0] && desk.pixel(99, 119) == [255, 0, 0]
+		desk.picture().pixel(0, 119) == GREEN
+			&& desk.picture().pixel(99, 119) == RED
 	});
 	red.order(&mut desk, Order::KeepMenu);
-	desk.take(blue.window);
+	desk.take(desk.panel, blue.window);
 	red.hear(&mut desk, |heard| heard == &Heard::MenuDone);
 	desk.until("the menu is hidden", |desk| {
 		desk.frame(red.window)
@@ -456,15 +461,15 @@ fn shows_a_window_again() {
 	});
 	red.hear(&mut desk, |heard| matches!(heard, Heard::Configured { .. }));
 	desk.until("red shows itself and its part", |desk| {
-		desk.pixel(0, 0) == [255, 0, 0] && desk.pixel(2, 3) == [0, 255, 0]
+		desk.picture().pixel(0, 0) == RED && desk.picture().pixel(2, 3) == GREEN
 	});
 	// and what a part covered is seen as it goes, with no word of the window
 	red.order(&mut desk, Order::DropPart);
-	desk.until("the part is gone", |desk| desk.pixel(2, 3) == [255, 0, 0]);
+	desk.until("the part is gone", |desk| desk.picture().pixel(2, 3) == RED);
 	// told once more, by the commit asking alone
 	red.order(&mut desk, Order::Hide);
 	red.order(&mut desk, Order::Show);
-	desk.until("red shows again", |desk| desk.pixel(2, 3) == [255, 0, 0]);
+	desk.until("red shows again", |desk| desk.picture().pixel(2, 3) == RED);
 }
 
 /// A window closed and another opened on its surface at once are two, the
@@ -513,7 +518,7 @@ fn outlives_misuse() {
 		}
 		blue.order(&mut desk, Order::Fill(GREEN));
 		desk.until("blue turns green", |desk| {
-			desk.pixel(125, 5) == [0, 255, 0]
+			desk.picture().pixel(125, 5) == GREEN
 		});
 	}
 }
@@ -531,7 +536,7 @@ fn shows_no_window_past_its_room() {
 	desk.settle();
 	desk.frame(red.window).size().xpect_eq(UVec2::ZERO);
 	red.order(&mut desk, Order::DropPart);
-	desk.until("red shows again", |desk| desk.pixel(0, 0) == [255, 0, 0]);
+	desk.until("red shows again", |desk| desk.picture().pixel(0, 0) == RED);
 }
 
 /// A key types what the user's own keyboard did, whatever they hold for it
@@ -542,10 +547,10 @@ fn types_what_a_user_holds_other_keys_for() {
 	let mut desk = Desk::new();
 	let red = desk.script("red", RED);
 	desk.open(&[&red.key]);
-	desk.take(red.window);
+	desk.take(desk.panel, red.window);
 	let mut turns = |turns: &[(KeyCode, Key, &str, ButtonState)]| {
 		for (key_code, key, text, state) in turns.iter().cloned() {
-			desk.turn(key_code, key, text, state);
+			desk.key(desk.panel, key_code, key, text, state);
 		}
 		desk.settle();
 		red.order(&mut desk, Order::Fill(RED))
@@ -605,8 +610,8 @@ fn types_what_a_user_holds_other_keys_for() {
 #[beet::test]
 fn ends_a_view_a_window_and_a_client() {
 	let (mut desk, red, blue) = two();
-	desk.take(red.window);
-	let view = desk.view(red.window);
+	desk.take(desk.panel, red.window);
+	let view = desk.view(desk.panel, red.window);
 	desk.world().entity_mut(view).despawn();
 	desk.settle();
 	desk.find_window(&red.key).xpect_some();
@@ -732,9 +737,9 @@ fn boots_as_it_is_selected() {
 #[beet::test]
 fn outlives_a_crash() {
 	let (mut desk, red, blue) = two();
-	desk.take(blue.window);
-	desk.take(red.window);
-	let dead = desk.view(red.window);
+	desk.take(desk.panel, blue.window);
+	desk.take(desk.panel, red.window);
+	let dead = desk.view(desk.panel, red.window);
 	drop(red);
 	desk.until("red is gone", |desk| {
 		desk.world().get::<SubjectRef>(dead).is_none()
@@ -747,16 +752,16 @@ fn outlives_a_crash() {
 		.contains(&View::NO_SUBJECT)
 		.xpect_true();
 	blue.see_frame(&mut desk);
-	desk.press(KeyCode::KeyA, Key::Character("a".into()), "a");
-	desk.press(KeyCode::Enter, Key::Enter, "\n");
-	desk.press(KeyCode::KeyA, Key::Character("a".into()), "a");
+	desk.press(desk.panel, KeyCode::KeyA, Key::Character("a".into()), "a");
+	desk.press(desk.panel, KeyCode::Enter, Key::Enter, "\n");
+	desk.press(desk.panel, KeyCode::KeyA, Key::Character("a".into()), "a");
 	desk.world().get::<Focus>(dead).xpect_some();
 	blue.order(&mut desk, Order::Fill(BLUE))
 		.iter()
 		.any(|heard| matches!(heard, Heard::Key { .. }))
 		.xpect_false();
-	desk.take(blue.window);
-	desk.press(KeyCode::KeyB, Key::Character("b".into()), "b");
+	desk.take(desk.panel, blue.window);
+	desk.press(desk.panel, KeyCode::KeyB, Key::Character("b".into()), "b");
 	blue.hear(&mut desk, |heard| {
 		heard
 			== &Heard::Key {
@@ -765,7 +770,9 @@ fn outlives_a_crash() {
 			}
 	});
 	blue.order(&mut desk, Order::Fill(GREEN));
-	desk.until("blue turns green", |desk| desk.pixel(125, 5) == [0, 255, 0]);
+	desk.until("blue turns green", |desk| {
+		desk.picture().pixel(125, 5) == GREEN
+	});
 	desk.picture().xpect_file_snapshot_as("crashed");
 }
 
@@ -779,16 +786,16 @@ fn answers_its_owner_alone() {
 	desk.world()
 		.entity_mut(panel)
 		.insert(SurfaceCaller(other.clone()));
-	desk.take(red.window);
+	desk.take(desk.panel, red.window);
 	desk.world().get::<LeaseHolder>(red.window).xpect_none();
-	desk.press(KeyCode::KeyB, Key::Character("b".into()), "b");
+	desk.press(desk.panel, KeyCode::KeyB, Key::Character("b".into()), "b");
 	red.order(&mut desk, Order::Fill(RED))
 		.iter()
 		.any(|heard| {
 			matches!(heard, Heard::Key { .. } | Heard::KeyboardEntered { .. })
 		})
 		.xpect_false();
-	desk.pixel(5, 5).xpect_eq([255, 0, 0]);
+	desk.picture().pixel(5, 5).xpect_eq(RED);
 	desk.world()
 		.with_state::<WaylandClientQuery, _>(|mut clients| {
 			clients.close_window(&other, &red.key).xpect_err();

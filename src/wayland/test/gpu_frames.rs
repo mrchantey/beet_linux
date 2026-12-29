@@ -1,13 +1,9 @@
 //! A program's frames on a gpu: what is shown of one, and what it costs.
 use super::*;
-use beet::exports::bevy::asset::RenderAssetUsages;
 use beet::exports::bevy::camera::RenderTarget;
 use beet::exports::bevy::image::Image;
-use beet::exports::bevy::render::render_resource::TextureFormat;
-use beet::exports::bevy::render::render_resource::TextureUsages;
 use beet::exports::bevy::render::renderer::RenderAdapterInfo;
 use beet::exports::bevy::render::view::screenshot::Screenshot;
-use beet::exports::bevy::render::view::screenshot::ScreenshotCaptured;
 
 /// The window measured, in pixels.
 const WINDOW: UVec2 = UVec2::new(1280, 720);
@@ -22,17 +18,11 @@ impl Desk {
 		app.add_plugins((MinimalPlugins, SurfaceRenderPlugins));
 		let panel = UVec2::new(pane.x * 2, pane.y);
 		let mut desk = Self::of(app, panel, PixelFormat::Bgra8888);
-		let mut image = Image::new_target_texture(
-			panel.x,
-			panel.y,
-			TextureFormat::Bgra8UnormSrgb,
-			None,
-		);
-		image.asset_usage = RenderAssetUsages::RENDER_WORLD;
-		image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
 		let surface = desk.panel;
 		let world = desk.world();
-		let image = world.resource_mut::<Assets<Image>>().add(image);
+		let image = world
+			.resource_mut::<Assets<Image>>()
+			.add(ImageScreen::image(panel));
 		world.entity_mut(surface).insert((
 			SurfacePresenter::default(),
 			SurfacePainter::Gpu,
@@ -59,7 +49,7 @@ fn shows_what_a_program_drew() {
 	let (mut desk, image) = Desk::on_a_gpu(PANE);
 	let red = desk.script("red", RED);
 	desk.open(&[&red.key]);
-	desk.take(red.window);
+	desk.take(desk.panel, red.window);
 	desk.until("red fills its pane", |desk| {
 		desk.frame(red.window).size() == PANE
 	});
@@ -72,18 +62,9 @@ fn shows_what_a_program_drew() {
 		desk.frame_count() > before
 	});
 
-	let captured = Store::<Option<Vec<u8>>>::default();
-	desk.world().spawn(Screenshot::image(image)).observe(
-		move |ev: On<ScreenshotCaptured>| {
-			captured.set(Some(
-				ev.image
-					.clone()
-					.try_into_dynamic()
-					.unwrap()
-					.to_rgba8()
-					.into_raw(),
-			));
-		},
+	let captured = ImageScreen::capture(
+		&mut desk.world().commands(),
+		Screenshot::image(image),
 	);
 	desk.until("the gpu is read", |_| captured.get().is_some());
 	let shown = captured.get().unwrap();
@@ -113,7 +94,7 @@ fn measures_a_frame() {
 	let (mut desk, _image) = Desk::on_a_gpu(WINDOW);
 	let blue = desk.script("blue", BLUE);
 	desk.open(&[&blue.key]);
-	desk.take(blue.window);
+	desk.take(desk.panel, blue.window);
 	desk.until("blue fills its pane", |desk| {
 		desk.frame(blue.window).size() == WINDOW
 	});
