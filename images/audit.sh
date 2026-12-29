@@ -68,6 +68,15 @@ audit_root() {
 	fi
 }
 
+# each path a program listed in $2 is opened by or given, which the userspace at $1 lacks
+absent() {
+	local path
+	# one of the kernel's own is in no image
+	{ tr ' =' '\n\n' <"$2" | grep '^/' || true; } | { grep -v '^/dev/' || true; } | sort -u | while read -r path; do
+		[ -e "$1$path" ] || [ -L "$1$path" ] || echo "the package opens $path, which no layer adds"
+	done
+}
+
 # the libraries the program $1 links
 libraries() {
 	local dynamic
@@ -193,6 +202,11 @@ self_test() {
 	given() { local repo=$tmp; mkdir -p "$tmp/images"; cp "$tmp/base" "$tmp/images/additions.txt"; compare "$tmp/opens" images terminal; }
 	opening 'foot /usr/bin/top'
 	passes "a program a layer declares" given
+	variant touch "$root/usr/bin/top"
+	printf 'foot --config=/dev/null --shell=/usr/bin/top\n' >"$tmp/programs"
+	passes "a program the image has" absent "$root" "$tmp/programs"
+	rm "$root/usr/bin/top"
+	refuses "a program the image lacks" 'the package opens /usr/bin/top' absent "$root" "$tmp/programs"
 	opening 'foot /usr/bin/bash'
 	refuses "a program declared, given a shell to run" '^undeclared program foot /usr/bin/bash$' given
 	[ "$missed" = 0 ]
@@ -211,6 +225,7 @@ case "${1:?usage: audit.sh <root> | --compare <inventory> <layer>.. | --self-tes
 	inventory "$1" "$BASE_DIR" >"$BASE_DIR/inventory.next"
 	failures=$(
 		audit_root "$1"
+		[ ! -e "$1/usr/share/beet/package" ] || absent "$1" "$BASE_DIR/programs.txt"
 		compare "$BASE_DIR/inventory.next" "${layers[@]}"
 	)
 	refuse "$failures"

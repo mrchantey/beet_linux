@@ -6,6 +6,8 @@ ConditionPathExists=/usr/share/beet/package
 User=beet
 ExecStart=/usr/bin/beet --server=holder
 CacheDirectory=beet
+# the state is where the runtime looks for the holder's socket, so its unit's terminal.conf names the
+# same one
 Environment=HOME=/var/cache/beet XDG_CACHE_HOME=/var/cache XDG_STATE_HOME=/run/beet
 Restart=always
 # each program runs in a cgroup of its own beneath this unit's, which no login's systemd is here to make

@@ -63,7 +63,8 @@ expect "the image adds what its layers declare" 0 -- \
 
 # every fragment is refused where it is not declared
 for fragment in "${layers[@]}"; do
-	[[ $fragment == images/fragments/* ]] || continue
+	# one that adds nothing of its own to an image has nothing to refuse
+	[[ $fragment == images/fragments/* && -s $repo/$fragment/additions.txt ]] || continue
 	others=()
 	for layer in "${layers[@]}"; do [ "$layer" = "$fragment" ] || others+=("$layer"); done
 	expect "the ${fragment##*/} fragment's additions are refused undeclared" 1 'audit: undeclared ' -- \
@@ -99,9 +100,12 @@ if [ "$runtime" != none ]; then
 		--append "$(runtime_runs '/bin/sleep infinity')"
 fi
 
+# a root shell on the console, which `type` types at
+console=(--append "systemd.debug_shell=$BEET_CONSOLE")
+
 # printed by a shell alone, since the console echoes what is typed as it was
 expect "recovery opens a root shell on the board's console" 0 "BEET_READY $build" 'diag recovery active' 'step wait:recovered-0-42' -- \
-	"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
+	"$repo/images/vm.sh" "$board" "$image" "${console[@]}" \
 	--step 'type:echo recovered-$(id -u)-$((40 + 2))' --step 'wait:recovered-0-42'
 
 case "$BEET_BOOT" in
@@ -111,11 +115,17 @@ QemuDirect)
 		'BEET_FAILED .*beet-smoke-broken.service' 'beet-smoke-broken.service: Main process exited' -- \
 		"$repo/images/vm.sh" "$board" "$image" --append beet.smoke.break
 
-	# prints the runtime's line matching $1 once it is logged, the match written so that
-	# typing it is no match itself
+	# prints the line matching $1 of the runtime, or of the unit $2, once it is logged, the match
+	# written so that typing it is no match itself
 	logs() {
-		echo "until journalctl -b -u beet-runtime --no-pager -o cat | grep -m1 '$1'; do sleep 1; done"
+		echo "until journalctl -b -u ${2:-beet-runtime} --no-pager -o cat | grep -m1 '$1'; do sleep 1; done"
 	}
+	# until the runtime, started again, answers the image's build marker
+	runtime_answers=(--step 'type:/usr/libexec/beet/runtime-marker 120' --step "wait:^$build")
+
+	# a workspace's guest, once its page shows its own fill. Its runtime answers, and so the guest is ready,
+	# while the page is loading, and a key pressed before then is heard by nobody
+	guest=("$repo/images/vm.sh" "$board" "$image" --step shows:17171b)
 
 	# a kiosk's browser draws over what the guest shows by itself
 	if [[ " $BEET_LAYERS " == *" images/fragments/kiosk "* ]]; then
@@ -142,7 +152,7 @@ QemuDirect)
 		expect "the kiosk boots to its page, hears a key, shows no other, and is back after its browser is killed and its runtime stops" 0 \
 			"BEET_READY $build" 'step wait:.count.:1' 'step wait:refused-2' 'step wait:inside-42' 'step wait:restarts-1' \
 			'step wait:ended-5' -- \
-			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
+			"$repo/images/vm.sh" "$board" "$image" "${console[@]}" \
 			--step "shows:$before" --step screenshot:kiosk --step key:ret --step "shows:$after" \
 			--step "type:$count" --step 'wait:.count.:1' --step key:ret --step "shows:$before" \
 			--step "type:$isolated" --step 'wait:Seccomp:.2' --step 'wait:apart-42' \
@@ -165,29 +175,24 @@ QemuDirect)
 			"BEET_READY $build" "step shows:$before" 'step wait:loaded-data:http:' -- \
 			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE $(runtime_runs "$late")" \
 			--step "shows:$before" --step "type:$loaded" --step 'wait:loaded-data:http:'
-	# a workspace opens two programs of others, each filling its terminal with a color of its own
+	# a workspace opens two programs of others, each a terminal its counter fills with a color of its own
 	elif [[ " $BEET_LAYERS " == *" images/fragments/wayland "* ]]; then
-		# each one's fill, and its blocks: a key was typed, by turns, it was given another size, and it
-		# is kept to its sandbox. The two terminals mix the same 256 colors differently
+		# each one's fill, and its counter's blocks: a key was typed, by turns, it was given another size,
+		# and it is kept to its sandbox. The two terminals mix the same 256 colors differently
 		foot=005faf foot_typed=ffaf00 foot_sized=00d7ff foot_kept=5f00ff
 		weston=00552a weston_typed=d500aa weston_sized=55d500 weston_kept=aa0000
-		# the workspace's own fill. Its runtime answers, and so the guest is ready, before it is shown, and
-		# a key pressed before then is heard by nobody
-		workspace=17171b
-		guest=("$repo/images/vm.sh" "$board" "$image" --step "shows:$workspace")
 		open_foot=(--step key:alt-o --step key:ret --step "shows:$foot")
 		open_weston=(--step key:alt-o --step key:tab --step key:ret --step "shows:$weston")
-		shell=(--append "systemd.debug_shell=$BEET_CONSOLE")
 		scopes='/sys/fs/cgroup/system.slice/beet-runtime.service/beet-env-*.scope'
 		alive='echo restarted-$(systemctl show -P NRestarts beet-runtime)'
 
-		# a key heard twice, or by both, would hide the block it shows
+		# a key heard twice, or by both, would put out the block it shows
 		expect "two programs open side by side, a key reaches the focused one alone, and one is resized and moved" 0 \
 			"BEET_READY $build" "step beside:$weston,$foot" -- \
 			"${guest[@]}" \
-			"${open_foot[@]}" --step key:a --step "shows:$foot_typed" "${open_weston[@]}" --step "beside:$foot,$weston" \
-			--step key:a --step "shows:$weston_typed" --step "shows:$foot_typed" --step screenshot:wayland \
-			--step key:alt-left --step key:a --step "hides:$foot_typed" --step "shows:$weston_typed" \
+			"${open_foot[@]}" --step key:1 --step "shows:$foot_typed" "${open_weston[@]}" --step "beside:$foot,$weston" \
+			--step key:1 --step "shows:$weston_typed" --step "shows:$foot_typed" --step screenshot:wayland \
+			--step key:alt-left --step key:1 --step "hides:$foot_typed" --step "shows:$weston_typed" \
 			--step "hides:$foot_sized" --step key:shift-alt-right --step "shows:$foot_sized" --step "hides:$foot_typed" \
 			--step key:ctrl-alt-right --step "above:$weston,$foot" --step key:ctrl-alt-right --step "beside:$weston,$foot"
 
@@ -195,35 +200,35 @@ QemuDirect)
 		# ceiling its environment declares, the other going on
 		expect "each program is kept to its sandbox, and one past its memory is ended alone" 0 \
 			'step wait:.limits-67108864-1-67108864-1' "step hides:$weston" "step shows:$foot_typed" 'step wait:.restarted-0' -- \
-			"${guest[@]}" "${shell[@]}" \
+			"${guest[@]}" "${console[@]}" \
 			"${open_foot[@]}" --step key:t --step "shows:$foot_kept" \
 			"${open_weston[@]}" --step key:t --step "shows:$weston_kept" --step "shows:$foot_kept" \
 			--step "type:echo limits\$(for scope in $scopes; do printf -- '-%s' \$(cat \$scope/memory.max \$scope/memory.oom.group); done)" \
 			--step 'wait:^limits-67108864-1-67108864-1' \
 			--step key:m --step "hides:$weston" --step "type:$(logs 'memory ceilin[g]')" --step 'wait:memory ceiling' \
-			--step key:alt-left --step key:a --step "shows:$foot_typed" --step "type:$alive" --step 'wait:^restarted-0'
+			--step key:alt-left --step key:1 --step "shows:$foot_typed" --step "type:$alive" --step 'wait:^restarted-0'
 
 		# killed as a crash ends one, then opened again in its place
 		expect "a program that crashes leaves the other worked and is opened again" 0 'step wait:.restarted-0' -- \
-			"${guest[@]}" "${shell[@]}" \
+			"${guest[@]}" "${console[@]}" \
 			"${open_weston[@]}" "${open_foot[@]}" --step 'type:killall -9 foot' --step "hides:$foot" --step screenshot:crashed \
-			--step key:alt-left --step key:a --step "shows:$weston_typed" \
-			--step key:alt-right --step key:tab --step key:ret --step "shows:$foot" --step key:a --step "shows:$foot_typed" \
+			--step key:alt-left --step key:1 --step "shows:$weston_typed" \
+			--step key:alt-right --step key:tab --step key:ret --step "shows:$foot" --step key:1 --step "shows:$foot_typed" \
 			--step key:shift-alt-w --step "hides:$foot" --step "shows:$weston_typed" \
 			--step "type:$alive" --step 'wait:^restarted-0'
 
 		expect "a program that does not start leaves the workspace as it was" 0 'step wait:.restarted-0' -- \
-			"${guest[@]}" "${shell[@]}" \
+			"${guest[@]}" "${console[@]}" \
 			"${open_weston[@]}" --step 'type:mount --bind /bin/false /usr/bin/foot; echo broken-$((40 + 2))' --step 'wait:^broken-42' \
 			--step key:alt-o --step key:ret --step "type:$(logs 'exited before it opene[d]')" --step 'wait:exited before it opened' \
 			--step 'type:umount /usr/bin/foot; echo mended-$((40 + 2))' --step 'wait:^mended-42' \
-			--step screenshot:unopened --step "shows:$weston" "${open_foot[@]}" --step key:a --step "shows:$foot_typed" \
+			--step screenshot:unopened --step "shows:$weston" "${open_foot[@]}" --step key:1 --step "shows:$foot_typed" \
 			--step "type:$alive" --step 'wait:^restarted-0'
 
 		# asked on the machine's own loopback, which is nobody the entry opens a program to
 		expect "only what the entry declares is launched, and by the user at the screen alone" 0 \
 			'step wait:.*undeclared-404' 'step wait:.*declared-403' -- \
-			"${guest[@]}" "${shell[@]}" \
+			"${guest[@]}" "${console[@]}" \
 			--step "type:answered() { wget -SO- http://127.0.0.1:8337/\$1/launch 2>&1 | grep -oE '(HTTP/1.1|error:.*) [0-9]{3}' | grep -oE '[0-9]{3}' | head -1; }" \
 			--step 'type:echo undeclared-$(answered bash)' --step 'wait:^undeclared-404' \
 			--step 'type:echo declared-$(answered foot)' --step 'wait:^declared-403' --step "hides:$foot"
@@ -231,12 +236,12 @@ QemuDirect)
 		# each opens another window at a key of its own: `weston-terminal` running what its first was given,
 		# `foot` its account's shell, and the runtime's account has none. Given one, the same key starts it,
 		# which proves that the key was heard
-		counts='blocks() { grep -l terminal-blocks $(pidof bash | sed "s#[0-9]*#/proc/&/cmdline#g") | wc -l; }; shells() { local pid n=0; for pid in $(pidof bash sh); do ! grep -q "^Uid:.$(id -u beet)" /proc/$pid/status || grep -q terminal-blocks /proc/$pid/cmdline || n=$((n + 1)); done; echo $n; }'
+		counts='blocks() { grep -l beet/counter $(pidof bash | sed "s#[0-9]*#/proc/&/cmdline#g") | wc -l; }; shells() { local pid n=0; for pid in $(pidof bash sh); do ! grep -q "^Uid:.$(id -u beet)" /proc/$pid/status || grep -q beet/counter /proc/$pid/cmdline || n=$((n + 1)); done; echo $n; }'
 		started='started() { journalctl -b -u beet-runtime | grep -c "no primary selection"; }'
 		given='sed "/^beet:/s#/bin/false#/bin/bash#" /etc/passwd >/run/passwd; mount --bind /run/passwd /etc/passwd; echo given-$(grep -c "^beet:.*/bash" /etc/passwd)'
 		expect "a program's own key for another window opens no shell, the account having none" 0 \
 			'step wait:.weston-0' 'step wait:.foot-0' 'step wait:.opened-1' -- \
-			"${guest[@]}" "${shell[@]}" --step "type:$counts" --step "type:$started" \
+			"${guest[@]}" "${console[@]}" --step "type:$counts" --step "type:$started" \
 			"${open_weston[@]}" --step key:ctrl-shift-n \
 			--step 'type:until [ $(blocks) = 2 ]; do sleep 1; done; echo weston-$(shells)' --step 'wait:^weston-0' \
 			--step key:shift-alt-w --step "hides:$weston" \
@@ -246,84 +251,139 @@ QemuDirect)
 			"${open_foot[@]}" --step key:ctrl-shift-n \
 			--step 'type:until [ $(shells) = 1 ]; do sleep 1; done; echo opened-$(shells)' --step 'wait:^opened-1'
 	elif [[ " $BEET_LAYERS " == *" images/fragments/terminal "* ]]; then
-		# what the counter draws: a band for the last of its keys pressed, or for none, which is its
-		# own memory, so one started again shows none, and one once it is resized since
-		none=404040 one=2060c0 two=20a060 three=c06020 resized=a02060
+		# the counter's colors, each a program's that shows it: it is there, no key is held in mind or
+		# which one is, it was given another size since the last, and it is kept to its sandbox
+		fill=303030 waiting=808080 one=005fd7 two=00af5f three=d75f00 resized=af005f kept=5f00ff
 		# the tab of the pane its user is in
 		tab=003ea8
-		is_shell=
-		[[ " $BEET_LAYERS " != *" images/fragments/shell "* ]] || is_shell=1
+		opens_shell=
+		[[ " $BEET_LAYERS " != *" images/fragments/shell "* ]] || opens_shell=1
 		# the menu's controls in order: what each opener starts, the page of keys, then each closed pane
-		open_counter=(--step key:alt-o --step key:ret --step "shows:$none")
-		menu=(--step key:alt-o ${is_shell:+--step key:tab} --step key:tab)
-		runtime_answers=(--step 'type:/usr/libexec/beet/runtime-marker 120' --step "wait:^$build")
-		shell=(--append "systemd.debug_shell=$BEET_CONSOLE")
+		open_counter=(--step key:alt-o --step key:ret --step "shows:$waiting")
+		menu=(--step key:alt-o ${opens_shell:+--step key:tab} --step key:tab)
 		# the first counter's process, a moment's child of its own aside
 		counter='counter() { pidof counter | tr " " "\n" | sort -n | head -1; }'
+		# how often a unit was started again since the boot
+		restarts='restarts() { systemctl show -P NRestarts $1; }'
 
 		expect "a program in a terminal is typed into, left for a page and found again still running" 0 \
 			"BEET_READY $build" -- \
-			"$repo/images/vm.sh" "$board" "$image" "${open_counter[@]}" --step key:1 --step "shows:$one" --step screenshot:terminal \
-			--step key:alt-w --step "hides:$one" --step "hides:$tab" \
+			"${guest[@]}" "${open_counter[@]}" --step key:1 --step "shows:$one" --step screenshot:terminal \
+			--step key:alt-w --step "hides:$fill" --step "hides:$tab" \
 			"${menu[@]}" --step key:ret --step "shows:$tab" --step screenshot:keys --step "hides:$one" \
 			"${menu[@]}" --step key:tab --step key:ret --step "shows:$one"
 
 		# a key reaches the focused one alone, and what is resized is told so
 		expect "two programs in terminals side by side are typed into apart, and one is resized" 0 \
 			"BEET_READY $build" -- \
-			"$repo/images/vm.sh" "$board" "$image" "${open_counter[@]}" --step key:1 --step "shows:$one" --step "hides:$resized" \
+			"${guest[@]}" "${open_counter[@]}" --step key:1 --step "shows:$one" \
+			--step "hides:$waiting" --step "hides:$resized" \
 			"${open_counter[@]}" --step "shows:$resized" --step key:2 --step "beside:$one,$two" \
 			--step key:alt-left --step key:3 --step "beside:$three,$two" --step "hides:$resized" \
 			--step key:shift-alt-right --step "shows:$resized" --step screenshot:resized
 
 		expect "a program goes on through its runtime stopping and being killed" 0 'step wait:.held-1-same' -- \
-			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+			"${guest[@]}" "${console[@]}" \
 			"${open_counter[@]}" --step key:1 --step "shows:$one" --step "type:$counter" \
 			--step 'type:before=$(counter); echo began-$(wc -w <<<"$before")' --step 'wait:^began-1' \
-			--step 'type:systemctl restart beet-runtime' --step "hides:$one" "${runtime_answers[@]}" --step "shows:$one" \
-			--step 'type:systemctl kill -s KILL beet-runtime' --step "hides:$one" "${runtime_answers[@]}" --step "shows:$one" \
+			--step 'type:systemctl restart beet-runtime' --step "hides:$fill" "${runtime_answers[@]}" --step "shows:$one" \
+			--step 'type:systemctl kill -s KILL beet-runtime' --step "hides:$fill" "${runtime_answers[@]}" --step "shows:$one" \
 			--step key:alt-right --step "shows:$tab" --step key:2 --step "shows:$two" \
 			--step 'type:after=$(counter); echo held-$(wc -w <<<"$after")-$([ "$after" = "$before" ] && echo same)' --step 'wait:^held-1-same'
 
-		# read of the kernel rather than asked of the program: what it has of the machine, whose it is,
-		# its network, which is a loopback of its own, how the image is mounted and its memory's ceiling
-		sees='n=0; for path in dev/dri dev/input dev/fb0 dev/tty1 dev/vda run/seatd.sock run/beet data; do [ ! -e /proc/$(counter)/root/$path ] || { n=$((n + 1)); echo $path; }; done; echo sees-$n'
-		holds='at=/proc/$(counter); echo sandbox-$(ls -ld $at | awk "{ print \$3 }")-$(grep -c : $at/net/dev)-$(awk "\$5 == \"/usr\" { print substr(\$6, 1, 2) }" $at/mountinfo)-$(cat /sys/fs/cgroup/system.slice/beet-holder.service/beet-env-*.scope/memory.max)'
-		expect "a program in a terminal is an unprivileged account's, with no device, network or data" 0 \
-			'step wait:.sees-0' 'step wait:.sandbox' -- \
-			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" "${open_counter[@]}" --step "type:$counter" \
-			--step 'type:[ -e /proc/$(counter)/root/usr/libexec/beet/counter ] && echo found-$((40 + 2))' --step 'wait:^found-42' \
-			--step "type:$sees" --step 'wait:^sees-0' --step "type:$holds" --step 'wait:^sandbox-beet-1-ro-[0-9]+'
+		# the runtime runs only as nothing else would, 45 keys being more than the kernel holds for whoever
+		# reads them, and the first block's is among those it would forget
+		expect "what is typed while the runtime has no time to answer is kept" 0 "step shows:$one" -- \
+			"${guest[@]}" "${console[@]}" "${open_counter[@]}" \
+			--step 'type:main=$(systemctl show -P MainPID beet-runtime); procs=/sys/fs/cgroup/system.slice/beet-runtime.service/cgroup.procs' \
+			--step 'type:for turn in 1 2 3 4; do (echo $BASHPID >$procs; while :; do :; done) & done; chrt -i -p 0 $main; echo starved-$((40 + 2))' \
+			--step 'wait:^starved-42' --step keys:aaaa1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+			--step 'type:chrt -o -p 0 $main; kill $(jobs -p); echo fed-$((40 + 2))' --step 'wait:^fed-42' --step "shows:$one"
 
-		if [ -n "$is_shell" ]; then
-			# each key of a line typed at the guest's own keyboard, then return
-			keys() {
-				local line=$1 key i
-				for ((i = 0; i < ${#line}; i++)); do
-					key=${line:i:1}
-					case $key in ' ') key=spc ;; /) key=slash ;; esac
-					printf -- '--step\nkey:%s\n' "$key"
-				done
-				printf -- '--step\nkey:ret\n'
-			}
-			readarray -t run_counter < <(keys /usr/libexec/beet/counter)
-			readarray -t leave < <(keys exit)
-			# how many shells the runtime's account has
+		# the one thing that ends it: its holder is back by itself, the runtime none the wiser
+		expect "a program whose holder is killed is ended, and another is opened" 0 'step wait:.killed-1-0' -- \
+			"${guest[@]}" "${console[@]}" --step "type:$restarts" \
+			"${open_counter[@]}" --step key:1 --step "shows:$one" \
+			--step 'type:systemctl kill -s KILL beet-holder; until [ $(restarts beet-holder) = 1 ] && systemctl is-active -q beet-holder; do sleep 1; done' \
+			--step 'type:while pidof counter >/dev/null; do sleep 1; done; echo ended-$((40 + 2))' --step 'wait:^ended-42' \
+			--step screenshot:holder-killed "${open_counter[@]}" --step key:2 --step "shows:$two" \
+			--step 'type:echo killed-$(restarts beet-holder)-$(restarts beet-runtime)' --step 'wait:^killed-1-0'
+
+		# the ceiling its environment declares, read of the kernel as its own cgroup has it
+		ceiling='cat /sys/fs/cgroup$(cut -d: -f3 /proc/$(counter)/cgroup)/memory.max'
+		expect "a program past its memory is ended alone" 0 'step wait:.ceiling-67108864' 'step wait:.ended-0-0' -- \
+			"${guest[@]}" "${console[@]}" --step "type:$counter" --step "type:$restarts" \
+			"${open_counter[@]}" --step key:1 --step "shows:$one" \
+			--step "type:echo ceiling-\$($ceiling)" --step 'wait:^ceiling-67108864' \
+			"${open_counter[@]}" --step key:m --step "type:$(logs 'killed by the OOM kille[r]' beet-holder)" --step 'wait:killed by the OOM killer' \
+			--step screenshot:memory --step key:alt-left --step key:3 --step "shows:$three" \
+			--step 'type:echo ended-$(restarts beet-holder)-$(restarts beet-runtime)' --step 'wait:^ended-0-0'
+
+		# the program tries each way out itself, and the kernel says whose it is, its network, which is a
+		# loopback of its own, and how the image is mounted
+		holds='process=/proc/$(counter); echo sandbox-$(ls -ld $process | awk "{ print \$3 }")-$(grep -c : $process/net/dev)-$(awk "\$5 == \"/usr\" { print substr(\$6, 1, 2) }" $process/mountinfo)'
+		expect "a program in a terminal is an unprivileged account's, with no device, network or data" 0 'step wait:.sandbox' -- \
+			"${guest[@]}" "${console[@]}" "${open_counter[@]}" --step key:t --step "shows:$kept" \
+			--step "type:$counter" --step "type:$holds" --step 'wait:^sandbox-beet-1-ro'
+
+		if [ -n "$opens_shell" ]; then
+			run_counter=(--step keys:/usr/libexec/beet/counter --step key:ret --step "shows:$waiting")
+			# how many shells the runtime's account runs
 			shells='shells() { grep -l "^Uid:.$(id -u beet)" $(pidof bash | sed "s#[0-9]*#/proc/&/status#g") 2>/dev/null | wc -l; }'
 			expect "a shell in a terminal has its job stopped by Ctrl-C and is left" 0 'step wait:.left-0' -- \
-				"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
-				--step key:alt-o --step key:tab --step key:ret \
-				--step "type:$shells" --step 'type:until [ $(shells) -gt 0 ]; do sleep 1; done; sleep 5; echo opened-$((40 + 2))' --step 'wait:^opened-42' \
-				--step screenshot:shell "${run_counter[@]}" --step "shows:$none" --step key:1 --step "shows:$one" \
-				--step key:ctrl-c --step "hides:$one" "${run_counter[@]}" --step "shows:$none" --step key:2 --step "shows:$two" \
-				--step key:ctrl-c --step "hides:$two" "${leave[@]}" \
+				"${guest[@]}" "${console[@]}" --step "type:$shells" \
+				--step key:alt-o --step key:tab --step key:ret --step "shows:$tab" "${run_counter[@]}" --step screenshot:shell \
+				--step key:1 --step "shows:$one" --step key:ctrl-c --step "hides:$fill" \
+				"${run_counter[@]}" --step key:2 --step "shows:$two" --step key:ctrl-c --step "hides:$fill" \
+				--step 'type:echo open-$([ $(shells) -gt 0 ] && echo yes)' --step 'wait:^open-yes' --step keys:exit --step key:ret \
 				--step 'type:while [ $(shells) -gt 0 ]; do sleep 1; done; echo left-$(shells)' --step 'wait:^left-0'
+
+			# an editor's screen, printed as it was recorded into a terminal of beet's and into tmux, whose
+			# account of it is `edited`. The shell's own files are written from the console, through its root,
+			# where it alone may make them
+			recordings=$repo/../beet/crates/beet_ui/src/render/charcell/terminal_emulator/fixtures
+			mkdir -p "$repo/out/vm"
+			cp "$recordings/nano.screens.json" "$repo/out/vm/"
+			printed=$(python3 -I -c '
+import json, sys
+for line in list(open(sys.argv[1]))[1:]:
+    _, kind, data = json.loads(line)
+    if (kind, data) == ("m", "edited"):
+        break
+    sys.stdout.write(data)
+' "$recordings/nano.cast" | base64 -w900)
+			lay=(--step "type:$shells" --step key:alt-o --step key:tab --step key:ret --step "shows:$tab"
+				--step 'type:while [ $(shells) = 0 ]; do sleep 1; done; own=$(for shell in $(pidof bash); do grep -q "^Uid:.$(id -u beet)" /proc/$shell/status && echo /proc/$shell/root/tmp; done | tail -1)'
+				--step 'keys:touch /tmp/run /tmp/printed /tmp/lines' --step key:ret
+				--step 'type:until [ -e $own/lines ]; do sleep 1; done; run() { cat >$own/run; }; echo ready-$((40 + 2))' --step 'wait:^ready-42')
+			for part in $printed; do lay+=(--step "type:printf %s $part >>/run/printed"); done
+			expect "a recorded editor's screen is drawn as another terminal had it" 0 '1920 cells match' -- \
+				"${guest[@]}" "${console[@]}" "${lay[@]}" \
+				--step 'type:base64 -d /run/printed >$own/printed; run <<<"cat /tmp/printed; touch /tmp/shown; sleep 1000"; echo laid-$((40 + 2))' \
+				--step 'wait:^laid-42' --step 'keys:bash /tmp/run' --step key:ret \
+				--step 'type:until [ -e $own/shown ]; do sleep 1; done; sleep 2; echo shown-$((40 + 2))' --step 'wait:^shown-42' \
+				--step screenshot:recorded --step "cells:$repo/out/vm/nano.screens.json,edited,0,52,10,20"
+
+			# what a terminal costs, as lines a board's own console answers the same: idle at a prompt, then
+			# taking 60,000 lines as fast as it can. The bounds are a runtime that spins or keeps it all
+			cost='cost() { local unit; for unit in beet-runtime beet-holder; do (cd /sys/fs/cgroup/system.slice/$unit.service; echo "diag $1 $unit cpu_ms $(($(awk "/^usage_usec/ { print \$2 }" cpu.stat) / 1000)) memory_kb $(($(cat memory.current) / 1024)) peak_kb $(($(cat memory.peak) / 1024))"); done; }'
+			spent='spent() { awk "/^usage_usec/ { print int(\$2 / 1000) }" /sys/fs/cgroup/system.slice/beet-runtime.service/cpu.stat; }'
+			expect "a terminal costs nothing while idle, and long output little" 0 'step wait:.costs-idle-kept' -- \
+				"${guest[@]}" "${console[@]}" "${lay[@]}" --step "type:$cost" --step "type:$spent" \
+				--step 'type:awk "BEGIN { while (i++ < 60000) print i, \"the quick brown beet jumps over the lazy borscht, bowl after bowl\" }" >$own/lines' \
+				--step 'type:run <<<"began=\$EPOCHREALTIME; cat /tmp/lines; ended=\$EPOCHREALTIME; echo \$((\${ended/./} - \${began/./})) >/tmp/took"; sleep 5; echo laid-$((40 + 2))' \
+				--step 'wait:^laid-42' --step 'type:cost idle; before=$(spent); sleep 30; idle=$(($(spent) - before)); cost idled; echo rested-$((40 + 2))' \
+				--step 'wait:^rested-42' --step 'keys:bash /tmp/run' --step key:ret \
+				--step 'type:until [ -s $own/took ]; do sleep 1; done; cost printed; echo "diag printed $(wc -c <$own/lines) bytes in_us $(cat $own/took)"' \
+				--step 'type:peak=$(($(cat /sys/fs/cgroup/system.slice/beet-runtime.service/memory.peak) >> 20)); echo costs-$([ $idle -lt 3000 ] && echo idle)-$([ $peak -lt 192 ] && echo kept)' \
+				--step 'wait:^costs-idle-kept' --step screenshot:printed
+			grep -h '^ *[0-9.]*s diag ' "$tmp/out"
 		fi
 	elif [[ " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
 		# the page's own colors: what a key opens, what the pointer opens and what it points at
 		by_key=2060c0 by_pointer=c06020 pointed=20a060
-		open_by_key=(--step key:tab --step key:ret --step "shows:$by_key")
-		runtime_answers=(--step 'type:/usr/libexec/beet/runtime-marker 120' --step "wait:^$build")
+		# a key pressed before there is a page to point at is nobody's
+		open_by_key=(--step "shows:$pointed" --step key:tab --step key:ret --step "shows:$by_key")
 
 		expect "a page on the guest's screen is worked by its keyboard and pointer" 0 \
 			"BEET_READY $build" "step shows:$by_key" "step shows:$by_pointer" -- \
@@ -337,7 +397,7 @@ QemuDirect)
 
 		# a lost seat is asked for again by the same process, a refused one until it is given
 		expect "a lost seat is reported and taken again once it is given" 0 'step wait:.*the seat was lost' -- \
-			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" "${open_by_key[@]}" \
+			"$repo/images/vm.sh" "$board" "$image" "${console[@]}" "${open_by_key[@]}" \
 			--step 'type:systemctl stop seatd' --step "hides:$by_key" \
 			--step "type:$(logs 'the seat was los[t]')" --step 'wait:the seat was lost' \
 			--step "type:$(logs 'the seat .* was refuse[d]')" --step 'wait:the seat `seat0` was refused' \
@@ -345,7 +405,7 @@ QemuDirect)
 
 		# what a process held is given back by the kernel and seatd however it ends
 		expect "a runtime started again takes the seat after it is stopped and after it is killed" 0 -- \
-			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" "${open_by_key[@]}" \
+			"$repo/images/vm.sh" "$board" "$image" "${console[@]}" "${open_by_key[@]}" \
 			--step 'type:systemctl restart beet-runtime' --step "hides:$by_key" "${runtime_answers[@]}" "${open_by_key[@]}" \
 			--step 'type:systemctl kill -s KILL beet-runtime' --step "hides:$by_key" "${runtime_answers[@]}" "${open_by_key[@]}"
 

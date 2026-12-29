@@ -97,7 +97,7 @@ The `screen` fragment takes a seat's display, keyboard and pointer, whatever dri
 
 ## Programs with windows of their own
 
-The `wayland` fragment holds two programs Beet did not build, `foot` and `weston-terminal`, over a board's screen fragment: `<Image name="wayland" fragments=["screen", "wayland"] package="images/packages/wayland"/>`. The runtime is their Wayland server (`src/wayland`), so no other is in the image: `package/weston` leaves out the compositor its terminal comes with. Each draws by shared memory, on the CPU.
+The `wayland` fragment holds two programs Beet did not build, `foot` and `weston-terminal`, over a board's screen fragment: `<Image name="wayland" fragments=["screen", "counter", "wayland"] package="images/packages/wayland"/>`. The runtime is their Wayland server (`src/wayland`), so no other is in the image: `package/weston` leaves out the compositor its terminal comes with. Each draws by shared memory, on the CPU.
 
 The package is a workspace, and what it opens is what it mounts: one `<WaylandLauncher/>` a program, naming its command and the page showing its window. A launch names no command, so any other program is refused, and so is a caller other than whoever is at the screen, the runtime's own `http` among them.
 
@@ -115,7 +115,7 @@ The image then has a build marker of its own, `/etc/beet-build`, which its runti
 
 ## The audit
 
-`audit.sh` runs over the finished root as each filesystem is made, so an image that fails is never written. It refuses a login of any kind, anything turning forwarding on, a missing build marker, a declared package or its runtime absent, and a runtime needing a library the image lacks.
+`audit.sh` runs over the finished root as each filesystem is made, so an image that fails is never written. It refuses a login of any kind, anything turning forwarding on, a missing build marker, a declared package or its runtime absent, a runtime needing a library the image lacks, and a program the package opens that no layer adds.
 
 It then takes the image's inventory: each package, kernel driver, enabled unit, account, setuid file, library the runtime links past the C library, and program its package lets a person open, with what it is given. Every line must be in the `additions.txt` of one of the image's layers and every line of those in the image, but for a library a fragment offers and the package's runtime does not link. A layer that adds something says so in the same change, and a build it did not declare fails with the lines missing, ie `undeclared driver virtio_gpu`. What a layer's `overlay/` and `linux.config` hold is declared there, so the inventory lists neither its files nor a kernel option that is no driver.
 
@@ -123,10 +123,13 @@ A board with rules of its own adds an audit beside its image, ie `boards/rpi3/au
 
 ## Terminals
 
-An image with the `terminal` fragment opens a program in a terminal of its workspace, as a `<Shell>` its package declares:
+An image with the `terminal` fragment opens a program in a terminal of its workspace, as a PTY session its package's `<Shell>` starts, whatever program that names:
 
-- **No shell a person can open.** `bash` is in every image, since its units are scripts, but nothing lets a person at the screen run it: no login, and no launcher naming it. Each program a `<Shell>` or a `<WaylandLauncher>` runs is a line of the inventory, ie `program /usr/libexec/beet/counter`, read of the package's documents by beet itself, so an image offering another is refused until a layer declares it. The `shell` fragment does, for development alone.
-- **The holder** is a unit of its own, `beet-holder.service`, keeping each program while the runtime showing it is left or started again. Both keep their state under `/run/beet`, where its socket is, and a shell declared `held="service"` waits for it and never starts another, which would end with the runtime.
+- **No shell a person can open.** `bash` is in every image, since its units are scripts, but nothing lets a person at the screen run it: no login, and no launcher naming it. Each program a `<Shell>` or a `<WaylandLauncher>` runs is a line of the inventory, ie `program /usr/libexec/beet/counter`, read of the package's documents by beet itself, so an image offering another is refused until a layer declares it.
+- **The development image** is `shell`, the one with the `shell` fragment, which declares `bash`. Its package is the `terminal` image's with that program slotted in, so what is proved of the one holds of the other. No image a person is given is built from it.
+- **The holder** is a unit of its own, `beet-holder.service`, keeping each program while the runtime showing it is left or started again. Both keep their state under `/run/beet`, where its socket is, and a session declared `held="service"` waits for it and never starts another, which would end with the runtime.
+- **The program** the image opens is `counter`, the `counter` fragment's, which counts the keys it is given and shows what it has seen in blocks of color, for a test to read off the screen. The `wayland` image runs the same one in both its terminals. A key held in mind is the process's own memory, so a test finding it has found that process.
+- **What a terminal costs** is printed as the `shell` image is tested, as the runtime's and the holder's processor time and memory at a prompt, thirty seconds later, and once sixty thousand lines are printed. The same case holds them to a bound far above what they are.
 - **Each program's sandbox** is made in the holder's own cgroup, which its unit is delegated, so it needs no user's systemd either. It sees the image read only, no device and no data, and has no network but a loopback of its own, in the memory its environment declares.
 - **A user's panes** are kept in `/data/beet`, so the next launch shows them where they were. Nothing is focused as it opens, and `Alt` with an arrow goes to a pane. The page `Keys` lists what each key does.
 
@@ -134,6 +137,6 @@ An image with the `terminal` fragment opens a program in a terminal of its works
 
 A boot exits 0 on `BEET_READY` and a clean power off, and each way it fails has a code of its own, listed in `vm.py`.
 
-A guest has the devices its image's fragments ask for and no network. `--step`, one per action, drives it over QEMU's control channel once it is ready: a screenshot, a wait for a color to be shown or gone, a line typed on its console, keys pressed, the pointer moved or clicked, or a wait for a line of its console. `vm.py` lists them.
+A guest has the devices its image's fragments ask for and no network. `--step`, one per action, drives it over QEMU's control channel once it is ready: a screenshot, a wait for a color to be shown or gone, a line typed on its console, keys pressed or a line of them typed, the pointer moved or clicked, or a wait for a line of its console. `vm.py` lists them.
 
 A board boots on the QEMU machine nearest it, `virt` its own and `rpi3` the emulated `raspi3b`, whose Ethernet and display QEMU does not emulate. Its keyboard and pointer are on its USB port, and what it shows is the board's alone to tell. Each boot writes its full serial log to `out/vm/`. A root disk boots from a throwaway qcow2 overlay and `/data` from a blank disk, so the built images are never written.

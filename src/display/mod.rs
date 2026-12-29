@@ -25,6 +25,10 @@
 //! feature the gpu's (`GpuScreenPlugin`), which must let go of a screen before
 //! its seat does and is given it anew on return.
 //!
+//! The keyboard and pointer are read on a thread of their own as they are
+//! worked, so an update as long as a slow frame takes loses none of what the
+//! kernel could not have held, and answers it all in turn.
+//!
 //! Every file a seat gives is held behind [`SeatDevice`] and [`ScreenDevice`],
 //! which the tests stand in for.
 #[cfg(all(feature = "display", target_os = "linux"))]
@@ -40,6 +44,8 @@ mod keymap;
 mod kms_screen;
 #[cfg(all(feature = "display", target_os = "linux"))]
 mod linux_seat;
+#[cfg(all(feature = "display", target_os = "linux"))]
+mod read_ahead;
 #[cfg(all(feature = "display", target_os = "linux"))]
 mod screen;
 mod screen_driver;

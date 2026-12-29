@@ -30,16 +30,16 @@ class Login:
     def shown(self, name: str, *lists: str, hides: tuple = ()):
         """the login screen is there, which lists each of `lists` once asked for its desktops"""
         self.proof.expect(name, "within 60 at_login_screen && sleep 4 && login_screen", shows=("Username",))
-        self.desk.key("f3")
+        self.desk.press("f3")
         self.proof.expect("..and lists the desktops there are", "sleep 2; login_screen", shows=lists, hides=hides)
 
     def choose(self, downs: int):
         """the desktop so many below the first of the list open"""
         # from the top, wherever the last choice left it
         for key in ["up"] * 4 + ["down"] * downs:
-            self.desk.key(key)
+            self.desk.press(key)
             time.sleep(0.1)
-        self.desk.key("ret")
+        self.desk.press("ret")
         time.sleep(1)
 
     def enter(self, name: str, password: str):
@@ -57,7 +57,7 @@ def prove(proof: Proof, desk: Desk):
     def menu(nth: int, *presses: str):
         """opens what is so many past the first of the workspace's menu, `Terminal`, `Applications`,
         `Keys` and `Log out`, then presses what is there"""
-        desk.chord("alt", "o")
+        desk.press("alt", "o")
         time.sleep(1)
         desk.type("\t" * nth + "\n")
         time.sleep(3)
@@ -112,7 +112,7 @@ def prove(proof: Proof, desk: Desk):
                  "within 240 opened_by ann firefox && within 240 is_light && picture browser && sleep 30 "
                  "&& tr '\\0' ' ' </proc/$(pgrep -u ann -o -x firefox)/cmdline; systemctl --user --no-pager --plain list-units 'beet-env-*'",
                  shows=(r"/usr/lib/firefox/firefox", r"beet-env-applications\S+\.scope +loaded +active"))
-    desk.chord("ctrl", "l")
+    desk.press("ctrl", "l")
     time.sleep(3)
     desk.type("localhost:8000\n")
     page = proof.picture("..it shows a local page", "page", "green", hides=("blue", "orange", "choice"), before="sleep 30")
@@ -131,22 +131,22 @@ def prove(proof: Proof, desk: Desk):
     popup = proof.picture("..and opens a menu over itself", "popup", "blue", "choice", before="sleep 8")
     whole, left = (re.search(r"blue at .*", picture) for picture in (clicked, popup))
     proof.report("..which covers some of it", bool(whole and left) and whole[0] != left[0], popup, time.monotonic())
-    desk.key("down")
-    desk.key("ret")
+    desk.press("down")
+    desk.press("ret")
     proof.picture("..which gives what is chosen there", "chosen", "orange", hides=("blue", "green", "choice"), before="sleep 5")
 
     # 4. a terminal, and back
     menu(0)
     desk.type("kept=yes\ntouch /tmp/typed-$kept\n")
     proof.expect("a terminal beside it takes what is typed", "within 30 test -e /tmp/typed-yes && stat -c %U /tmp/typed-yes", shows=("ann",))
-    desk.chord("alt", "left")
+    desk.press("alt", "left")
     time.sleep(2)
     desk.type("d")
     proof.picture("..and back at the browser it takes keys again", "back", "green", hides=("orange",), before="sleep 5")
 
     # 5. the machine's other person, logged in beside them
     proof.guest.run("sudo sh -c 'ls /run/user/1000/beet/*/wayland-0 /home/ann/.local/state/beet/holder.sock' >/tmp/sockets; wc -l /tmp/sockets; sudo systemctl start getty@tty3")
-    desk.chord("ctrl", "alt", "f3")
+    desk.press("ctrl", "alt", "f3")
     proof.expect("Ctrl+Alt+F3 leaves for another terminal, the desktop left running", "mark=$(date +%s); sleep 4; cat /sys/class/tty/tty0/active; desktop_of ann", shows=("tty3",))
     for line in ("bob", "turnips"):
         desk.type(f"{line}\n")
@@ -160,14 +160,14 @@ def prove(proof: Proof, desk: Desk):
     proof.picture("..with nothing of the first's on it", "other-person", "beet", hides=("green", "blue", "orange"), before="sleep 15")
     menu(3, first)
     proof.expect("..which they log out of", "within 60 without desktop_of bob && desktop_of ann")
-    desk.chord("ctrl", "alt", "f1")
+    desk.press("ctrl", "alt", "f1")
     proof.picture("..the first's as it was left", "returned", "green", before="sleep 6")
 
     # 6. the runtime killed mid session
     proof.expect("a desktop killed starts again by itself", "mark=$(date +%s); lost=$(desktop_of ann); kill -KILL $lost; "
                  "within 60 another_desktop ann $lost && within 60 shown_since $mark")
     time.sleep(5)
-    desk.chord("alt", "right")
+    desk.press("alt", "right")
     time.sleep(3)
     desk.type("touch /tmp/still-$kept\n")
     proof.expect("..its terminal as it was", "sleep 3; picture restarted; within 30 test -e /tmp/still-yes")

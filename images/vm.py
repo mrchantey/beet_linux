@@ -18,9 +18,14 @@ shows:<rrggbb>        until the guest's screen shows that color anywhere, printi
 hides:<rrggbb>        until it shows that color nowhere, printing the same
 beside:<rrggbb>,<rrggbb>  until each shows and the first lies wholly left of the second
 above:<rrggbb>,<rrggbb>   the same, the first wholly above the second
+cells:<file>,<screen>,<x>,<y>,<width>,<height>  that a terminal shows a screen of a file
+                      `tmux capture-pane -e` recorded, its first cell at <x>,<y> and each of
+                      that size: a character in a style is one picture wherever it is, and no
+                      two are the same
 type:<text>           a line typed on the console, which a recovery shell reads
 key:<qcode>[-<qcode>..]  press keys together and release them, ie `a` or
                       `ctrl-alt-f2`
+keys:<text>           a line typed on the guest's own keyboard, a key a character
 move:<x>,<y>          the pointer, each from 0 to 32767 across the screen
 point:<rrggbb>        the pointer, at the middle of that color on the screen
 click:<button>        press and release a pointer's button, ie `left`
@@ -48,9 +53,13 @@ from pathlib import Path
 SHUTDOWN_GRACE = 60
 # seconds one step may take, a guest without KVM being slow
 STEP_TIMEOUT = 60
-# seconds between one key and the next, as a person's are apart: the kernel holds 64 events of a
-# keyboard for whoever reads it, 16 keys, and forgets them all where more come first
+# seconds between one key and the next, as a person's are apart: QEMU's keyboard holds 64 events the
+# guest's kernel has yet to take, 16 keys, and forgets them all where more come first
 KEY_GAP = 0.05
+# the keys of a US keyboard that are not named by the character they type, alone and with shift
+KEYS = {" ": "spc", ".": "dot", ",": "comma", "/": "slash", "-": "minus", "=": "equal", ";": "semicolon",
+        "'": "apostrophe", "\n": "ret", "\t": "tab"}
+SHIFTED_KEYS = {":": ";", "_": "-", "+": "=", "?": "/", '"': "'", ">": ".", "<": ",", "$": "4", "&": "7", "*": "8"}
 # serial lines worth showing in a bounded report
 REPORT_PREFIXES = ("diag ", "BEET_", "Kernel panic", "reboot: ")
 
@@ -124,6 +133,24 @@ class Control:
     def send(self, *events: dict) -> None:
         self.run("input-send-event", events=list(events))
 
+    def key(self, key: str, down: bool) -> None:
+        self.send({"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}})
+
+    def press(self, *keys: str) -> None:
+        """press keys together, in order, and release them"""
+        for key in keys:
+            self.key(key, True)
+        for key in reversed(keys):
+            self.key(key, False)
+        time.sleep(KEY_GAP)
+
+    def type(self, text: str) -> None:
+        """type each character of a text"""
+        for character in text:
+            unshifted = SHIFTED_KEYS.get(character, character.lower())
+            shift = () if unshifted == character else ("shift",)
+            self.press(*shift, KEYS.get(unshifted, unshifted))
+
 
 class Picture:
     """the PPM QEMU writes of a guest's screen"""
@@ -149,6 +176,11 @@ class Picture:
         ends, starts = ([place[axis] for place in self.places(color)] for color in (first, second))
         return bool(ends and starts) and max(ends) < min(starts)
 
+    def cell(self, left: int, top: int, width: int, height: int) -> bytes:
+        """the pixels of a part of the screen"""
+        rows = ((top + row) * self.width + left for row in range(height))
+        return b"".join(self.pixels[start * 3:(start + width) * 3] for start in rows)
+
     def places(self, color: str):
         """where each pixel of `rrggbb` is, row by row"""
         wanted, found = bytes.fromhex(color), -1
@@ -156,6 +188,24 @@ class Picture:
             if found % 3 == 0:
                 row, column = divmod(found // 3, self.width)
                 yield column, row
+
+
+def recorded_cells(screen: dict):
+    """the row, the column and what is drawn of each cell of a recorded screen, as wide as its longest row"""
+    parts = [re.split(r"(\x1b\[[0-9;]*m)", line) for line in screen["rows"]]
+    lengths = [sum(len(part) for part in line if not part.startswith("\x1b")) for line in parts]
+    for row, (line, length) in enumerate(zip(parts, lengths)):
+        style, column = (), 0
+        for part in [*line, "\x1b[0m", " " * (max(lengths) - length)]:
+            if part.startswith("\x1b"):
+                codes = part[2:-1]
+                style = () if codes in ("", "0") else (*style, codes)
+                continue
+            for character in part:
+                # the cursor is drawn over whatever is there
+                is_cursor = [column, row] == screen["cursor"]
+                yield row, column, "cursor" if is_cursor else (character, style)
+                column += 1
 
 
 class Guest:
@@ -240,6 +290,22 @@ class Guest:
             time.sleep(0.05)
         print(f"{self.elapsed():6.1f}s seen after {time.monotonic() - since:.2f}s", flush=True)
 
+    def compare_cells(self, control: Control, file: str, name: str, x: str, y: str, width: str, height: str) -> None:
+        """hold a terminal on the guest's screen to a recorded one"""
+        [screen] = (screen for screen in json.loads(Path(file).read_text()) if screen["name"] == name)
+        picture, x, y, width, height = self.picture(control), *map(int, (x, y, width, height))
+        drawn, pictured, count = {}, {}, 0
+        for row, column, cell in recorded_cells(screen):
+            pixels = picture.cell(x + column * width, y + row * height, width, height)
+            # two styles may leave a space the same
+            is_blank = cell[0] == " "
+            same = drawn.setdefault(cell, pixels) == pixels and (is_blank or pictured.setdefault(pixels, cell) == cell)
+            if not same:
+                self.screenshot(control, "failed")
+                raise StepFailed(f"the cell at row {row}, column {column} is not {cell}")
+            count += 1
+        print(f"{self.elapsed():6.1f}s {count} cells match, {len(drawn)} characters by their style", flush=True)
+
     def move(self, control: Control, x: int, y: int) -> None:
         """put the pointer at a part of the screen"""
         control.send(*(
@@ -267,11 +333,12 @@ class Guest:
                 self.until(control, lambda picture: picture.are_in_order(0, *value.split(",")), f"{value} side by side")
             elif verb == "above":
                 self.until(control, lambda picture: picture.are_in_order(1, *value.split(",")), f"{value} one above the other")
+            elif verb == "cells":
+                self.compare_cells(control, *value.split(","))
             elif verb == "key":
-                keys = [{"type": "qcode", "data": key} for key in value.split("-")]
-                control.send(*({"type": "key", "data": {"down": True, "key": key}} for key in keys))
-                control.send(*({"type": "key", "data": {"down": False, "key": key}} for key in reversed(keys)))
-                time.sleep(KEY_GAP)
+                control.press(*value.split("-"))
+            elif verb == "keys":
+                control.type(value)
             elif verb == "click":
                 for down in (True, False):
                     control.send({"type": "btn", "data": {"down": down, "button": value}})

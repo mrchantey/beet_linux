@@ -1,0 +1,30 @@
+<!--
+A workspace of programs in terminals on the machine's own screen, opening the
+image's counter and whatever else is slotted, whose entry this is, the
+collection of the user's panes declared beside it:
+
+    <Instance document="terminal/Terminals.bsx">
+    	<Environment ..><Route path="monitor"><Shell command="/usr/bin/top" page="/terminal" .. /></Route></Environment>
+    </Instance>
+
+A program runs in a sandbox of its own, seeing the image read only, no device
+and no network, and the holder's unit keeps it while the runtime showing it is
+left or started again. What a `<Shell>` opens is held by `images/audit.sh` to
+what the image's fragments declare.
+-->
+<CallOnReady {(HttpServer, ScreenServer{default_boot:true}, SweepDescendants)}>
+	<!-- the user's panes, which the partition of the image's data keeps -->
+	<FsStore path="/data/beet" {(JsonTableStore{path:"records"}, UserTableStore)}/>
+	<Router {(RequestLogger, Layout(Document("workspace/Shell.bsx")))}>
+		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
+		<Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
+		<Environment name="counter" home="/tmp" memory_mib=64 envs={PATH:"/usr/bin", LANG:"C.UTF-8"} {HakoniwaEngine}>
+			<Route path="counter">
+				<Shell command="/usr/libexec/beet/counter" cwd="/tmp" held="service" page="/terminal" label="Counter"/>
+			</Route>
+		</Environment>
+		<slot/>
+		<Route path="terminal/:key" {ScenePage{document:"desktop-pages/Terminal.bsx"}}/>
+		<Route path="keys" {(ScenePage{document:"workspace/keys.bsx"}, PageRoute, RouteMeta{sidebar_label:"Keys", order:90})}/>
+	</Router>
+</CallOnReady>

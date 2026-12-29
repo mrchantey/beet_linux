@@ -1,4 +1,5 @@
 use super::kms_screen::*;
+use super::read_ahead::*;
 use crate::prelude::*;
 use beet::exports::bevy::input::mouse::MouseScrollUnit;
 use beet::exports::bevy::math::Vec2;
@@ -13,7 +14,6 @@ use input::event::keyboard::KeyboardEventTrait;
 use input::event::pointer::Axis;
 use input::event::pointer::ButtonState;
 use input::event::pointer::PointerScrollEvent;
-use std::cell::RefCell;
 use std::os::fd::AsFd;
 use std::os::fd::AsRawFd;
 use std::os::fd::BorrowedFd;
@@ -21,13 +21,17 @@ use std::os::fd::FromRawFd;
 use std::os::fd::OwnedFd;
 use std::os::fd::RawFd;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
+use std::sync::PoisonError;
 
 /// A seat of this machine: libseat asks seatd or logind for it, libinput reads
 /// its keyboards and pointers, and udev tells of its screens.
 pub(super) struct LinuxSeat {
 	// dropped in this order, libseat last, whose files the others hold
-	input: Libinput,
+	/// What is typed and pointed at, taken in however long an update takes.
+	input: ReadAhead<SeatDevices, SeatEvent>,
 	screens: udev::MonitorSocket,
 	seat: SeatHandle,
 	/// The seat's name, as udev assigns devices to it.
@@ -47,61 +51,45 @@ fn activate_terminal(terminal: i32) -> std::io::Result<()> {
 	}
 }
 
-/// The libseat seat, shared by everything opening a device through it.
+/// The libseat seat, shared by everything opening a device through it. Held
+/// for one call at a time, and never as [`SeatDevices`] are asked for, which
+/// hold it in turn.
 #[derive(Clone)]
 pub(super) struct SeatHandle {
-	seat: Rc<RefCell<libseat::Seat>>,
+	seat: Arc<Mutex<HeldSeat>>,
 	/// What libseat has called back with, not yet answered.
-	events: Rc<RefCell<Vec<libseat::SeatEvent>>>,
+	events: Arc<Mutex<Vec<libseat::SeatEvent>>>,
 }
 
-impl LinuxSeat {
-	/// Asks for `seat`.
-	///
-	/// ## Errors
-	/// Errors where neither seatd nor logind gives it, or it is another than
-	/// the one named.
-	pub fn open(seat: &Seat) -> Result<Self> {
-		let handle = SeatHandle::open(seat)?;
-		let input = Libinput::new_with_udev(SeatFiles {
-			seat: handle.clone(),
-			devices: default(),
-		});
-		let screens = udev::MonitorBuilder::new()?
-			.match_subsystem("drm")?
-			.listen()?;
-		Self {
-			input,
-			screens,
-			seat: handle,
-			name: seat.name.clone(),
-			has_input: false,
-		}
-		.xok()
-	}
+struct HeldSeat(libseat::Seat);
 
-	/// The input devices are this process's to read.
-	fn take_input(&mut self) -> Result {
-		let is_taken = match self.has_input {
-			true => self.input.resume(),
-			false => self.input.udev_assign_seat(&self.name),
-		};
-		self.has_input = true;
-		is_taken.map_err(|()| {
-			bevyhow!("libinput refused the devices of the seat `{}`", self.name)
-		})
-	}
+// safety: libseat keeps nothing of the thread that calls it, and the mutex
+// around the only one has them call it by turns
+unsafe impl Send for HeldSeat {}
 
+/// The keyboards and pointers of a seat, as libinput reads them.
+struct SeatDevices(Libinput);
+
+// safety: as libseat's. The files libinput opens and closes, whichever thread
+// has it do so, are the seat's by a handle that any may use
+unsafe impl Send for SeatDevices {}
+
+impl AsFd for SeatDevices {
+	fn as_fd(&self) -> BorrowedFd<'_> { self.0.as_fd() }
+}
+
+impl SeatDevices {
 	/// What the keyboards and pointers have said.
-	fn input_events(&mut self) -> Result<Vec<SeatEvent>> {
-		self.input.dispatch()?;
-		(&mut self.input)
-			.filter_map(Self::input_event)
+	fn read(&mut self) -> std::io::Result<Vec<SeatEvent>> {
+		self.0.dispatch()?;
+		(&mut self.0)
+			.filter_map(Self::event)
 			.collect::<Vec<_>>()
 			.xok()
 	}
 
-	fn input_event(event: Event) -> Option<SeatEvent> {
+	/// `None` for what no surface is told of, ie a device plugged in.
+	fn event(event: Event) -> Option<SeatEvent> {
 		match event {
 			Event::Keyboard(KeyboardEvent::Key(key)) => SeatEvent::Key {
 				code: key.key(),
@@ -156,6 +144,46 @@ impl LinuxSeat {
 		let delta = Vec2::new(value(Axis::Horizontal), -value(Axis::Vertical));
 		(delta != Vec2::ZERO).then_some(SeatEvent::Wheel(unit, delta))
 	}
+}
+
+impl LinuxSeat {
+	/// Asks for `seat`.
+	///
+	/// ## Errors
+	/// Errors where neither seatd nor logind gives it, or it is another than
+	/// the one named.
+	pub fn open(seat: &Seat) -> Result<Self> {
+		let handle = SeatHandle::open(seat)?;
+		let input = Libinput::new_with_udev(SeatFiles {
+			seat: handle.clone(),
+			devices: default(),
+		})
+		.xmap(SeatDevices)
+		.xmap(|devices| ReadAhead::new(devices, SeatDevices::read))?;
+		let screens = udev::MonitorBuilder::new()?
+			.match_subsystem("drm")?
+			.listen()?;
+		Self {
+			input,
+			screens,
+			seat: handle,
+			name: seat.name.clone(),
+			has_input: false,
+		}
+		.xok()
+	}
+
+	/// The input devices are this process's to read.
+	fn take_input(&mut self) -> Result {
+		let is_taken = self.input.change(|devices| match self.has_input {
+			true => devices.0.resume(),
+			false => devices.0.udev_assign_seat(&self.name),
+		});
+		self.has_input = true;
+		is_taken.map_err(|()| {
+			bevyhow!("libinput refused the devices of the seat `{}`", self.name)
+		})
+	}
 
 	/// The path of each screen device of this seat.
 	fn screen_paths(&self) -> Result<Vec<std::path::PathBuf>> {
@@ -188,13 +216,13 @@ impl SeatDevice for LinuxSeat {
 					events.push(SeatEvent::Held);
 				}
 				libseat::SeatEvent::Disable => {
-					events.extend(self.input_events()?);
-					self.input.suspend();
+					self.input.change(|devices| devices.0.suspend());
+					events.extend(self.input.said()?);
 					events.push(SeatEvent::Away);
 				}
 			}
 		}
-		events.extend(self.input_events()?);
+		events.extend(self.input.said()?);
 		if self.screens.iter().count() > 0 {
 			events.push(SeatEvent::ScreensChanged);
 		}
@@ -202,12 +230,12 @@ impl SeatDevice for LinuxSeat {
 	}
 
 	fn release(&mut self) -> Result {
-		self.seat.seat.borrow_mut().disable()?;
+		self.seat.hold().0.disable()?;
 		OK
 	}
 
 	fn switch_to(&mut self, terminal: i32) -> Result {
-		let asked = self.seat.seat.borrow_mut().switch_session(terminal);
+		let asked = self.seat.hold().0.switch_session(terminal);
 		let Err(refusal) = asked else {
 			return OK;
 		};
@@ -259,7 +287,7 @@ impl SeatDevice for LinuxSeat {
 	fn watched(&self) -> Result<Vec<OwnedFd>> {
 		vec![
 			self.seat.watched()?,
-			self.input.as_fd().try_clone_to_owned()?,
+			self.input.watched()?,
 			self.screens.as_fd().try_clone_to_owned()?,
 		]
 		.xok()
@@ -268,10 +296,13 @@ impl SeatDevice for LinuxSeat {
 
 impl SeatHandle {
 	fn open(seat: &Seat) -> Result<Self> {
-		let events = Rc::new(RefCell::new(Vec::new()));
+		let events = Arc::new(Mutex::new(Vec::new()));
 		let received = events.clone();
 		let mut opened = libseat::Seat::open(move |_, event| {
-			received.borrow_mut().push(event)
+			received
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner)
+				.push(event)
 		})
 		.map_err(|err| {
 			bevyhow!(
@@ -290,23 +321,32 @@ impl SeatHandle {
 			);
 		}
 		Self {
-			seat: Rc::new(RefCell::new(opened)),
+			seat: Arc::new(Mutex::new(HeldSeat(opened))),
 			events,
 		}
 		.xok()
 	}
 
+	/// libseat, for as long as it takes to ask it something.
+	fn hold(&self) -> MutexGuard<'_, HeldSeat> {
+		self.seat.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+
 	/// What libseat has to say.
 	fn dispatch(&self) -> Result<Vec<libseat::SeatEvent>> {
-		self.seat
-			.borrow_mut()
+		self.hold()
+			.0
 			.dispatch(0)
 			.map_err(|err| bevyhow!("the seat was lost: {err}"))?;
-		core::mem::take(&mut *self.events.borrow_mut()).xok()
+		self.events
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.xmap(|mut events| core::mem::take(&mut *events))
+			.xok()
 	}
 
 	pub fn watched(&self) -> Result<OwnedFd> {
-		self.seat.borrow_mut().get_fd()?.try_clone_to_owned()?.xok()
+		self.hold().0.get_fd()?.try_clone_to_owned()?.xok()
 	}
 
 	/// Opens the device at `path` through the seat: its descriptor, and what
@@ -316,8 +356,8 @@ impl SeatHandle {
 		path: &Path,
 	) -> Result<(OwnedFd, libseat::Device), std::io::Error> {
 		let device = self
-			.seat
-			.borrow_mut()
+			.hold()
+			.0
 			.open_device(&path)
 			.map_err(|err| std::io::Error::from_raw_os_error(err.0))?;
 		// safety: libseat gives the descriptor to its caller, who closes it
@@ -327,7 +367,7 @@ impl SeatHandle {
 
 	/// Closes `device` through the seat, one already lost having done so.
 	fn close_device(&self, device: libseat::Device) {
-		self.seat.borrow_mut().close_device(device).ok();
+		self.hold().0.close_device(device).ok();
 	}
 
 	/// Opens the device at `path` until it is dropped.

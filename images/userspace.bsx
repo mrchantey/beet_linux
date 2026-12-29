@@ -24,6 +24,8 @@ under `fragments/`. The entry slots each board beneath it.
 	<ImageFragment name="screen" devices=["Screen", "Keyboard", "Pointer"]/>
 	<!-- a Raspberry Pi's own display, over a screen's fragment -->
 	<ImageFragment name="vc4"/>
+	<!-- a program to work in a terminal, which a test reads off the screen -->
+	<ImageFragment name="counter"/>
 	<!-- a program in a terminal, kept by a unit of its own -->
 	<ImageFragment name="terminal"/>
 	<!-- a shell a person may open there, for development alone -->

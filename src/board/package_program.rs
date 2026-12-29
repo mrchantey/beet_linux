@@ -196,39 +196,4 @@ mod test {
 		programs("page.md", "as `<Shell/>` would\n\n```bsx\n<Shell/>\n```\n")
 			.xpect_empty();
 	}
-
-	/// Each image that opens a program has it declared by its own fragments,
-	/// said here as its build would refuse it, for a change to either.
-	#[beet::test]
-	fn images_open_what_their_fragments_declare() {
-		let images = AbsPath::workspace_root().join("images");
-		let lines = |text: &str| {
-			text.lines()
-				.filter_map(|line| line.strip_prefix("program "))
-				.map(str::to_string)
-				.collect::<Vec<_>>()
-		};
-		for (package, fragments) in [
-			("terminal", vec!["terminal"]),
-			("shell", vec!["terminal", "shell"]),
-			("wayland", vec!["wayland"]),
-		] {
-			let entry = images.join("packages").join(package).join("main.bsx");
-			let mut opened =
-				programs("main.bsx", &fs_ext::read_to_string(entry).unwrap());
-			let mut declared = fragments
-				.into_iter()
-				.map(|fragment| {
-					images
-						.join("fragments")
-						.join(fragment)
-						.join("additions.txt")
-				})
-				.flat_map(|file| lines(&fs_ext::read_to_string(file).unwrap()))
-				.collect::<Vec<_>>();
-			opened.sort();
-			declared.sort();
-			opened.xpect_eq(declared);
-		}
-	}
 }

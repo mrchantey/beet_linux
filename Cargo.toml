@@ -46,8 +46,6 @@ tools = [
 	"beet/udp",
 	# an image's runtime built
 	"beet/infra",
-	# a package compiled as it is laid out, which keeps a workspace's panes
-	"beet/workspace",
 	"dep:sha2",
 	"dep:base64",
 	"dep:rsa",

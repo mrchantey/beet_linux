@@ -6,8 +6,9 @@ seeing the image read only and no screen, keyboard or network, in the memory
 its environment declares.
 
 It opens what it mounts, so an image offering another program is another
-launcher here and another package in a fragment. What each terminal runs fills
-it with a color of its own, which `images/test.sh` reads off the screen.
+launcher here and another package in a fragment. What each terminal runs, the
+image's counter, fills it with a color of its own, which `images/test.sh` reads
+off the screen.
 -->
 <Package name="beet-wayland" version="0.1.0">
 	<Dependency path="../../../../beet/packages/workspace"/>
@@ -22,16 +23,16 @@ it with a color of its own, which `images/test.sh` reads off the screen.
 		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
 		<Route path="/" {ScenePage{document:"workspace/Workspace.bsx"}}/>
 		<Environment name="foot" home="/tmp" memory_mib=64 inherit=["PATH"]
-			envs={LC_ALL:"C.UTF-8", BLOCKS:"25 214 45 57"} {HakoniwaEngine}>
+			envs={LC_ALL:"C.UTF-8", COLORS:"25 25 214 214 214 45 57"} {HakoniwaEngine}>
 			<Route path="foot">
-				<WaylandLauncher command="foot" args=["--config=/dev/null", "/usr/libexec/beet/terminal-blocks"]
+				<WaylandLauncher command="foot" args=["--config=/dev/null", "/usr/libexec/beet/counter"]
 					page="/wayland-window" label="Foot"/>
 			</Route>
 		</Environment>
 		<Environment name="weston-terminal" home="/tmp" memory_mib=64 inherit=["PATH"]
-			envs={LC_ALL:"C.UTF-8", BLOCKS:"29 200 118 160"} {HakoniwaEngine}>
+			envs={LC_ALL:"C.UTF-8", COLORS:"29 29 200 200 200 118 160"} {HakoniwaEngine}>
 			<Route path="weston-terminal">
-				<WaylandLauncher command="weston-terminal" args=["--shell=/usr/libexec/beet/terminal-blocks"]
+				<WaylandLauncher command="weston-terminal" args=["--shell=/usr/libexec/beet/counter"]
 					page="/wayland-window" label="Weston Terminal"/>
 			</Route>
 		</Environment>

@@ -304,18 +304,73 @@ mod test {
 </Package>
 <p>hello</p>"#;
 
+	/// The package and the fragments of each image a board here declares.
+	fn images(repository: &AbsPath) -> Vec<(String, Vec<String>)> {
+		let parsers = DocParsers::of(&<(AsyncPlugin, ScenePlugin)>::world());
+		ReadDir::dirs(repository.join("boards"))
+			.unwrap()
+			.into_iter()
+			.map(|board| board.join("board.bsx"))
+			.filter(|board| board.exists())
+			.map(|board| {
+				fs_ext::read(board)
+					.unwrap()
+					.xmap(|bytes| MediaBytes::new(MediaType::Bsx, bytes))
+					.xmap(|board| parsers.body(&board).unwrap())
+			})
+			.flat_map(|body| {
+				body.entities
+					.values()
+					.flat_map(|entity| entity.iter())
+					.filter(|(key, _)| EntityBody::type_label(key) == "Image")
+					.map(|(_, image)| image.clone())
+					.collect::<Vec<_>>()
+			})
+			.filter_map(|image| {
+				let image = image.as_map().ok()?;
+				let package =
+					image.get("package").ok()?.as_str().ok()?.to_string();
+				let fragments = match image.get("fragments") {
+					Ok(Value::List(names)) => {
+						names.iter().map(|name| name.to_string()).collect()
+					}
+					_ => default(),
+				};
+				Some((package, fragments))
+			})
+			.collect()
+	}
+
 	/// Each package an image of this repository holds compiles from what is
-	/// laid out for it alone, the packages it depends on among that.
+	/// laid out for it alone, the packages it depends on among that, and opens
+	/// the programs its image's fragments declare, as the image's audit holds
+	/// it to.
 	#[beet::test(timeout_ms = 60_000)]
 	async fn lays_out_each_package_here() {
 		let repository = AbsPath::workspace_root();
-		let packages =
-			ReadDir::dirs(repository.join("images/packages")).unwrap();
-		packages.is_empty().xpect_false();
-		for source in packages {
+		let images = images(&repository);
+		images.is_empty().xpect_false();
+		for (source, fragments) in images {
+			let mut declared = fragments
+				.iter()
+				.map(|name| {
+					repository
+						.join("images/fragments")
+						.join(name)
+						.join("additions.txt")
+				})
+				.filter_map(|file| fs_ext::read_to_string(file).ok())
+				.flat_map(|text| {
+					text.lines()
+						.filter_map(|line| line.strip_prefix("program "))
+						.map(str::to_string)
+						.collect::<Vec<_>>()
+				})
+				.collect::<Vec<_>>();
+			declared.sort();
 			let dir = TempDir::new().unwrap();
 			let package = ImagePackage {
-				source: AbsPath::new(source).unwrap(),
+				source: repository.join(source),
 				root: dir.join("package"),
 				platform: Platform::LinuxArm64,
 				sysroot: dir.join("staging"),
@@ -328,6 +383,12 @@ mod test {
 				})
 				.await
 				.unwrap();
+			fs_ext::read_to_string(dir.join(ImagePackage::PROGRAMS))
+				.unwrap()
+				.lines()
+				.map(str::to_string)
+				.collect::<Vec<_>>()
+				.xpect_eq(declared);
 		}
 	}
 

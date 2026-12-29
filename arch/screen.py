@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from guest import MACHINE, Guest, Proof, filesystem
-# whose control channel an image booted for itself shares
+# whose keyboard an image booted for itself shares
 from vm import Control
 
 DEVICES = (
@@ -50,39 +50,15 @@ held() { holds_screen $(pidof beet-linux); }
 """
 
 
-class Desk:
+class Desk(Control):
     """The guest's keyboard and pointer, over QEMU's control channel."""
-
-    def __init__(self, path: Path):
-        self.control = Control(path)
-
-    def key(self, key: str, *ways: bool):
-        for down in ways or (True, False):
-            self.control.send({"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}})
-
-    def chord(self, *keys: str):
-        for key in keys:
-            self.key(key, True)
-        for key in reversed(keys):
-            self.key(key, False)
-
-    def type(self, text: str):
-        """a line of lowercase words and paths, on a US keyboard"""
-        named = {" ": "spc", ".": "dot", "/": "slash", "-": "minus", "=": "equal", "\n": "ret", "\t": "tab"}
-        shifted = {":": "semicolon", "$": "4", "_": "minus"}
-        for key in text:
-            if key in shifted:
-                self.chord("shift", shifted[key])
-            else:
-                self.key(named.get(key, key))
-            time.sleep(0.1)
 
     def click(self, x: float, y: float):
         """at a part of the screen, each from 0 to 1"""
-        self.control.send(*({"type": "abs", "data": {"axis": axis, "value": round(part * 32767)}} for axis, part in (("x", x), ("y", y))))
+        self.send(*({"type": "abs", "data": {"axis": axis, "value": round(part * 32767)}} for axis, part in (("x", x), ("y", y))))
         time.sleep(1)
         for down in (True, False):
-            self.control.send({"type": "btn", "data": {"down": down, "button": "left"}})
+            self.send({"type": "btn", "data": {"down": down, "button": "left"}})
 
 
 def disks(work: Path, machine: str, downloads: dict) -> list:
@@ -162,10 +138,10 @@ def prove(proof: Proof, desk: Desk):
     # worked
     proof.expect("the gpu shows the page", f"page 'first frames are on the screen' --screen-driver=gpu && grep -o 'shown by.*' /tmp/page.log", shows=(by_gpu,))
     first = proof.picture("..on the screen", "first", "green", hides=("blue", "orange"), before="sleep 4")
-    desk.key("tab")
-    desk.key("ret")
+    desk.press("tab")
+    desk.press("ret")
     proof.picture("..a key opens a block", "key", "blue", "green", hides=("orange",))
-    desk.key("ret")
+    desk.press("ret")
     proof.picture("..and closes it", "key-again", "green", hides=("blue",))
     size, green = (re.search(pattern, first) for pattern in (r"screen (\d+)x(\d+)", r"green at (\d+),(\d+)"))
     at = None
@@ -177,9 +153,9 @@ def prove(proof: Proof, desk: Desk):
 
     # left and returned to, by the keys a person has for it
     def leaves(name: str):
-        desk.chord("ctrl", "alt", "f3")
+        desk.press("ctrl", "alt", "f3")
         proof.expect(name, "sleep 3; cat /sys/class/tty/tty0/active; ! held", shows=("tty3",))
-        desk.chord("alt", "f1")
+        desk.press("alt", "f1")
 
     for turn in ("first", "second"):
         leaves(f"ctrl+alt+F3 leaves for another terminal a {turn} time, the screen given up")
