@@ -98,9 +98,14 @@ impl Desk {
 				_ => unreachable!("only these are typed"),
 			};
 			let text = character.to_string();
-			self.press(key_code, Key::Character(text.as_str().into()), &text);
+			self.press(
+				self.panel,
+				key_code,
+				Key::Character(text.as_str().into()),
+				&text,
+			);
 		}
-		self.press(KeyCode::Enter, Key::Enter, "\r");
+		self.press(self.panel, KeyCode::Enter, Key::Enter, "\r");
 		self.until("the program has the line", |desk| {
 			desk.world().get::<WaylandWindow>(window).unwrap().title == line
 				&& desk.frame(window).pixels() != shown.pixels()
@@ -193,7 +198,7 @@ fn two_programs_share_a_page() {
 	// each fills its pane once it is taken, a terminal to its last whole
 	// cell, and is typed into
 	for window in windows {
-		desk.take(window);
+		desk.take(desk.panel, window);
 		desk.until("the window fills its pane", |desk| {
 			let size = desk.frame(window).size();
 			size.cmple(half).all() && (size + 24).cmpge(half).all()
@@ -203,7 +208,7 @@ fn two_programs_share_a_page() {
 	desk.keep("2-typed");
 
 	// what a user pastes is the client's to take, among what they type
-	let view = desk.view(windows[0]);
+	let view = desk.view(desk.panel, windows[0]);
 	desk.world().entity_mut(view).insert(Focus);
 	desk.settle();
 	desk.world()
@@ -219,11 +224,11 @@ fn two_programs_share_a_page() {
 	desk.type_line(windows[0], "ab", "pastedab");
 
 	// a menu of the one with its own, where it was asked for in its pane
-	let view = desk.view(windows[1]);
+	let view = desk.view(desk.panel, windows[1]);
 	desk.world().entity_mut(view).insert(Focus);
 	desk.settle();
 	let pressed = Vec2::new(700., 200.);
-	desk.click(pressed, MouseButton::Right);
+	desk.click(desk.panel, pressed, MouseButton::Right);
 	desk.until("the menu opens", |desk| desk.menu().is_some());
 	let menu = desk.menu().unwrap();
 	let corner = (pressed - Vec2::new(half.x as f32, 0.)).as_ivec2();
@@ -234,7 +239,7 @@ fn two_programs_share_a_page() {
 		.xpect_true();
 	desk.settle();
 	desk.keep("3-menu");
-	desk.click(Vec2::new(1000., 340.), MouseButton::Left);
+	desk.click(desk.panel, Vec2::new(1000., 340.), MouseButton::Left);
 	desk.until("the menu closes", |desk| desk.menu().is_none());
 
 	// another caller neither closes nor kills what is not theirs
@@ -249,7 +254,7 @@ fn two_programs_share_a_page() {
 
 	// one crashes, its view saying so, and the other is given nothing of what
 	// is still typed at it
-	let dead = desk.view(windows[1]);
+	let dead = desk.view(desk.panel, windows[1]);
 	let program = fs_ext::read_to_string(&pid).unwrap();
 	std::process::Command::new("kill")
 		.args(["-SEGV", program.trim()])
@@ -265,9 +270,9 @@ fn two_programs_share_a_page() {
 		.unwrap()
 		.contains(&View::NO_SUBJECT)
 		.xpect_true();
-	desk.press(KeyCode::KeyD, Key::Character("d".into()), "d");
-	desk.press(KeyCode::Enter, Key::Enter, "\r");
-	desk.take(windows[0]);
+	desk.press(desk.panel, KeyCode::KeyD, Key::Character("d".into()), "d");
+	desk.press(desk.panel, KeyCode::Enter, Key::Enter, "\r");
+	desk.take(desk.panel, windows[0]);
 	desk.type_line(windows[0], "cba", "cba");
 	desk.keep("4-one-gone");
 
@@ -315,7 +320,7 @@ fn a_sandboxed_program_is_shown() {
 	);
 	let window = desk.window(&key);
 	desk.open(&[&key]);
-	desk.take(window);
+	desk.take(desk.panel, window);
 	desk.type_line(window, "abcd", "abcd");
 	desk.keep("5-sandboxed");
 }

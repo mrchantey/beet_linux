@@ -1,13 +1,7 @@
 //! [`Desk`], a page on a panel of pixels in memory, beside a Wayland server.
 use super::*;
 use crate::wayland::*;
-use beet::exports::bevy::input::ButtonState;
-use beet::exports::bevy::input::keyboard::Key;
-use beet::exports::bevy::input::keyboard::KeyCode;
-use beet::exports::bevy::input::keyboard::KeyboardInput;
-use beet::exports::bevy::input::mouse::MouseButton;
 use beet::exports::bevy::math::UVec2;
-use beet::exports::bevy::math::Vec2;
 use beet::prelude::*;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -234,8 +228,6 @@ impl Desk {
 		before
 	}
 
-	pub fn world(&mut self) -> &mut World { self.app.world_mut() }
-
 	/// Updates until `func` holds.
 	#[track_caller]
 	pub fn until(
@@ -250,13 +242,6 @@ impl Desk {
 			}
 			self.app.update();
 			std::thread::sleep(Duration::from_millis(1));
-		}
-	}
-
-	/// A frame for the input, one for what it moved and one to paint it.
-	pub fn settle(&mut self) {
-		for _ in 0..3 {
-			self.app.update();
 		}
 	}
 
@@ -280,14 +265,7 @@ impl Desk {
 	/// Mounts a router of `routes` where clients are launched from.
 	pub fn route(&mut self, routes: &str) -> Entity {
 		let room = self.room;
-		let world = self.world();
-		let body =
-			BsxParser::body(world, &format!("<Router>{routes}</Router>"))
-				.unwrap();
-		let router = world.spawn(ChildOf(room)).id();
-		world.entity_mut(router).insert_template(body).unwrap();
-		self.settle();
-		router
+		self.open_in(ChildOf(room), &format!("<Router>{routes}</Router>"))
 	}
 
 	/// What `router` answers `caller` at `path`.
@@ -362,80 +340,10 @@ impl Desk {
 				)
 			})
 			.collect::<String>();
-		let panel = self.panel;
-		let world = self.world();
-		let body = BsxParser::body(
-			world,
+		self.open_in(
+			ChildOf(self.panel),
 			&format!(r#"<div class="halves">{panes}</div>"#),
 		)
-		.unwrap();
-		let page = world.spawn(ChildOf(panel)).id();
-		world.entity_mut(page).insert_template(body).unwrap();
-		self.settle();
-		page
-	}
-
-	/// The view of `window` on the panel.
-	pub fn view(&mut self, window: Entity) -> Entity {
-		self.world().get::<SubjectRefs>(window).unwrap()[0]
-	}
-
-	/// Focuses the view of `window` and takes its lease, as `Enter` does.
-	pub fn take(&mut self, window: Entity) {
-		let view = self.view(window);
-		self.world().entity_mut(view).insert(Focus);
-		self.settle();
-		self.press(KeyCode::Enter, Key::Enter, "\n");
-	}
-
-	/// Presses and releases a key on the panel.
-	pub fn press(&mut self, key_code: KeyCode, key: Key, text: &str) {
-		for state in [ButtonState::Pressed, ButtonState::Released] {
-			self.turn(key_code, key.clone(), text, state);
-		}
-		self.settle();
-	}
-
-	/// Presses or releases a key on the panel, by the next frame.
-	pub fn turn(
-		&mut self,
-		key_code: KeyCode,
-		logical_key: Key,
-		text: &str,
-		state: ButtonState,
-	) {
-		let window = self.panel;
-		self.world().write_message(KeyboardInput {
-			key_code,
-			logical_key,
-			state,
-			text: (!text.is_empty()).then(|| text.into()),
-			repeat: false,
-			window,
-		});
-	}
-
-	/// Points at `position` of the panel.
-	pub fn hover(&mut self, position: Vec2) {
-		let panel = self.panel;
-		self.world().with_state::<PointerWriter, _>(|mut writer| {
-			writer.moved(panel, position);
-		});
-		self.settle();
-	}
-
-	/// Clicks `button` at `position` of the panel.
-	pub fn click(&mut self, position: Vec2, button: MouseButton) {
-		let panel = self.panel;
-		self.hover(position);
-		self.world().with_state::<PointerWriter, _>(|mut writer| {
-			writer.button(panel, button, ButtonState::Pressed).button(
-				panel,
-				button,
-				ButtonState::Released,
-			);
-		});
-		self.settle();
 	}
 
 	/// Makes the panel a screen of `scale` pixels to the css pixel.
@@ -447,22 +355,12 @@ impl Desk {
 		self.settle();
 	}
 
-	/// The rgb of the pixel of the panel at `x`, `y`.
-	pub fn pixel(&mut self, x: u32, y: u32) -> [u8; 3] {
-		let panel = self.panel;
-		self.world()
-			.get::<PixelBuffer>(panel)
-			.unwrap()
-			.rgb(UVec2::new(x, y))
-			.unwrap()
-	}
-
 	/// The panel as a picture.
-	pub fn picture(&mut self) -> Raster {
-		let panel = self.panel;
-		let buffer = self.world().get::<PixelBuffer>(panel).unwrap();
-		Raster::from_rgba(buffer.size(), &buffer.to_rgba()).unwrap()
-	}
+	pub fn picture(&mut self) -> Raster { self.picture_of(self.panel) }
+}
+
+impl SurfaceBench for Desk {
+	fn app(&mut self) -> &mut App { &mut self.app }
 }
 
 /// A scripted client that has opened its window.

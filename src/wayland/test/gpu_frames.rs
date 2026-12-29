@@ -59,7 +59,7 @@ fn shows_what_a_program_drew() {
 	let (mut desk, image) = Desk::on_a_gpu(PANE);
 	let red = desk.script("red", RED);
 	desk.open(&[&red.key]);
-	desk.take(red.window);
+	desk.take(desk.panel, red.window);
 	desk.until("red fills its pane", |desk| {
 		desk.frame(red.window).size() == PANE
 	});
@@ -113,7 +113,7 @@ fn measures_a_frame() {
 	let (mut desk, _image) = Desk::on_a_gpu(WINDOW);
 	let blue = desk.script("blue", BLUE);
 	desk.open(&[&blue.key]);
-	desk.take(blue.window);
+	desk.take(desk.panel, blue.window);
 	desk.until("blue fills its pane", |desk| {
 		desk.frame(blue.window).size() == WINDOW
 	});
