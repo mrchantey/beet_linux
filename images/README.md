@@ -101,6 +101,8 @@ The package is a workspace, and what it opens is what it mounts: one `<WaylandLa
 
 Each program runs in the `<Environment>` its launcher is beneath, held by Beet's sandbox. It sees the image read only, no screen, keyboard, pointer or data, and no network, the machine's loopback included, in the memory declared. `beet-runtime.service` is delegated its cgroup for this, so the kernel holds each sandbox to its ceiling with nobody logged in, ending a program past its own whole and leaving the others running.
 
+A program's own keys are not in the audit's inventory. `foot` opens another window at `Ctrl+Shift+N`, running its account's shell and not what its launcher gave it, and `beet` in `users.table` has `/bin/false` for one, so nothing opens. An account given a shell would open it.
+
 To offer another program or another version of one:
 
 1. Add its Buildroot package to the fragment's `buildroot.config`, with the fonts and locale it needs. A version Buildroot does not pin is a package of its own under `package/`, with its hash.

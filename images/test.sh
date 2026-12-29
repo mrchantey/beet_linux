@@ -4,8 +4,8 @@
 # wrong pins, inputs and undeclared additions, boots to readiness in QEMU and opens a recovery shell
 # on its console. One with a package is ready only once its runtime answers, one with a screen
 # shows it and hears its keyboard and pointer, a kiosk shows its page through each way it can
-# fail, a workspace opens the programs of others, holds each to its sandbox and outlives them, and
-# one in a terminal is kept through its runtime's restarts.
+# fail, a workspace opens the programs of others, holds each to its sandbox, finds no shell behind
+# their own keys and outlives them, and one in a terminal is kept through its runtime's restarts.
 # A netboot board's audit also refuses each forbidden variant, and a rebuild reproduces everything it
 # serves.
 #
@@ -170,6 +170,10 @@ QemuDirect)
 		# is kept to its sandbox. The two terminals mix the same 256 colors differently
 		foot=005faf foot_typed=ffaf00 foot_sized=00d7ff foot_kept=5f00ff
 		weston=00552a weston_typed=d500aa weston_sized=55d500 weston_kept=aa0000
+		# the workspace's own fill. Its runtime answers, and so the guest is ready, before it is shown, and
+		# a key pressed before then is heard by nobody
+		workspace=17171b
+		guest=("$repo/images/vm.sh" "$board" "$image" --step "shows:$workspace")
 		open_foot=(--step key:alt-o --step key:ret --step "shows:$foot")
 		open_weston=(--step key:alt-o --step key:tab --step key:ret --step "shows:$weston")
 		shell=(--append "systemd.debug_shell=$BEET_CONSOLE")
@@ -179,7 +183,7 @@ QemuDirect)
 		# a key heard twice, or by both, would hide the block it shows
 		expect "two programs open side by side, a key reaches the focused one alone, and one is resized and moved" 0 \
 			"BEET_READY $build" "step beside:$weston,$foot" -- \
-			"$repo/images/vm.sh" "$board" "$image" \
+			"${guest[@]}" \
 			"${open_foot[@]}" --step key:a --step "shows:$foot_typed" "${open_weston[@]}" --step "beside:$foot,$weston" \
 			--step key:a --step "shows:$weston_typed" --step "shows:$foot_typed" --step screenshot:wayland \
 			--step key:alt-left --step key:a --step "hides:$foot_typed" --step "shows:$weston_typed" \
@@ -190,7 +194,7 @@ QemuDirect)
 		# ceiling its environment declares, the other going on
 		expect "each program is kept to its sandbox, and one past its memory is ended alone" 0 \
 			'step wait:.limits-67108864-1-67108864-1' "step hides:$weston" "step shows:$foot_typed" 'step wait:.restarted-0' -- \
-			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+			"${guest[@]}" "${shell[@]}" \
 			"${open_foot[@]}" --step key:t --step "shows:$foot_kept" \
 			"${open_weston[@]}" --step key:t --step "shows:$weston_kept" --step "shows:$foot_kept" \
 			--step "type:echo limits\$(for scope in $scopes; do printf -- '-%s' \$(cat \$scope/memory.max \$scope/memory.oom.group); done)" \
@@ -200,7 +204,7 @@ QemuDirect)
 
 		# killed as a crash ends one, then opened again in its place
 		expect "a program that crashes leaves the other worked and is opened again" 0 'step wait:.restarted-0' -- \
-			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+			"${guest[@]}" "${shell[@]}" \
 			"${open_weston[@]}" "${open_foot[@]}" --step 'type:killall -9 foot' --step "hides:$foot" --step screenshot:crashed \
 			--step key:alt-left --step key:a --step "shows:$weston_typed" \
 			--step key:alt-right --step key:tab --step key:ret --step "shows:$foot" --step key:a --step "shows:$foot_typed" \
@@ -208,7 +212,7 @@ QemuDirect)
 			--step "type:$alive" --step 'wait:^restarted-0'
 
 		expect "a program that does not start leaves the workspace as it was" 0 'step wait:.restarted-0' -- \
-			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+			"${guest[@]}" "${shell[@]}" \
 			"${open_weston[@]}" --step 'type:mount --bind /bin/false /usr/bin/foot; echo broken-$((40 + 2))' --step 'wait:^broken-42' \
 			--step key:alt-o --step key:ret --step "type:$(logs 'exited before it opene[d]')" --step 'wait:exited before it opened' \
 			--step 'type:umount /usr/bin/foot; echo mended-$((40 + 2))' --step 'wait:^mended-42' \
@@ -218,10 +222,28 @@ QemuDirect)
 		# asked on the machine's own loopback, which is nobody the entry opens a program to
 		expect "only what the entry declares is launched, and by the user at the screen alone" 0 \
 			'step wait:.*undeclared-404' 'step wait:.*declared-403' -- \
-			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+			"${guest[@]}" "${shell[@]}" \
 			--step "type:answered() { wget -SO- http://127.0.0.1:8337/\$1/launch 2>&1 | grep -oE '(HTTP/1.1|error:.*) [0-9]{3}' | grep -oE '[0-9]{3}' | head -1; }" \
 			--step 'type:echo undeclared-$(answered bash)' --step 'wait:^undeclared-404' \
 			--step 'type:echo declared-$(answered foot)' --step 'wait:^declared-403' --step "hides:$foot"
+
+		# each opens another window at a key of its own: `weston-terminal` running what its first was given,
+		# `foot` its account's shell, and the runtime's account has none. Given one, the same key starts it,
+		# which proves that the key was heard
+		counts='blocks() { grep -l terminal-blocks $(pidof bash | sed "s#[0-9]*#/proc/&/cmdline#g") | wc -l; }; shells() { local pid n=0; for pid in $(pidof bash sh); do ! grep -q "^Uid:.$(id -u beet)" /proc/$pid/status || grep -q terminal-blocks /proc/$pid/cmdline || n=$((n + 1)); done; echo $n; }'
+		started='started() { journalctl -b -u beet-runtime | grep -c "no primary selection"; }'
+		given='sed "/^beet:/s#/bin/false#/bin/bash#" /etc/passwd >/run/passwd; mount --bind /run/passwd /etc/passwd; echo given-$(grep -c "^beet:.*/bash" /etc/passwd)'
+		expect "a program's own key for another window opens no shell, the account having none" 0 \
+			'step wait:.weston-0' 'step wait:.foot-0' 'step wait:.opened-1' -- \
+			"${guest[@]}" "${shell[@]}" --step "type:$counts" --step "type:$started" \
+			"${open_weston[@]}" --step key:ctrl-shift-n \
+			--step 'type:until [ $(blocks) = 2 ]; do sleep 1; done; echo weston-$(shells)' --step 'wait:^weston-0' \
+			--step key:shift-alt-w --step "hides:$weston" \
+			"${open_foot[@]}" --step key:ctrl-shift-n \
+			--step 'type:until [ $(started) = 2 ] && [ $(pidof foot | wc -w) = 1 ]; do sleep 1; done; echo foot-$(shells)' --step 'wait:^foot-0' \
+			--step key:shift-alt-w --step "hides:$foot" --step "type:$given" --step 'wait:^given-1' \
+			"${open_foot[@]}" --step key:ctrl-shift-n \
+			--step 'type:until [ $(shells) = 1 ]; do sleep 1; done; echo opened-$(shells)' --step 'wait:^opened-1'
 	elif [[ " $BEET_LAYERS " == *" images/fragments/terminal "* ]]; then
 		# what the counter draws: a band for the last of its keys pressed, or for none, which is its
 		# own memory, so one started again shows none, and one once it is resized since
