@@ -123,8 +123,8 @@ An image with the `terminal` fragment opens a program in a terminal of its works
 
 - **No shell a person can open.** `bash` is in every image, since its units are scripts, but nothing lets a person at the screen run it: no login, and no `<Shell>` naming it. Each program a `<Shell>` runs is a line of the inventory, ie `terminal /usr/libexec/beet/counter`, so an image offering another is refused until a layer declares it. The `shell` fragment does, for development alone.
 - **The holder** is a unit of its own, `beet-holder.service`, keeping each program while the runtime showing it is left or started again. Both keep their state under `/run/beet`, where its socket is, and a shell declared `held="service"` waits for it and never starts another, which would end with the runtime.
-- **Each program's sandbox** is made in the holder's own cgroup, which its unit is delegated, so it needs no user's systemd either. It sees the image read only and no device.
-- **A user's panes** are kept in `/data/beet`.
+- **Each program's sandbox** is made in the holder's own cgroup, which its unit is delegated, so it needs no user's systemd either. It sees the image read only, no device and no data, and has no network but a loopback of its own, in the memory its environment declares.
+- **A user's panes** are kept in `/data/beet`, so the next launch shows them where they were. Nothing is focused as it opens, and `Alt` with an arrow goes to a pane. The page `Keys` lists what each key does.
 
 ## The guest
 

@@ -48,6 +48,9 @@ from pathlib import Path
 SHUTDOWN_GRACE = 60
 # seconds one step may take, a guest without KVM being slow
 STEP_TIMEOUT = 60
+# seconds between one key and the next, as a person's are apart: the kernel holds 64 events of a
+# keyboard for whoever reads it, 16 keys, and forgets them all where more come first
+KEY_GAP = 0.05
 # serial lines worth showing in a bounded report
 REPORT_PREFIXES = ("diag ", "BEET_", "Kernel panic", "reboot: ")
 
@@ -268,6 +271,7 @@ class Guest:
                 keys = [{"type": "qcode", "data": key} for key in value.split("-")]
                 control.send(*({"type": "key", "data": {"down": True, "key": key}} for key in keys))
                 control.send(*({"type": "key", "data": {"down": False, "key": key}} for key in reversed(keys)))
+                time.sleep(KEY_GAP)
             elif verb == "click":
                 for down in (True, False):
                     control.send({"type": "btn", "data": {"down": down, "button": value}})
