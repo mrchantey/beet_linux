@@ -3,6 +3,8 @@
 # the programs, weston being its terminal alone
 package foot
 package weston
+program foot --config=/dev/null /usr/libexec/beet/terminal-blocks
+program weston-terminal --shell=/usr/libexec/beet/terminal-blocks
 
 # what they draw with
 package cairo

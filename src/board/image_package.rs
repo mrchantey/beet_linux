@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet::prelude::*;
+use std::collections::BTreeSet;
 
 /// An image's package and the runtime it declares, laid out as they lie in
 /// the image: the package at [`PACKAGE`](Self::PACKAGE) and its runtime at
@@ -33,6 +34,9 @@ impl ImagePackage {
 	pub const SOURCES: &'static str = "usr/share/beet/sources";
 	/// Where an image keeps its runtime.
 	pub const RUNTIME: &'static str = "usr/bin/beet";
+	/// Each [`PackageProgram`] the package opens, one a line, beside the
+	/// layout, where `images/audit.sh` reads them.
+	pub const PROGRAMS: &'static str = "programs.txt";
 
 	/// The package of `manifest`'s image, `None` for an image without one.
 	pub fn of(manifest: &BoardManifest) -> Result<Option<Self>> {
@@ -138,6 +142,7 @@ impl ImagePackage {
 			.await
 			.compile(&laid_out, &entry)
 			.await?;
+		self.write_programs(&parsers, &sources).await?;
 		// what each synced at, which nothing in an image reads
 		for PackageFolder { folder, .. } in &folders {
 			fs_ext::remove(place(folder).join(".beet"))?;
@@ -158,6 +163,30 @@ impl ImagePackage {
 				self.platform
 			),
 		}
+	}
+
+	/// Writes each program a document beneath `sources` opens, whether the
+	/// package shows that document or not.
+	async fn write_programs(
+		&self,
+		parsers: &DocParsers,
+		sources: &AbsPath,
+	) -> Result {
+		let mut programs = BTreeSet::new();
+		for file in ReadDir::files_recursive(sources)? {
+			let media_type = MediaType::from_path(&file);
+			if !parsers.reads(&media_type) {
+				continue;
+			}
+			let bytes = MediaBytes::new(media_type, fs_ext::read(&file)?);
+			programs.extend(PackageProgram::in_body(&parsers.body(&bytes)?));
+		}
+		let lines = programs
+			.iter()
+			.map(|program| format!("{program}\n"))
+			.collect::<String>();
+		fs_ext::write(self.root.join("..").join(Self::PROGRAMS), lines)?;
+		OK
 	}
 
 	/// The package's folder, then that of each path dependency beneath it,
@@ -343,6 +372,10 @@ mod test {
 					r#"<Package name="marks"><Export path="Mark.bsx"/></Package><p>marks</p>"#,
 				),
 				("../shared/marks/Mark.bsx", "<b>x</b>"),
+				(
+					"../shared/marks/unshown.mdx",
+					r#"<Route path="shell" {Shell{command:"/usr/bin/bash"}}/>"#,
+				),
 				("../shared/notes.md", "in no package"),
 			],
 			Platform::LinuxArm64,
@@ -369,10 +402,15 @@ mod test {
 		files.xpect_eq(vec![
 			"shared/marks/Mark.bsx".to_string(),
 			"shared/marks/main.bsx".to_string(),
+			"shared/marks/unshown.mdx".to_string(),
 			"shared/panes/Pane.bsx".to_string(),
 			"shared/panes/main.bsx".to_string(),
 			"source/main.bsx".to_string(),
 		]);
+		// what any of them opens is said beside the layout, never in it
+		fs_ext::read_to_string(dir.join(ImagePackage::PROGRAMS))
+			.unwrap()
+			.xpect_eq("/usr/bin/bash\n");
 	}
 
 	#[beet::test]

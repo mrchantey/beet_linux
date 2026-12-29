@@ -3,12 +3,15 @@
 # every library that runtime links, and nothing its inventory lists that no layer declared.
 #
 # The inventory is one `<kind> <name>` a line: each Buildroot `package`, kernel `driver`, `unit`
-# enabled, `account`, `setuid` file, `library` the runtime links past the C library and `terminal`, a
-# program its package lets a person open in one. Every line must be in an `additions.txt` of the
+# enabled, `account`, `setuid` file, `library` the runtime links past the C library and `program` its
+# package lets a person open, with what it is given. Every line must be in an `additions.txt` of the
 # image's layers and every line of those in the image, but for a library, which a layer offers and
 # the package's runtime links or does not by its features. It lists
 # no file a layer's overlay holds and no kernel option that is not a driver: a layer's own `overlay/`
 # and `linux.config` are where those are declared.
+#
+# The programs are read of the package's documents by beet's own readers as it is laid out
+# (`PackageProgram`), so none is missed for how its launcher was written.
 #
 #   audit.sh <root>                             a finished root, run by Buildroot as it makes each
 #                                               filesystem, writing inventory.txt to the build directory
@@ -77,16 +80,6 @@ units() {
 	find "$1/etc/systemd/system" "$1/usr/lib/systemd/system" \( -path '*.wants/*' -o -path '*.requires/*' \) -printf '%f\n' | sort -u
 }
 
-# the program of each `<Shell>` the package laid out at $1 declares, or `unnamed`, which is whatever
-# shell the account has
-terminals() {
-	find "$1" -name '*.bsx' -print0 | sort -z | xargs -0r perl -0777 -ne '
-		s/<!--.*?-->//gs;
-		while (/<Shell\b((?:[^>"]|"[^"]*")*)>/g) {
-			print $1 =~ /\bcommand="([^"]*)"/ ? "$1\n" : "unnamed\n";
-		}'
-}
-
 # the inventory of the userspace at $1, built in $2
 inventory() {
 	{
@@ -101,7 +94,8 @@ inventory() {
 		if [ -f "$1/usr/bin/beet" ]; then
 			libraries "$1/usr/bin/beet" | sed -E '/^(libc|libm|ld-linux-aarch64)\.so/d; s/^/library /'
 		fi
-		[ ! -d "$1/usr/share/beet" ] || terminals "$1/usr/share/beet" | sed 's/^/terminal /'
+		# a package laid out with no list of them fails the audit here
+		[ ! -e "$1/usr/share/beet/package" ] || sed 's/^/program /' "$2/programs.txt"
 	} | sort -u
 }
 
@@ -190,15 +184,17 @@ self_test() {
 	refuses "an image with no inventory" 'no inventory' compare "$tmp/none" images
 	refuses "a layer that does not exist" 'no layer boards/none' compare "$tmp/base" images boards/none
 
-	# what a package opens in a terminal, however its entry says so, and not what a comment names
-	mkdir "$tmp/package"
-	opens() { printf '%s\n' "$1" >"$tmp/package/main.bsx"; { cat "$tmp/base"; terminals "$tmp/package" | sed 's/^/terminal /'; } | sort -u >"$tmp/opens"; }
-	opens '<!-- as `<Shell command="/usr/bin/bash"/>` would --><p>hello</p>'
-	passes "a package opening nothing in a terminal" compare "$tmp/opens" images
-	opens $'<Shell\n\tpage="/a>b"\n\tcommand="/usr/bin/bash"/>'
-	refuses "a shell no layer declares" '^undeclared terminal /usr/bin/bash$' compare "$tmp/opens" images
-	opens '<Route path="shell"><Shell/></Route>'
-	refuses "the account's own shell, which nothing names" '^undeclared terminal unnamed$' compare "$tmp/opens" images
+	# a program its package opens is one a layer declares, by all it is given
+	opening() { { cat "$tmp/base"; echo "program $1"; } | sort >"$tmp/opens"; }
+	opening /usr/bin/bash
+	refuses "a shell no layer declares" '^undeclared program /usr/bin/bash$' compare "$tmp/opens" images
+	mkdir "$tmp/terminal"
+	echo 'program foot /usr/bin/top' >"$tmp/terminal/additions.txt"
+	given() { local repo=$tmp; mkdir -p "$tmp/images"; cp "$tmp/base" "$tmp/images/additions.txt"; compare "$tmp/opens" images terminal; }
+	opening 'foot /usr/bin/top'
+	passes "a program a layer declares" given
+	opening 'foot /usr/bin/bash'
+	refuses "a program declared, given a shell to run" '^undeclared program foot /usr/bin/bash$' given
 	[ "$missed" = 0 ]
 }
 

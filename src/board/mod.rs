@@ -6,9 +6,11 @@ mod image;
 mod image_package;
 mod image_run;
 mod manifest;
+mod package_program;
 
 pub use board::*;
 pub use image::*;
 pub use image_package::*;
 pub use image_run::*;
 pub use manifest::*;
+pub use package_program::*;
