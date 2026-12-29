@@ -1,0 +1,6 @@
+# what an image with a terminal adds, checked by images/audit.sh
+
+# the one program a person opens in it
+terminal /usr/libexec/beet/counter
+
+unit beet-holder.service
