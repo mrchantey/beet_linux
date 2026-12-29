@@ -2,7 +2,7 @@
 //!
 //! A distribution's packages each say what they offer in a **desktop entry**, a
 //! file under `/usr/share/applications`, and a person adds, changes or hides
-//! one with a file of the same name in their own data folder.
+//! one with a file of the same name in their own data directory.
 //! [`DesktopEntries`] reads them by the
 //! [Desktop Entry Specification](https://specifications.freedesktop.org/desktop-entry-spec/1.5/)
 //! and mounts each beneath its route, again as a file of theirs changes, so
@@ -11,7 +11,7 @@
 //!
 //! ```mermaid
 //! flowchart TD
-//!     files["desktop entries, the person's over the system's"] -->|DesktopEntryFolders| entries[DesktopEntries]
+//!     files["desktop entries, the person's over the system's"] -->|DesktopEntryDirectories| entries[DesktopEntries]
 //!     entries -->|"one with windows"| window[WaylandLauncher]
 //!     entries -->|"Terminal=true"| shell[Shell]
 //!     window --> list["ApplicationList, a control for each"]
@@ -42,12 +42,12 @@ mod application_list;
 mod applications_plugin;
 mod desktop_entries;
 mod desktop_entry;
-mod desktop_entry_folders;
+mod desktop_entry_directories;
 mod later_window;
 mod log_out;
 pub use application_list::*;
 pub use applications_plugin::*;
 pub use desktop_entries::*;
 pub use desktop_entry::*;
-pub use desktop_entry_folders::*;
+pub use desktop_entry_directories::*;
 pub use log_out::*;

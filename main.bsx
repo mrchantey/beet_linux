@@ -41,7 +41,7 @@ none of its verbs are here: their entry declares the `<TizenTv>` and slots the
     just cli pidgeot/inspect         # read the frame's stock Android over USB ADB
     just cli pidgeot/kiosk-build --twice     # the kiosk APK, built twice and compared
     just cli pidgeot/usb-stage --until=Maskrom --timeout=30
-    just cli arch/pin --night=2026-12-27     # move the Arch package to a released night, for review
+    just cli arch/pin --night=2026-12-27     # move the Pacman package to a released night, for review
     just cli arch/build              # build it, rootless in its pinned container
     just cli arch/test               # install, upgrade, roll back and remove it in an Arch guest
     just cli arch/screen --runtime=target/release/beet-linux   # a page on that guest's own screen, by its gpu
@@ -79,16 +79,16 @@ none of its verbs are here: their entry declares the `<TizenTv>` and slots the
 	</Route>
 	<Route path="arch">
 		<Instance document="arch/arch.bsx" props={package:"beet-bin"}>
-			<Route path="pin" {PinArchPackage}/>
-			<Route path="build" {BuildArchPackage}/>
-			<Route path="test" {TestArchPackage}/>
+			<Route path="pin" {PinPacmanPackage}/>
+			<Route path="build" {BuildPacmanPackage}/>
+			<Route path="test" {TestPacmanPackage}/>
 			<Route path="screen" {TestArchScreen}/>
 		</Instance>
 		<Route path="desktop">
 			<Instance document="arch/arch.bsx" props={package:"beet-desktop-bin"}>
-				<Route path="pin" {PinArchPackage}/>
-				<Route path="build" {BuildArchPackage}/>
-				<Route path="test" {TestArchPackage}/>
+				<Route path="pin" {PinPacmanPackage}/>
+				<Route path="build" {BuildPacmanPackage}/>
+				<Route path="test" {TestPacmanPackage}/>
 			</Instance>
 		</Route>
 	</Route>

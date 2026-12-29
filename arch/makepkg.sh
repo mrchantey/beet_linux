@@ -19,6 +19,9 @@ built() {
 	(cd "$work/package" && runuser -u builder -- env SRCDEST="$work/sources" PKGDEST="$work/packages" "$@")
 }
 
+# the route of the package in the copied folder
+route() { case $(sed -n 's/^pkgname=//p' "$work/package/PKGBUILD") in beet-desktop-bin) echo arch/desktop ;; *) echo arch ;; esac; }
+
 case $verb in
 pin)
 	folder=$2 night=$3 sources=$4 pinned=$5
@@ -40,7 +43,7 @@ build)
 	folder=$2 sources=$3 packages=$4
 	cp -r "$folder" "$work/package"
 	grep -q '^_night=.' "$work/package/PKGBUILD" ||
-		{ echo "refused: no night is pinned, pin one with \`just cli arch/pin --night=..\`" >&2; exit 2; }
+		{ echo "refused: no night is pinned, pin one with \`just cli $(route)/pin --night=..\`" >&2; exit 2; }
 	mkdir -p "$sources" "$packages"
 	night=$(sed -n 's/^_night=//p' "$work/package/PKGBUILD")
 	cp "$sources"/*"$night"* "$work/sources" 2>/dev/null || true

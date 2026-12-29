@@ -26,7 +26,7 @@ impl BoardManifest {
 	pub fn new(
 		board: Board,
 		userspace: Userspace,
-		mut containers: Vec<BuildContainer>,
+		containers: Vec<BuildContainer>,
 		mut sources: Vec<ImageSource>,
 	) -> Result<Self> {
 		if !board.boot.platforms().contains(&board.platform) {
@@ -40,17 +40,10 @@ impl BoardManifest {
 		for source in &sources {
 			source.validate()?;
 		}
-		if containers.len() > 1 {
-			bevybail!(
-				"board `{}` declares {} build containers",
-				board.name,
-				containers.len()
-			);
-		}
-		let container = containers.pop();
-		if let Some(container) = &container {
-			container.validate()?;
-		}
+		let container = BuildContainer::declared(
+			&format!("board `{}`", board.name),
+			containers,
+		)?;
 		sources.sort_by_key(|source| source.role);
 		for role in board.boot.roles() {
 			match sources.iter().filter(|source| source.role == *role).count() {

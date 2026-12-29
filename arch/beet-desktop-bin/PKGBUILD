@@ -1,6 +1,7 @@
 # Maintainer: the Beet project <https://github.com/mrchantey/beet_linux>
-# Wraps the beet_linux runtime a green night built and tested, so nothing compiles here. `just cli
-# arch/desktop/pin` moves it to another night, writing the values below and the checksums.
+# Wraps the beet_linux runtime a green night released, built from sources that passed and started
+# before it was uploaded, so nothing compiles here. `just cli arch/desktop/pin` moves it to another
+# night, writing the values below and the checksums.
 _night=
 _version=
 pkgname=beet-desktop-bin
@@ -15,7 +16,7 @@ depends=(bash glibc libgcc libinput libxkbcommon seatd systemd systemd-libs)
 optdepends=('vulkan-driver: the screen drawn by the graphics card, which the processor does without')
 provides=("beet-desktop=$pkgver")
 conflicts=(beet-desktop)
-# the file installed is the file that passed, byte for byte
+# the file installed is the file released, byte for byte
 options=(!strip !debug)
 source=("beet-linux-$_night.zst::$url/releases/download/nightly-$_night/beet-linux-$CARCH-unknown-linux-gnu.zst"
 	"beet_linux-$_night.tar.gz::$url/archive/refs/tags/nightly-$_night.tar.gz"
@@ -28,7 +29,7 @@ sha256sums=()
 
 package() {
 	local runtime=$pkgdir/usr/lib/$pkgname/beet-linux share=$pkgdir/usr/share licenses=$pkgdir/usr/share/licenses/$pkgname
-	install -d "${runtime%/*}" "$licenses" "$share/$pkgname"/{beet/packages,beet_linux/arch}
+	install -d "${runtime%/*}" "$licenses" "$share/$pkgname"/{beet/packages,beet_linux/{arch,packages}}
 	# by redirect, since makepkg links its sources and zstd reads no link
 	zstd -dqc <"beet-linux-$_night.zst" >"$runtime"
 	chmod 755 "$runtime"
@@ -38,5 +39,6 @@ package() {
 	# each where the other finds it by path
 	cp -r --no-preserve=mode "beet-nightly-$_night/packages/workspace" "$share/$pkgname/beet/packages"
 	cp -r --no-preserve=mode "beet_linux-nightly-$_night/arch/desktop" "$share/$pkgname/beet_linux/arch"
+	cp -r --no-preserve=mode "beet_linux-nightly-$_night/packages/desktop-pages" "$share/$pkgname/beet_linux/packages"
 	install -m644 "beet-nightly-$_night"/LICENSE-{MIT,APACHE}.txt "$licenses"
 }

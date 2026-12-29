@@ -1,20 +1,19 @@
-//! [`DesktopEntryFolders`], where a machine and its person keep their desktop
+//! [`DesktopEntryDirectories`], where a machine and its person keep their desktop
 //! entries.
 use super::*;
 use beet::prelude::*;
 use std::path::Path;
-use std::path::PathBuf;
 
-/// The folders a person's desktop entries are in, theirs before the system's:
-/// an entry of an earlier folder stands for any of its id in a later one.
-#[derive(Debug, Default, Clone)]
-pub struct DesktopEntryFolders(Vec<PathBuf>);
+/// The directories a person's desktop entries are in, theirs before the
+/// system's: an entry of an earlier one stands for any of its id in a later.
+#[derive(Debug, Default, Clone, Deref)]
+pub struct DesktopEntryDirectories(Vec<AbsPath>);
 
-impl DesktopEntryFolders {
-	/// The folder of each data folder that holds its entries.
+impl DesktopEntryDirectories {
+	/// The directory of each data directory that holds its entries.
 	const NAME: &'static str = "applications";
 	const EXTENSION: &'static str = "desktop";
-	/// The system's data folders where nothing names them.
+	/// The system's data directories where nothing names them.
 	const DATA_DIRS: &'static str = "/usr/local/share:/usr/share";
 
 	/// Those of whoever this process runs as, by the
@@ -22,46 +21,42 @@ impl DesktopEntryFolders {
 	pub fn of_process() -> Self {
 		let system = env_ext::var("XDG_DATA_DIRS")
 			.ok()
-			.filter(|folders| !folders.is_empty())
+			.filter(|directories| !directories.is_empty())
 			.unwrap_or(Self::DATA_DIRS.into());
 		fs_ext::data_dir()
 			.ok()
 			.into_iter()
 			.chain(std::env::split_paths(system.as_str()))
-			// a relative one is no folder of theirs, by the specification
-			.filter(|folder| folder.is_absolute())
-			.map(|folder| folder.join(Self::NAME))
+			// a relative one is none of theirs, by the specification
+			.filter(|directory| directory.is_absolute())
+			.filter_map(|directory| {
+				AbsPath::new(directory.join(Self::NAME)).ok()
+			})
 			.xmap(Self::new)
 	}
 
-	/// These `folders` of desktop entries, the first deciding.
-	pub fn new(folders: impl IntoIterator<Item = PathBuf>) -> Self {
-		Self(folders.into_iter().collect())
+	/// These `directories` of desktop entries, the first deciding.
+	pub fn new(directories: impl IntoIterator<Item = AbsPath>) -> Self {
+		Self(directories.into_iter().collect())
 	}
 
-	/// The folders there are now, any other holding nothing yet.
-	pub fn existing(&self) -> impl Iterator<Item = &Path> {
-		self.0
-			.iter()
-			.map(PathBuf::as_path)
-			.filter(|folder| folder.is_dir())
-	}
-
-	/// Each entry `reader` offers, by name. One that cannot be read is left
-	/// out, and said.
+	/// Each entry `reader` offers, in the order of their ids. One that cannot
+	/// be read is left out, and said, and a directory not there holds none.
 	pub fn read(&self, reader: &DesktopEntryReader) -> Vec<DesktopEntry> {
 		let mut seen = HashSet::<SmolStr>::default();
 		let mut entries = Vec::new();
-		for folder in self.existing() {
+		for directory in
+			self.iter().filter(|directory| fs_ext::is_dir(directory))
+		{
 			let files =
-				ReadDir::files_recursive(folder).unwrap_or_else(|err| {
+				ReadDir::files_recursive(directory).unwrap_or_else(|err| {
 					warn!(
-						"the desktop entries of {folder:?} are not read: {err}"
+						"the desktop entries of {directory} are not read: {err}"
 					);
 					default()
 				});
 			for file in files {
-				let Some(id) = Self::id(folder, &file) else {
+				let Some(id) = Self::id(directory, &file) else {
 					continue;
 				};
 				// whatever the first of an id says, no other of it is read
@@ -81,19 +76,18 @@ impl DesktopEntryFolders {
 				}
 			}
 		}
-		entries.sort_by_cached_key(|entry| {
-			(entry.name.to_lowercase(), entry.id.clone())
-		});
+		entries.sort_by_cached_key(|entry| entry.id.clone());
 		entries
 	}
 
-	/// What names the entry `file` of `folder`, each folder on its way there
+	/// What names the entry `file` of `parent`, each directory on its way there
 	/// ended by a dash, `None` for a file that is no desktop entry.
-	fn id(folder: &Path, file: &Path) -> Option<SmolStr> {
+	fn id(parent: &AbsPath, file: impl AsRef<Path>) -> Option<SmolStr> {
+		let file = file.as_ref();
 		if file.extension()? != Self::EXTENSION {
 			return None;
 		}
-		file.strip_prefix(folder)
+		file.strip_prefix(parent)
 			.ok()?
 			.with_extension("")
 			.to_str()?
@@ -116,9 +110,9 @@ mod test {
 
 	#[beet::test]
 	fn a_persons_own_entry_stands_for_the_systems() {
-		let folder = TempDir::new().unwrap();
-		let [own, system, missing] = ["own", "system", "missing"]
-			.map(|name| PathBuf::from(folder.join(name)));
+		let parent = TempDir::new().unwrap();
+		let [own, system, missing] =
+			["own", "system", "missing"].map(|name| parent.path().join(name));
 		for (path, text) in [
 			("system/zebra.desktop", entry("Zebra", "")),
 			("system/kde/kate.desktop", entry("Kate", "")),
@@ -130,16 +124,16 @@ mod test {
 			("own/radio.desktop", entry("aerial", "")),
 			("own/clock.desktop", entry("Clock", "Hidden=true")),
 		] {
-			fs_ext::write(folder.join(path), text).unwrap();
+			fs_ext::write(parent.join(path), text).unwrap();
 		}
-		DesktopEntryFolders::new([own, missing, system])
+		DesktopEntryDirectories::new([own, missing, system])
 			.read(&default())
 			.into_iter()
 			.map(|entry| (entry.id, entry.name))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				("radio".into(), "aerial".into()),
 				("kde-kate".into(), "Kate".into()),
+				("radio".into(), "aerial".into()),
 				("zebra".into(), "Zebra".into()),
 			]);
 	}

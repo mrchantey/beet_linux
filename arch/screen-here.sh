@@ -19,10 +19,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 runtime=$(realpath "${1:?usage: arch/screen-here.sh <beet-linux> [<page>]}")
 page=$(realpath "${2:-$here/../images/packages/screen}")
-# beside this in the repository, and copied beside it into a guest
-for checks in "$here/screen/checks.sh" "$here/checks.sh"; do
-	[ ! -f "$checks" ] || . "$checks"
-done
+. "$here/screen/checks.sh"
 unit=beet-screen-here
 # in a directory of its own, since systemd writes to no other's file in a shared one
 log=$(mktemp -d "${TMPDIR:-/tmp}/$unit.XXXXXX")/log

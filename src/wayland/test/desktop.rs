@@ -1,27 +1,25 @@
 //! The desktop of `examples/desktop` on a surface of pixels in memory, two of
 //! them to the css px: its page, its shell and its program, a scripted one in
 //! place of `foot`, each opened from the menu.
+use super::desktop_host::*;
 use super::*;
-use crate::applications::*;
 
 /// The entry's directory, the root of the store it boots from, as a launch
 /// roots it. Beet sits beside this repository.
 const ENTRY_DIR: FwdPath = fwd_path!("beet_linux/examples/desktop");
-const ENTRY: &str = "main.bsx";
 const DOCUMENTS: &[&str] = &[
 	"beet_linux/examples/desktop/main.bsx",
-	"beet_linux/examples/desktop/Terminal.bsx",
-	"beet_linux/examples/desktop/TerminalOf.bsx",
-	"beet_linux/examples/desktop/WaylandWindow.bsx",
-	"beet_linux/examples/desktop/WaylandWindowOf.bsx",
+	"beet_linux/packages/desktop-pages/main.bsx",
+	"beet_linux/packages/desktop-pages/Terminal.bsx",
+	"beet_linux/packages/desktop-pages/TerminalOf.bsx",
+	"beet_linux/packages/desktop-pages/WaylandWindow.bsx",
+	"beet_linux/packages/desktop-pages/WaylandWindowOf.bsx",
 	"beet_linux/examples/desktop/routes/notes.bsx",
 	"beet/packages/workspace/main.bsx",
 	"beet/packages/workspace/Workspace.bsx",
 	"beet/packages/workspace/routes/keys.bsx",
 	"beet/packages/workspace/templates/Shell.bsx",
 ];
-/// In css px.
-const SIZE: UVec2 = UVec2::new(900, 360);
 const ENDED: &str = "This has ended.";
 /// What the shell prompts with, where its own tells its version and user.
 const PROMPT: &str = "desktop$";
@@ -43,43 +41,6 @@ const REPLACED: &[(&str, &str)] = &[
 
 /// The desktop booted, in memory alone.
 async fn desktop() -> PixelHost { boot(ENTRY_DIR, DOCUMENTS, REPLACED).await }
-
-/// The entry of `directory` booted, in memory alone, `documents` what its store
-/// holds and `replaced` what it says otherwise.
-pub(super) async fn boot<T: AsRef<str>>(
-	directory: FwdPath,
-	documents: &[&str],
-	replaced: &[(&str, T)],
-) -> PixelHost {
-	let store = ExampleStore::seeded("..", documents)
-		.await
-		.with_subfolder(directory)
-		.xmap(BlobStore::new);
-	let entry = FwdPath::new(ENTRY).unwrap();
-	let mut text =
-		String::from_utf8(store.get(&entry).await.unwrap().to_vec()).unwrap();
-	for (declared, replaced) in replaced {
-		text.matches(declared).count().xpect_eq(1);
-		text = text.replace(declared, replaced.as_ref());
-	}
-	store.insert(&entry, text).await.unwrap();
-	PixelHost::boot_with(store, ENTRY, SIZE, linux_plugin).await
-}
-
-/// What this repo's binary adds to beet's own, its server up.
-fn linux_plugin(app: &mut App) {
-	app.install_types::<ApplicationsPlugin>()
-		.register_type::<Environment>()
-		.register_type::<TestEngine>();
-	let world = app.world_mut();
-	world.spawn(crate_registration!().with_skip_prefix());
-	world
-		.spawn(WaylandServer::default())
-		.run_async_local(async |server| {
-			server.call::<Request, Response>(Request::get("/")).await?;
-			OK
-		});
-}
 
 /// Opens the shell from the menu, once it prompts and takes what is typed.
 async fn open_shell(host: &mut PixelHost) {
@@ -105,70 +66,6 @@ async fn until_typing_into(host: &mut PixelHost, title: &str) {
 /// Opens the program from the menu, once its window is the size of its pane.
 async fn open_program(host: &mut PixelHost) -> TestClient {
 	open_scripted(host, "Program").await
-}
-
-/// Opens a program by the control `text`, once its window is the size of its
-/// pane.
-pub(super) async fn open_scripted(
-	host: &mut PixelHost,
-	text: &str,
-) -> TestClient {
-	host.click_text(text).await;
-	let client = poll(host, "the program starts", |host| {
-		host.app
-			.world_mut()
-			.query::<&TestEngine>()
-			.iter(host.app.world())
-			.find_map(TestEngine::take_client)
-	})
-	.await;
-	hear(host, &client, |heard| {
-		matches!(heard, Heard::Configured { size, is_active: true } if size.y > 100)
-	})
-	.await;
-	client
-}
-
-/// Steps `host` until `func` answers.
-pub(super) async fn poll<Out>(
-	host: &mut PixelHost,
-	waiting: &str,
-	mut func: impl FnMut(&mut PixelHost) -> Option<Out>,
-) -> Out {
-	let started = Instant::now();
-	loop {
-		if let Some(out) = func(host) {
-			return out;
-		}
-		if started.elapsed() > Duration::from_secs(10) {
-			panic!("never came to pass: {waiting}, frame:\n{}", host.frame());
-		}
-		AsyncRunner::step(&mut host.app).await;
-	}
-}
-
-/// All `client` hears until something `is_last`.
-async fn hear(
-	host: &mut PixelHost,
-	client: &TestClient,
-	is_last: impl Fn(&Heard) -> bool,
-) -> Vec<Heard> {
-	let mut all = Vec::new();
-	poll(host, "the client hears", |_| {
-		client.hear_until(&mut all, &is_last).then_some(())
-	})
-	.await;
-	all
-}
-
-/// Tells `client` to do `order`, returning all it heard until it had.
-pub(super) async fn order(
-	host: &mut PixelHost,
-	client: &TestClient,
-	order: Order,
-) -> Vec<Heard> {
-	client.order(order);
-	hear(host, client, |heard| heard == &Heard::Done).await
 }
 
 /// Types `text` and `Enter`.

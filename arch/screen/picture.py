@@ -1,7 +1,7 @@
 """picture.py NAME: what the guest's screen shows, read from the memory its planes scan out, so it is
 the driver's own flip that is seen and not what an emulator made of it. Leaves /pictures/NAME.png and
 prints its size, whether a pointer is drawn over it, whether it is light or dark as a whole, and where
-each block of the page's colors is: its middle, and its first and last row.
+each block of the colors a page is known by is: its middle, and its first and last row.
 """
 
 import ctypes
@@ -12,7 +12,13 @@ import struct
 import sys
 import zlib
 
-COLORS = {"blue": (0x20, 0x60, 0xC0), "green": (0x20, 0xA0, 0x60), "orange": (0xC0, 0x60, 0x20)}
+COLORS = {
+    "blue": (0x20, 0x60, 0xC0), "green": (0x20, 0xA0, 0x60), "orange": (0xC0, 0x60, 0x20),
+    # what Firefox lights the choice at hand with, in a menu that is open
+    "choice": (0x35, 0x84, 0xE4),
+    # what Beet's own dark theme lies on, and nothing else on these machines does
+    "beet": (0x17, 0x17, 0x1B),
+}
 
 card = os.open("/dev/dri/card0", os.O_RDWR)
 

@@ -3,9 +3,11 @@
 //! others.
 #[cfg(feature = "desktop")]
 mod desktop;
+#[cfg(any(feature = "desktop", feature = "login_session"))]
+mod desktop_host;
 #[cfg(feature = "desktop")]
 mod gpu_frames;
-#[cfg(feature = "desktop")]
+#[cfg(feature = "login_session")]
 mod login_session;
 mod real_clients;
 pub mod test_client;
@@ -689,6 +691,79 @@ fn ends_a_program_that_opens_nothing() {
 			clients.list(&Caller::Package)
 		})
 		.xpect_empty();
+}
+
+/// A program running already that is launched twice more at once shows each
+/// launch by the window it says is for it, new or not, and by the ones it opens
+/// in turn where it says nothing.
+#[beet::test]
+fn shows_each_launch_its_own_window() {
+	let mut desk = Desk::new();
+	let launch = |desk: &mut Desk| {
+		let key = desk.launch(
+			Caller::Package,
+			ChildProcess::new(TestEngine::SCRIPTED).with_args([
+				"red",
+				"255,0,0,255",
+				TestEngine::ONLY,
+			]),
+		);
+		let shown = Store::<Option<Rkey>>::default();
+		desk.world().run_async_local({
+			let key = key.clone();
+			async move |world| {
+				let within = Duration::from_secs(5);
+				WaylandClient::until_open(&world, &key, within)
+					.await?
+					.xmap(|window| shown.set(Some(window)));
+				OK
+			}
+		});
+		(key, desk.engine.last_token(), shown)
+	};
+	let (key, _, first) = launch(&mut desk);
+	let window = desk.window(&key);
+	first.get().xpect_eq(Some(key.clone()));
+	let red = Scripted {
+		key,
+		window,
+		client: desk.engine.take_client().unwrap(),
+	};
+	let until_shown = |desk: &mut Desk, shown: Store<Option<Rkey>>| {
+		desk.until("a launch is shown", |_| shown.get().is_some());
+		shown.get().unwrap()
+	};
+	let newest = |desk: &mut Desk| {
+		desk.world()
+			.with_state::<WaylandClientQuery, _>(|clients| {
+				clients.list(&Caller::Package)
+			})
+			.into_iter()
+			.flat_map(|client| client.windows)
+			.last()
+			.unwrap()
+			.key
+	};
+	// 1. saying nothing, one each in turn
+	let [(.., second), (.., third)] = [launch(&mut desk), launch(&mut desk)];
+	red.order(&mut desk, Order::OpenAnother(GREEN));
+	until_shown(&mut desk, second).xpect_eq(newest(&mut desk));
+	third.get().xpect_none();
+	red.order(&mut desk, Order::OpenAnother(BLUE));
+	until_shown(&mut desk, third).xpect_eq(newest(&mut desk));
+	// 2. saying which, whichever was asked first
+	let [(.., fourth), (_, token, fifth)] =
+		[launch(&mut desk), launch(&mut desk)];
+	red.order(&mut desk, Order::Activate("another's".into()));
+	red.order(&mut desk, Order::OpenAnother(GREEN));
+	red.order(&mut desk, Order::Activate(token));
+	until_shown(&mut desk, fifth).xpect_eq(newest(&mut desk));
+	fourth.get().xpect_none();
+	// 3. the window it has, where it says so
+	let (_, token, sixth) = launch(&mut desk);
+	red.order(&mut desk, Order::CloseAnother);
+	red.order(&mut desk, Order::Activate(token));
+	until_shown(&mut desk, sixth).xpect_eq(red.key.clone());
 }
 
 /// The server boots where `--server` names it, and with none named where it

@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from guest import Guest, Proof, filesystem
+from guest import MACHINE, Guest, Proof, filesystem
 # whose control channel an image booted for itself shares
 from vm import Control
 
@@ -32,15 +32,21 @@ DEVICES = (
 # what the person runs at the terminal: whatever the console hands it
 DESK = "while :; do . /tmp/desk; done\n"
 
+# typed once: what `disks` holds is mounted, its gpu's driver installed, and the machine noted
+READY = "\n".join([
+    "sudo mount -o ro /dev/vdb /mnt", "sudo mkdir /pictures", "sudo mount /dev/vdc /pictures", "export LC_ALL=C", MACHINE,
+    "for script in /mnt/shell/*.sh; do . $script; done",
+    "sudo pacman --noconfirm --needed -U /mnt/packages/*.pkg.tar.zst >/tmp/install 2>&1 || tail /tmp/install",
+    "machine >/tmp/before"])
+
 # typed once: `page` starts a runtime there and waits for what it says, `ended` interrupts it
 SHELL = r"""
-. /mnt/checks.sh
-said() { for try in $(seq 1200); do grep -Eqs "$1" /tmp/page.log && return 0; sleep 0.1; done; tail -20 /tmp/page.log; return 1; }
+. /mnt/screen/checks.sh
+said() { within 120 grep -Eqs "$1" /tmp/page.log || { tail -20 /tmp/page.log; return 1; }; }
 page() { local waits=$1; shift; rm -f /tmp/page.log; echo "env $BEFORE /mnt/beet-linux --server=screen --entry=main.bsx --package=fs:$HOME/page $* >/tmp/page.log 2>&1; echo exited \$? >>/tmp/page.log" >/tmp/desk; said "$waits"; }
 ended() { kill -INT $(pidof beet-linux); gone; }
-gone() { for try in $(seq 100); do pidof beet-linux >/dev/null || return 0; sleep 0.1; done; return 1; }
+gone() { within 10 without pidof beet-linux; }
 held() { holds_screen $(pidof beet-linux); }
-picture() { sudo python3 /mnt/picture.py $1; }
 """
 
 
@@ -63,7 +69,7 @@ class Desk:
     def type(self, text: str):
         """a line of lowercase words and paths, on a US keyboard"""
         named = {" ": "spc", ".": "dot", "/": "slash", "-": "minus", "=": "equal", "\n": "ret", "\t": "tab"}
-        shifted = {":": "semicolon", "$": "4"}
+        shifted = {":": "semicolon", "$": "4", "_": "minus"}
         for key in text:
             if key in shifted:
                 self.chord("shift", shifted[key])
@@ -77,6 +83,20 @@ class Desk:
         time.sleep(1)
         for down in (True, False):
             self.control.send({"type": "btn", "data": {"down": down, "button": "left"}})
+
+
+def disks(work: Path, machine: str, downloads: dict) -> list:
+    """the machine whose root is `machine`, what it has downloaded and where its pictures go. It has
+    each of `downloads` by its name there, a file or a folder, beside its gpu's driver"""
+    held, pictures = work / "downloads", work / "pictures"
+    held.mkdir()
+    pictures.mkdir()
+    here = Path(__file__).parent / "screen"
+    for name, source in {"packages": "/packages", "picture.py": here / "picture.py", "shell/0-screen.sh": here / "shell.sh", **downloads}.items():
+        (held / name).parent.mkdir(exist_ok=True)
+        (shutil.copytree if Path(source).is_dir() else shutil.copy)(source, held / name)
+    return [filesystem(work, "root", Path(machine), "8G"), filesystem(work, "downloads", held, "3G"),
+            filesystem(work, "pictures", pictures, "64M")]
 
 
 @contextlib.contextmanager
@@ -112,16 +132,10 @@ def on_screen(work: Path, disks: list, boot: Path, logs: Path, name: str):
 
 
 def prove(proof: Proof, desk: Desk):
-    def shows(name: str, picture: str, *colors: str, hides: tuple = (), before: str = "sleep 2"):
-        """the screen holds a block of each of `colors`, and answers where"""
-        return proof.expect(name, f"{before}; picture {picture}", shows=(r"screen \d+x\d+", *(f"{color} at" for color in colors)),
-                            hides=tuple(f"{color} at" for color in hides))
-
     # the guest's, and said to be: no run here is of a card
     by_gpu = "shown by a software gpu"
     proof.expect("a person's machine with a screen, a seat and no window server", "\n".join([
-        "sudo mount -o ro /dev/vdb /mnt", "sudo mkdir /pictures", "sudo mount /dev/vdc /pictures",
-        "sudo pacman --noconfirm --needed -U /mnt/packages/*.pkg.tar.zst >/tmp/install 2>&1 || tail /tmp/install",
+        READY,
         # which an installed Arch has at its terminal and the container's image leaves off
         "sudo systemctl start getty@tty1; cp -r /mnt/page ~/page && mkfifo /tmp/desk",
         "ls /dev/dri; ! pgrep -l 'Xorg|weston|sway'", "pacman -Q linux vulkan-virtio vulkan-icd-loader seatd"]),
@@ -138,7 +152,7 @@ def prove(proof: Proof, desk: Desk):
     proof.expect("with no driver a gpu asked for is refused, and why is said",
                  "BEFORE=VK_DRIVER_FILES=/none page 'no gpu shows this screen: .*no driver' --screen-driver=gpu && ended")
     proof.expect("..and the cpu shows the page where none was asked for", "BEFORE=VK_DRIVER_FILES=/none page 'shown by the cpu'")
-    shows("..on the screen", "cpu", "green", hides=("blue", "orange"))
+    proof.picture("..on the screen", "cpu", "green", hides=("blue", "orange"))
     proof.expect("..as it does where the gpu is a software one", "ended && page 'shown by the cpu' && ended")
     # the device a gpu draws by, whose screen is another file
     proof.expect("a gpu whose device may not be opened is refused, and why is said",
@@ -147,18 +161,18 @@ def prove(proof: Proof, desk: Desk):
 
     # worked
     proof.expect("the gpu shows the page", f"page 'first frames are on the screen' --screen-driver=gpu && grep -o 'shown by.*' /tmp/page.log", shows=(by_gpu,))
-    first = shows("..on the screen", "first", "green", hides=("blue", "orange"), before="sleep 4")
+    first = proof.picture("..on the screen", "first", "green", hides=("blue", "orange"), before="sleep 4")
     desk.key("tab")
     desk.key("ret")
-    shows("..a key opens a block", "key", "blue", "green", hides=("orange",))
+    proof.picture("..a key opens a block", "key", "blue", "green", hides=("orange",))
     desk.key("ret")
-    shows("..and closes it", "key-again", "green", hides=("blue",))
+    proof.picture("..and closes it", "key-again", "green", hides=("blue",))
     size, green = (re.search(pattern, first) for pattern in (r"screen (\d+)x(\d+)", r"green at (\d+),(\d+)"))
     at = None
     if size and green:
         at = [int(green[part]) / int(size[part]) for part in (1, 2)]
         desk.click(*at)
-        output = shows("..a click where the pointer is drawn opens the other", "click", "orange", hides=("blue",))
+        output = proof.picture("..a click where the pointer is drawn opens the other", "click", "orange", hides=("blue",))
         proof.report("..the pointer drawn by the device", "pointer drawn" in output, output, time.monotonic())
 
     # left and returned to, by the keys a person has for it
@@ -169,7 +183,7 @@ def prove(proof: Proof, desk: Desk):
 
     for turn in ("first", "second"):
         leaves(f"ctrl+alt+F3 leaves for another terminal a {turn} time, the screen given up")
-        shows("..and alt+F1 returns to the page as it was", f"back-{turn}", "orange", hides=("blue",), before="sleep 6")
+        proof.picture("..and alt+F1 returns to the page as it was", f"back-{turn}", "orange", hides=("blue",), before="sleep 6")
     # a frame is then on its way as the screen is taken
     desk.key("tab", True)
     leaves("..it is given up while each frame changes, a key held down")
@@ -177,7 +191,7 @@ def prove(proof: Proof, desk: Desk):
     proof.expect("..the page still worked", "sleep 6; cat /sys/class/tty/tty0/active; pidof beet-linux && held && ! grep -i panicked /tmp/page.log && grep 'another login session' /tmp/page.log", shows=("tty1",))
     if at:
         desk.click(*at)
-        shows("..and is worked", "after-held", "green", hides=("orange",))
+        proof.picture("..and is worked", "after-held", "green", hides=("orange",))
     proof.expect("at rest it takes under a tenth of a second of cpu in ten",
                  "ticks() { awk '{print $14+$15}' /proc/$(pidof beet-linux)/stat; }\nsleep 5; from=$(ticks); sleep 10; "
                  "took=$(($(ticks) - from)); echo \"$took hundredths\"; test $took -lt 10")
@@ -186,7 +200,7 @@ def prove(proof: Proof, desk: Desk):
     proof.expect("it ends when interrupted, having said nothing went wrong",
                  "ended && sleep 1; tail -1 /tmp/page.log; said_nothing_wrong /tmp/page.log", shows=("exited 130",))
     proof.expect("a second run takes the seat", f"page '{by_gpu}' --screen-driver=gpu")
-    shows("..its page on the screen", "second-run", "green", hides=("blue", "orange"), before="sleep 4")
+    proof.picture("..its page on the screen", "second-run", "green", hides=("blue", "orange"), before="sleep 4")
     proof.expect("..and ends", "ended")
     # what a machine with a real gpu is asked to run
     proof.expect("`screen-here.sh` shows it, has it leave and return and ends it, beside whatever has the screen",
@@ -202,17 +216,12 @@ def main() -> int:
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        downloads, pictures = work / "downloads", work / "pictures"
-        pictures.mkdir()
-        shutil.copytree("/packages", downloads / "packages")
-        shutil.copy(args.runtime, downloads / "beet-linux")
-        for script in ("screen/picture.py", "screen/checks.sh", "screen-here.sh"):
-            shutil.copy(Path(__file__).parent / script, downloads)
-        (downloads / "desk").write_text(DESK)
-        shutil.copytree(args.page, downloads / "page")
-        disks = [filesystem(work, "root", Path("/guest"), "6G"), filesystem(work, "downloads", downloads, "3G"),
-                 filesystem(work, "pictures", pictures, "64M")]
-        with on_screen(work, disks, Path("/guest/boot"), args.logs, "screen") as (guest, desk):
+        here = Path(__file__).parent
+        (work / "desk").write_text(DESK)
+        machine = disks(work, "/guest", {
+            "beet-linux": args.runtime, "page": args.page, "desk": work / "desk",
+            "screen-here.sh": here / "screen-here.sh", "screen/checks.sh": here / "screen/checks.sh"})
+        with on_screen(work, machine, Path("/guest/boot"), args.logs, "screen") as (guest, desk):
             proof = Proof(guest)
             prove(proof, desk)
     return 1 if proof.failed else 0

@@ -1,6 +1,7 @@
 # Maintainer: the Beet project <https://github.com/mrchantey/beet_linux>
-# Wraps the beet a green night built and tested, so nothing compiles here. `just cli arch/pin`
-# moves it to another night, writing the three values below and the checksums.
+# Wraps the beet a green night released, built from sources that passed and started before it was
+# uploaded, so nothing compiles here. `just cli arch/pin` moves it to another night, writing the values
+# below and the checksums.
 _night=
 _version=
 pkgname=beet-bin
@@ -16,7 +17,7 @@ provides=("beet=$pkgver")
 # `beets`, the music library manager, owns `/usr/bin/beet` too
 conflicts=(beet beets)
 install=$pkgname.install
-# the file installed is the file that passed, byte for byte
+# the file installed is the file released, byte for byte
 options=(!strip !debug)
 source=("beet-$_night.zst::$url/releases/download/nightly-$_night/beet-$CARCH-unknown-linux-gnu.zst"
 	"beet-$_night.tar.gz::$url/archive/refs/tags/nightly-$_night.tar.gz"

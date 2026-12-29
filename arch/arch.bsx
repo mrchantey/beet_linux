@@ -5,7 +5,7 @@ its folder alone builds with `makepkg`. The entry names the `package`, a folder
 beside this, and slots its verbs beneath it.
 -->
 <StringField name="package"/>
-<ArchPackage name=$prop:package>
+<PacmanPackage name=$prop:package>
 	<!-- archlinux:base-devel as pulled on 2026-12-26; pacman resolves against
 	     archive.archlinux.org's day, its packages verified by the base's keyring -->
 	<BuildContainer
@@ -13,4 +13,4 @@ beside this, and slots its verbs beneath it.
 		digest="sha256:613150716391086bf7646b7d88e1db59ce11b4f608cb9f78c5b0ea1a77431181"
 		snapshot="20261225T000000Z"/>
 	<slot/>
-</ArchPackage>
+</PacmanPackage>

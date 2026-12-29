@@ -1,0 +1,16 @@
+<!--
+The pages a desktop shows what it runs by: a terminal, and a window of a program
+Beet did not build. Each is read by the key its url gives, so a desktop names
+this package and mounts the ones it opens:
+
+    <Package name="desk">
+    	<Dependency path="../desktop-pages"/>
+    </Package>
+    ..
+    <Route path="shell"><Shell page="/terminal" label="Terminal"/></Route>
+    <Route path="terminal/:key" {ScenePage{document:"desktop-pages/Terminal.bsx"}}/>
+-->
+<Package name="desktop-pages" version="0.1.0">
+	<Export path="Terminal.bsx"/>
+	<Export path="WaylandWindow.bsx"/>
+</Package>

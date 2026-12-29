@@ -69,6 +69,32 @@ impl BuildContainer {
 	/// The base image pinned by digest, ie `docker.io/library/debian@sha256:..`.
 	pub fn base(&self) -> String { format!("{}@{}", self.image, self.digest) }
 
+	/// The container `holder` declares by its one child of `containers`, `None`
+	/// where it has none, refusing several and one not pinned.
+	pub fn declared(
+		holder: &str,
+		mut containers: Vec<Self>,
+	) -> Result<Option<Self>> {
+		if containers.len() > 1 {
+			bevybail!(
+				"{holder} declares {} build containers, expected one",
+				containers.len()
+			);
+		}
+		let container = containers.pop();
+		if let Some(container) = &container {
+			container.validate()?;
+		}
+		container.xok()
+	}
+
+	/// The container `holder` [declares](Self::declared), refusing none too.
+	pub fn required(holder: &str, containers: Vec<Self>) -> Result<Self> {
+		Self::declared(holder, containers)?.ok_or_else(|| {
+			bevyhow!("{holder} declares 0 build containers, expected one")
+		})
+	}
+
 	/// Refuses a base not pinned by a sha256 digest or a malformed snapshot.
 	pub fn validate(&self) -> Result<()> {
 		let digest = self.digest.strip_prefix("sha256:").unwrap_or_default();

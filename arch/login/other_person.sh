@@ -1,6 +1,6 @@
 #!/bin/bash
 # What the machine's other person tries, logged in beside the one whose sockets `/tmp/sockets` lists,
-# then a desktop of their own, shown by the graphics card or not at all. Each answer is a line of `/tmp/visitor`.
+# then a desktop of their own, shown by the graphics card or not at all. Each answer is a line of `/tmp/other-person`.
 {
 	id -un
 	while read -r socket; do
@@ -14,5 +14,5 @@ except OSError as err:
 PYTHON
 	done </tmp/sockets
 	echo tried
-} >/tmp/visitor 2>&1
+} >/tmp/other-person 2>&1
 exec beet-desktop --screen-driver=gpu

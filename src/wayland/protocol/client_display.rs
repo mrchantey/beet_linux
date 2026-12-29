@@ -182,6 +182,24 @@ impl ClientDisplay {
 		self.state.windows[index].names()
 	}
 
+	/// Whether its client may say which launch a window is for
+	/// ([`take_activated`](Self::take_activated)).
+	pub fn activates(&self) -> bool { self.state.activations.is_bound }
+
+	/// Each window its client has said a launch's token of since, by its
+	/// index.
+	pub fn take_activated(&mut self) -> Vec<(SmolStr, usize)> {
+		core::mem::take(&mut self.state.activations.said)
+			.into_iter()
+			.filter_map(|(token, surface)| {
+				let index = self.state.windows.iter().position(|window| {
+					window.surface.wl_surface() == &surface
+				})?;
+				(token, index).xsome()
+			})
+			.collect()
+	}
+
 	/// Every popup shown by a window that has an entity, by its index, the
 	/// lowest first: that entity, and the popup's rectangle in the pixels of
 	/// the window's frame.

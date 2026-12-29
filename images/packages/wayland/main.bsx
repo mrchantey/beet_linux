@@ -11,6 +11,7 @@ it with a color of its own, which `images/test.sh` reads off the screen.
 -->
 <Package name="beet-wayland" version="0.1.0">
 	<Dependency path="../../../../beet/packages/workspace"/>
+	<Dependency path="../../../packages/desktop-pages"/>
 	<Runtime name="beet" platform="linux-arm64" features=["cli", "display", "wayland"]/>
 </Package>
 <Collection name="org.beet.ui.pane"/>
@@ -34,6 +35,6 @@ it with a color of its own, which `images/test.sh` reads off the screen.
 					page="/wayland-window" label="Weston Terminal"/>
 			</Route>
 		</Environment>
-		<Route path="wayland-window/:key" {ScenePage{document:"WaylandWindow.bsx"}}/>
+		<Route path="wayland-window/:key" {ScenePage{document:"desktop-pages/WaylandWindow.bsx"}}/>
 	</Router>
 </CallOnReady>

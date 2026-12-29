@@ -1,21 +1,20 @@
-# What the desktop's proof watches the guest by, sourced on its console by `../session.py`.
+# What the desktop's proof watches the guest by, sourced on its console by `../login.py` after
+# `../screen/shell.sh`.
 
 # desktop_of <person>: the runtime showing their desktop, and not the one holding their terminals
 desktop_of() { pgrep -u "$1" -f -- '^/usr/lib/beet-desktop-bin/beet-linux --server=screen,'; }
 # holder_of <person>: the one holding their terminals
 holder_of() { pgrep -u "$1" -f -- '^/usr/lib/beet-desktop-bin/beet-linux --server=holder'; }
-# within <seconds> <command..>: until the command passes
-within() {
-	local try=$(($1 * 2))
-	shift
-	until "$@" >/dev/null 2>&1; do
-		try=$((try - 1))
-		[ "$try" -gt 0 ] || return 1
-		sleep 0.5
-	done
+# another_desktop <person> <pid>: they have a desktop other than that one
+another_desktop() {
+	local desktop
+	desktop=$(desktop_of "$1") && [ "$desktop" != "$2" ]
 }
-# without <command..>: passes where the command fails
-without() { ! "$@"; }
+# starts_again <person>: their desktop, lost, is there again
+starts_again() {
+	local lost
+	lost=$(desktop_of "$1") && kill -KILL "$lost" && within 60 another_desktop "$1" "$lost"
+}
 # told_since <mark>: what the desktops have said since `mark`, a time `date +%s` gave
 told_since() { sudo journalctl --boot --quiet --output=cat --identifier=beet-desktop --since="@$1"; }
 # shown_since <mark>: a desktop's page is on the screen, having been put there since `mark`
@@ -32,6 +31,5 @@ seat() {
 	session=$(loginctl show-seat seat0 --property=ActiveSession --value)
 	loginctl show-session "$session" --property=Name --property=Type --property=Desktop --property=Class
 }
-picture() { sudo python3 /mnt/picture.py "$1"; }
 # is_light: something bright fills most of the screen, which the workspace's own pages do not
 is_light() { picture light | grep -q '^screen .* light'; }

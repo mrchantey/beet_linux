@@ -4,8 +4,7 @@ use beet::prelude::*;
 
 /// The applications a [`DesktopEntries`] of its page's router mounts, a control
 /// for each by name, opening it in the place of the pane this is in. It follows
-/// them as they are installed and removed, and has them read as it is shown,
-/// which finds a folder of them made since.
+/// them as they are installed and removed.
 ///
 /// ```bsx
 /// <ApplicationList aria-label="Applications"/>
@@ -13,9 +12,6 @@ use beet::prelude::*;
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("nav"), DrawnApplications)]
-#[component(on_add = hook_ext::entity_hook(|entity| {
-	entity.commands().queue(ApplicationList::refresh);
-}))]
 pub struct ApplicationList;
 
 impl ElementAttributes for ApplicationList {
@@ -27,17 +23,6 @@ impl ElementAttributes for ApplicationList {
 pub(super) struct DrawnApplications(Vec<(SmolStr, SmolStr)>);
 
 impl ApplicationList {
-	/// Reads the entries of each [`DesktopEntries`] again.
-	fn refresh(world: &mut World) -> Result {
-		let entries = world
-			.query_filtered::<Entity, With<DesktopEntries>>()
-			.iter(world)
-			.collect::<Vec<_>>();
-		entries.into_iter().try_for_each(|entries| {
-			DesktopEntries::refresh(world.entity_mut(entries))
-		})
-	}
-
 	/// System: draws a control for each application where they are not those
 	/// last drawn.
 	pub(super) fn draw(

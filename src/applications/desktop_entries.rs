@@ -4,7 +4,7 @@ use crate::prelude::*;
 use beet::prelude::*;
 
 /// Mounts beneath its route a route for each application whoever this process
-/// runs as may open, by their desktop entries ([`DesktopEntryFolders`]), and
+/// runs as may open, by their desktop entries ([`DesktopEntryDirectories`]), and
 /// again as those change.
 ///
 /// ```bsx
@@ -30,17 +30,17 @@ pub struct DesktopEntries {
 	pub terminal_page: SmolStr,
 	/// What keeps an application worked in a terminal running.
 	pub held: ShellHeld,
-	/// The folders read, the first deciding, those of whoever this process
-	/// runs as unless given ([`DesktopEntryFolders::of_process`]).
-	pub folders: Vec<AbsPath>,
+	/// The directories read, the first deciding, those of whoever this process
+	/// runs as unless given ([`DesktopEntryDirectories::of_process`]).
+	pub directories: Vec<AbsPath>,
 }
 
-/// The watch on one folder of a [`DesktopEntries`].
+/// Beneath a [`DesktopEntries`], the watch on one of its directories.
 #[derive(Debug, Clone, PartialEq, Eq, Component)]
 struct WatchesEntries(AbsPath);
 
 impl DesktopEntries {
-	/// How long a change to its folders is let settle, a package manager
+	/// How long a change to its directories is let settle, a package manager
 	/// writing the files of one application over a while.
 	const SETTLES: Duration = Duration::from_millis(500);
 
@@ -51,13 +51,11 @@ impl DesktopEntries {
 		let Some(declared) = entity.get::<Self>().cloned() else {
 			return OK;
 		};
-		let folders = match declared.folders.is_empty() {
-			true => DesktopEntryFolders::of_process(),
-			false => DesktopEntryFolders::new(
-				declared.folders.iter().cloned().map(Into::into),
-			),
+		let directories = match declared.directories.is_empty() {
+			true => DesktopEntryDirectories::of_process(),
+			false => DesktopEntryDirectories::new(declared.directories.clone()),
 		};
-		let mut entries = folders.read(&DesktopEntryReader::of_process());
+		let mut entries = directories.read(&DesktopEntryReader::of_process());
 		let id = entity.id();
 		entity.world_scope(|world| {
 			// 1. those there are still are left, and the rest go
@@ -80,32 +78,32 @@ impl DesktopEntries {
 					.into_iter()
 					.try_for_each(|entry| declared.mount(world, id, entry))
 			})?;
-			// 3. a folder made since is watched
+			// 3. each directory is watched, there or not
 			let watched = world
 				.query::<(&WatchesEntries, &ChildOf)>()
 				.iter(world)
 				.filter(|(_, parent)| parent.parent() == id)
 				.map(|(watch, _)| watch.0.clone())
 				.collect::<Vec<_>>();
-			for folder in folders.existing() {
-				let folder = AbsPath::new(folder)?;
-				if !watched.contains(&folder) {
-					world.spawn(Self::watch(id, folder));
-				}
+			for directory in directories
+				.iter()
+				.filter(|directory| !watched.contains(directory))
+			{
+				world.spawn(Self::watch(id, directory.clone()));
 			}
 			OK
 		})
 	}
 
-	/// The watch on `folder` for `entries`, which reads them again.
-	fn watch(entries: Entity, folder: AbsPath) -> impl Bundle {
+	/// The watch on `directory` for `entries`, which reads them again.
+	fn watch(entries: Entity, directory: AbsPath) -> impl Bundle {
 		(
 			ChildOf(entries),
-			WatchesEntries(folder.clone()),
+			WatchesEntries(directory.clone()),
 			OnSpawn::observe(move |_: On<DirEvent>, mut commands: Commands| {
 				commands.entity(entries).queue(Self::refresh);
 			}),
-			FsWatcher::new(folder)
+			FsWatcher::new(directory)
 				.with_filter(GlobFilter::default().with_include("*.desktop"))
 				.with_debounce(Self::SETTLES),
 		)

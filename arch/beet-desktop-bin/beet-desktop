@@ -3,7 +3,7 @@
 # A login screen starts it, or a person at a terminal of the machine's own.
 #
 # A desktop that is lost starts again where it was, its terminals held by `beet-holder.service`. One
-# lost three times within half a minute of starting is given up for the login screen. What it says is
+# lost three times in a row, each within half a minute of starting, is given up for the login screen. What it says is
 # in the journal: `journalctl --user --identifier=beet-desktop`.
 runtime=/usr/lib/beet-desktop-bin/beet-linux
 package=/usr/share/beet-desktop-bin/beet_linux/arch/desktop
@@ -13,9 +13,9 @@ export XDG_CURRENT_DESKTOP=${XDG_CURRENT_DESKTOP:-Beet} XDG_SESSION_TYPE=wayland
 systemctl --user import-environment PATH XDG_CURRENT_DESKTOP
 systemctl --user start beet-holder.service
 
-# asked to end, by the machine shutting down or its login screen, it ends as it does for `Ctrl+C`
+# asked to end, by the machine shutting down or its login screen, the runtime exits and so does this
 asked=
-trap 'asked=yes; kill -INT "$desktop" 2>/dev/null' TERM HUP INT
+trap 'asked=yes; kill "$desktop" 2>/dev/null' TERM HUP INT
 lost=0
 until [ "$asked" ]; do
 	started=$SECONDS
@@ -24,13 +24,14 @@ until [ "$asked" ]; do
 	RUST_LOG=${RUST_LOG:-beet_linux::display=info} systemd-cat --identifier=beet-desktop \
 		"$runtime" --server=screen,wayland --entry=main.bsx --package="fs:$package" "$@" &
 	desktop=$!
+	# asked as this one was starting
+	[ -z "$asked" ] || kill "$desktop"
 	# a signal taken ends the first wait and not the desktop
 	wait "$desktop"
 	code=$?
 	[ -z "$asked" ] || wait "$desktop"
 	[ "$code" != 0 ] || exit 0
-	[ $((SECONDS - started)) -lt 30 ] || lost=0
-	lost=$((lost + 1))
+	if [ $((SECONDS - started)) -lt 30 ]; then lost=$((lost + 1)); else lost=0; fi
 	[ "$lost" -lt 3 ] || exit "$code"
 	sleep 1
 done
