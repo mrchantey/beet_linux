@@ -1,0 +1,20 @@
+[Unit]
+Description=Beet holder, keeping each terminal's program beyond the runtime showing it
+ConditionPathExists=/usr/share/beet/package
+
+[Service]
+User=beet
+ExecStart=/usr/bin/beet --server=holder
+CacheDirectory=beet
+Environment=HOME=/var/cache/beet XDG_CACHE_HOME=/var/cache XDG_STATE_HOME=/run/beet
+Restart=always
+# each program runs in a cgroup of its own beneath this unit's, which no login's systemd is here to make
+Delegate=yes
+DelegateSubgroup=holder
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/beet
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -4,7 +4,8 @@
 # wrong pins, inputs and undeclared additions, boots to readiness in QEMU and opens a recovery shell
 # on its console. One with a package is ready only once its runtime answers, one with a screen
 # shows it and hears its keyboard and pointer, a kiosk shows its page through each way it can
-# fail, and a workspace opens the programs of others, holds each to its sandbox and outlives them.
+# fail, a workspace opens the programs of others, holds each to its sandbox and outlives them, and
+# one in a terminal is kept through its runtime's restarts.
 # A netboot board's audit also refuses each forbidden variant, and a rebuild reproduces everything it
 # serves.
 #
@@ -220,6 +221,77 @@ QemuDirect)
 			--step "type:answered() { wget -SO- http://127.0.0.1:8337/\$1/launch 2>&1 | grep -oE '(HTTP/1.1|error:.*) [0-9]{3}' | grep -oE '[0-9]{3}' | head -1; }" \
 			--step 'type:echo undeclared-$(answered bash)' --step 'wait:^undeclared-404' \
 			--step 'type:echo declared-$(answered foot)' --step 'wait:^declared-403' --step "hides:$foot"
+	elif [[ " $BEET_LAYERS " == *" images/fragments/terminal "* ]]; then
+		# what the counter draws: a band for the last of its keys pressed, or for none, which is its
+		# own memory, so one started again shows none, and one once it is resized since
+		none=404040 one=2060c0 two=20a060 three=c06020 resized=a02060
+		is_shell=
+		[[ " $BEET_LAYERS " != *" images/fragments/shell "* ]] || is_shell=1
+		# the menu's controls in order: what each opener starts, the page of keys, then each closed pane
+		open_counter=(--step key:alt-o --step key:ret --step "shows:$none")
+		menu=(--step key:alt-o ${is_shell:+--step key:tab} --step key:tab)
+		runtime_answers=(--step 'type:/usr/libexec/beet/runtime-marker 120' --step "wait:^$build")
+		shell=(--append "systemd.debug_shell=$BEET_CONSOLE")
+		# the first counter's process, a moment's child of its own aside
+		counter='counter() { pidof counter | tr " " "\n" | sort -n | head -1; }'
+
+		expect "a program in a terminal is typed into, left for a page and found again still running" 0 \
+			"BEET_READY $build" -- \
+			"$repo/images/vm.sh" "$board" "$image" "${open_counter[@]}" --step key:1 --step "shows:$one" --step screenshot:terminal \
+			--step key:alt-w --step "hides:$one" "${menu[@]}" --step key:ret --step screenshot:keys \
+			"${menu[@]}" --step key:tab --step key:ret --step "shows:$one"
+
+		# a key reaches the focused one alone, and what is resized is told so
+		expect "two programs in terminals side by side are typed into apart, and one is resized" 0 \
+			"BEET_READY $build" -- \
+			"$repo/images/vm.sh" "$board" "$image" "${open_counter[@]}" --step key:1 --step "shows:$one" --step "hides:$resized" \
+			"${open_counter[@]}" --step "shows:$resized" --step key:2 --step "beside:$one,$two" \
+			--step key:alt-left --step key:3 --step "beside:$three,$two" --step "hides:$resized" \
+			--step key:shift-alt-right --step "shows:$resized" --step screenshot:resized
+
+		expect "a program goes on through its runtime stopping and being killed" 0 'step wait:.held-1-same' -- \
+			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+			"${open_counter[@]}" --step key:1 --step "shows:$one" --step "type:$counter" \
+			--step 'type:before=$(counter); echo began-$(wc -w <<<"$before")' --step 'wait:^began-1' \
+			--step 'type:systemctl restart beet-runtime' --step "hides:$one" "${runtime_answers[@]}" --step "shows:$one" \
+			--step 'type:systemctl kill -s KILL beet-runtime' --step "hides:$one" "${runtime_answers[@]}" --step "shows:$one" \
+			--step key:2 --step "shows:$two" \
+			--step 'type:after=$(counter); echo held-$(wc -w <<<"$after")-$([ "$after" = "$before" ] && echo same)' --step 'wait:^held-1-same'
+
+		# read of the kernel rather than asked of the program: what it has of the machine, whose it is,
+		# its network, which is a loopback of its own, how the image is mounted and its memory's ceiling
+		sees='n=0; for path in dev/dri dev/input dev/fb0 dev/tty1 dev/vda run/seatd.sock run/beet data; do [ ! -e /proc/$(counter)/root/$path ] || { n=$((n + 1)); echo $path; }; done; echo sees-$n'
+		holds='at=/proc/$(counter); echo sandbox-$(ls -ld $at | awk "{ print \$3 }")-$(grep -c : $at/net/dev)-$(awk "\$5 == \"/usr\" { print substr(\$6, 1, 2) }" $at/mountinfo)-$(cat /sys/fs/cgroup/system.slice/beet-holder.service/beet-env-*.scope/memory.max)'
+		expect "a program in a terminal is an unprivileged account's, with no device, network or data" 0 \
+			'step wait:.sees-0' 'step wait:.sandbox' -- \
+			"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" "${open_counter[@]}" --step "type:$counter" \
+			--step 'type:[ -e /proc/$(counter)/root/usr/libexec/beet/counter ] && echo found-$((40 + 2))' --step 'wait:^found-42' \
+			--step "type:$sees" --step 'wait:^sees-0' --step "type:$holds" --step 'wait:^sandbox-beet-1-ro-[0-9]+'
+
+		if [ -n "$is_shell" ]; then
+			# each key of a line typed at the guest's own keyboard, then return
+			keys() {
+				local line=$1 key i
+				for ((i = 0; i < ${#line}; i++)); do
+					key=${line:i:1}
+					case $key in ' ') key=spc ;; /) key=slash ;; esac
+					printf -- '--step\nkey:%s\n' "$key"
+				done
+				printf -- '--step\nkey:ret\n'
+			}
+			readarray -t run_counter < <(keys /usr/libexec/beet/counter)
+			readarray -t leave < <(keys exit)
+			# how many shells the runtime's account has
+			shells='shells() { grep -l "^Uid:.$(id -u beet)" $(pidof bash | sed "s#[0-9]*#/proc/&/status#g") 2>/dev/null | wc -l; }'
+			expect "a shell in a terminal has its job stopped by Ctrl-C and is left" 0 'step wait:.left-0' -- \
+				"$repo/images/vm.sh" "$board" "$image" "${shell[@]}" \
+				--step key:alt-o --step key:tab --step key:ret \
+				--step "type:$shells" --step 'type:until [ $(shells) -gt 0 ]; do sleep 1; done; sleep 5; echo opened-$((40 + 2))' --step 'wait:^opened-42' \
+				--step screenshot:shell "${run_counter[@]}" --step "shows:$none" --step key:1 --step "shows:$one" \
+				--step key:ctrl-c --step "hides:$one" "${run_counter[@]}" --step "shows:$none" --step key:2 --step "shows:$two" \
+				--step key:ctrl-c --step "hides:$two" "${leave[@]}" \
+				--step 'type:while [ $(shells) -gt 0 ]; do sleep 1; done; echo left-$(shells)' --step 'wait:^left-0'
+		fi
 	elif [[ " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
 		# the page's own colors: what a key opens, what the pointer opens and what it points at
 		by_key=2060c0 by_pointer=c06020 pointed=20a060
