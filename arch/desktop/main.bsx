@@ -12,10 +12,11 @@ there still where this runtime is started again.
 -->
 <Package name="arch-desktop" version="0.1.0">
 	<Dependency path="../../../beet/packages/workspace"/>
+	<Dependency path="../../packages/desktop-pages"/>
 </Package>
 <Collection name="org.beet.ui.pane"/>
 <CallOnReady {(ScreenServer{default_boot:true}, WaylandServer, SweepDescendants)}>
-	<RequireCfg cfg="feature:login_session || feature:desktop"/>
+	<RequireCfg cfg="feature:login_session"/>
 	<RuntimeConfig title="Desktop" description="A workspace of pages, terminals and applications"/>
 	<FsStore path="~/.local/share/beet/desktop" {(JsonTableStore{path:"records"}, UserTableStore)}/>
 	<Router {Layout(Document("workspace/Shell.bsx"))}>
@@ -26,8 +27,9 @@ there still where this runtime is started again.
 				<DesktopEntries page="/wayland-window" terminal_page="/terminal" held=Service/>
 			</Route>
 		</Environment>
-		<Route path="terminal/:key" {ScenePage{document:"Terminal.bsx"}}/>
-		<Route path="wayland-window/:key" {ScenePage{document:"WaylandWindow.bsx"}}/>
+		<Route path="terminal/:key" {ScenePage{document:"desktop-pages/Terminal.bsx"}}/>
+		<Route path="wayland-window/:key" {ScenePage{document:"desktop-pages/WaylandWindow.bsx"}}/>
+		<Route path="keys" {(ScenePage{document:"workspace/keys.bsx"}, PageRoute, RouteMeta{sidebar_label:"Keys", order:90})}/>
 		<RoutesFolder src="routes"/>
 	</Router>
 </CallOnReady>

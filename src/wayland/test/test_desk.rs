@@ -12,7 +12,7 @@ pub struct Desk {
 	pub panel: Entity,
 	/// Where clients are launched from.
 	pub room: Entity,
-	engine: TestEngine,
+	pub engine: TestEngine,
 }
 
 /// Starts [`TestClient`]s in this process and any other program on the
@@ -26,17 +26,25 @@ pub struct TestEngine {
 	/// What each scripted client told to be the only one was given.
 	#[reflect(ignore)]
 	only: Arc<Mutex<HashSet<Vec<SmolStr>>>>,
+	/// The activation token each scripted client was launched with.
+	#[reflect(ignore)]
+	tokens: Arc<Mutex<Vec<SmolStr>>>,
 }
 
 impl TestEngine {
 	/// The command a [`TestClient`] is, given its title and its color, and
 	/// [`ONLY`](Self::ONLY) for one that exits at once where it runs already.
-	const SCRIPTED: &'static str = "scripted";
-	const ONLY: &'static str = "only";
+	pub const SCRIPTED: &'static str = "scripted";
+	pub const ONLY: &'static str = "only";
 
 	/// The last scripted client started, held by whoever takes it.
 	pub fn take_client(&self) -> Option<TestClient> {
 		self.clients.lock().unwrap().pop()
+	}
+
+	/// The token of the scripted client started last.
+	pub fn last_token(&self) -> SmolStr {
+		self.tokens.lock().unwrap().last().unwrap().clone()
 	}
 }
 
@@ -66,6 +74,12 @@ impl EnvironmentEngineProvider for TestEngine {
 				)
 			});
 		}
+		self.tokens.lock().unwrap().push(
+			envs.iter()
+				.find(|(name, _)| name == "XDG_ACTIVATION_TOKEN")
+				.map(|(_, token)| token.clone())
+				.unwrap(),
+		);
 		if process.args().iter().any(|arg| arg == Self::ONLY)
 			&& !self.only.lock().unwrap().insert(process.args().to_vec())
 		{

@@ -176,16 +176,10 @@ impl KioskPins {
 	/// Refuses no container or several, a malformed one, a role missing,
 	/// declared twice or not a kiosk's, and a source not pinned by sha256.
 	pub fn new(
-		mut containers: Vec<BuildContainer>,
+		containers: Vec<BuildContainer>,
 		mut sources: Vec<ImageSource>,
 	) -> Result<Self> {
-		let container = match containers.len() {
-			1 => containers.remove(0),
-			count => bevybail!(
-				"the kiosk declares {count} build containers, expected one"
-			),
-		};
-		container.validate()?;
+		let container = BuildContainer::required("the kiosk", containers)?;
 		for source in &sources {
 			source.validate()?;
 			if !KioskApk::ROLES.contains(&source.role) {

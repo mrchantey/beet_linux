@@ -1,11 +1,13 @@
 //! [`DesktopEntry`], one application as its package describes it.
 use beet::prelude::*;
+use std::ffi::OsStr;
+use std::path::Path;
 
 /// An application a person may open, on the route of its own that opens it.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct DesktopEntry {
-	/// What names it, its file's path in the folder it was read from, ie
+	/// What names it, its file's path in the directory it was read from, ie
 	/// `firefox` or `org.kde.kate`.
 	pub id: SmolStr,
 	/// What the person reads, in their language where the entry has it.
@@ -28,8 +30,9 @@ pub struct DesktopEntryReader {
 	pub locales: Vec<SmolStr>,
 	/// What this desktop is called, ie `Beet`.
 	pub desktops: Vec<SmolStr>,
-	/// The folders a program named by no path is found in.
-	pub programs: Vec<std::path::PathBuf>,
+	/// The `PATH` a program named by no path is found on, the system's own
+	/// where `None`.
+	pub path: Option<SmolStr>,
 }
 
 /// The first group of a desktop entry, `[Desktop Entry]`.
@@ -53,10 +56,7 @@ impl DesktopEntryReader {
 				.filter(|desktop| !desktop.is_empty())
 				.map(SmolStr::from)
 				.collect(),
-			programs: std::env::split_paths(
-				var("PATH").unwrap_or_default().as_str(),
-			)
-			.collect(),
+			path: var("PATH"),
 		}
 	}
 
@@ -165,21 +165,14 @@ impl DesktopEntryReader {
 		only.is_none().xok()
 	}
 
-	/// Whether `program`, a path or a name, is one that may be run.
+	/// Whether `program`, a path or a name, is one this person may run.
 	fn has_program(&self, program: &str) -> bool {
-		use std::os::unix::fs::PermissionsExt;
-		let runs = |path: std::path::PathBuf| {
-			path.metadata().is_ok_and(|data| {
-				data.is_file() && data.permissions().mode() & 0o111 != 0
-			})
-		};
-		match program.contains('/') {
-			true => runs(program.into()),
-			false => self
-				.programs
-				.iter()
-				.any(|folder| runs(folder.join(program))),
-		}
+		process_ext::find_program(
+			program,
+			self.path.as_deref().map(OsStr::new),
+			Path::new("/"),
+		)
+		.is_ok()
 	}
 }
 

@@ -39,6 +39,7 @@ use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_subcompositor::WlSubcompositor;
 use wayland_client::protocol::wl_subsurface::WlSubsurface;
 use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 use wayland_protocols::xdg::shell::client::xdg_popup;
 use wayland_protocols::xdg::shell::client::xdg_popup::XdgPopup;
 use wayland_protocols::xdg::shell::client::xdg_positioner::Anchor;
@@ -96,6 +97,9 @@ pub enum Order {
 	OpenAnother([u8; 4]),
 	/// Close it.
 	CloseAnother,
+	/// Say that the window it opened beside its first, or its first where there
+	/// is no other, is for the launch given this token.
+	Activate(SmolStr),
 	/// Show a part of its own at a place of the window, filled with a color,
 	/// committed ahead of the window. It asks to be told of a frame before it
 	/// is the window's.
@@ -114,6 +118,7 @@ pub enum Order {
 	Exit,
 	/// Be gone in the middle of filling the window with a color, once that is
 	/// sent and before anything is heard of it.
+	#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 	Vanish([u8; 4]),
 }
 
@@ -219,6 +224,8 @@ impl TestClient {
 
 struct ClientState {
 	globals: Globals,
+	/// All its server offers.
+	offered: GlobalList,
 	hears: mpsc::Sender<Heard>,
 	queue: QueueHandle<Self>,
 	color: [u8; 4],
@@ -244,6 +251,9 @@ struct Globals {
 	shm: WlShm,
 	shell: XdgWmBase,
 	seat: WlSeat,
+	/// Bound by the first that says what a window is for, so one that never
+	/// does is a program with no way to.
+	activation: Option<XdgActivationV1>,
 }
 
 /// A surface with the one buffer it draws in.
@@ -426,12 +436,14 @@ impl ClientState {
 			registry_queue_init(connection).unwrap();
 		let queue = events.handle();
 		globals.bind::<WlOutput, _, _>(&queue, 2..=4, ()).unwrap();
+		let offered = globals;
 		let globals = Globals {
-			compositor: globals.bind(&queue, 4..=6, ()).unwrap(),
-			subcompositor: globals.bind(&queue, 1..=1, ()).unwrap(),
-			shm: globals.bind(&queue, 1..=1, ()).unwrap(),
-			shell: globals.bind(&queue, 1..=6, ()).unwrap(),
-			seat: globals.bind(&queue, 1..=5, ()).unwrap(),
+			compositor: offered.bind(&queue, 4..=6, ()).unwrap(),
+			subcompositor: offered.bind(&queue, 1..=1, ()).unwrap(),
+			shm: offered.bind(&queue, 1..=1, ()).unwrap(),
+			shell: offered.bind(&queue, 1..=6, ()).unwrap(),
+			seat: offered.bind(&queue, 1..=5, ()).unwrap(),
+			activation: None,
 		};
 		globals.seat.get_keyboard(&queue, ());
 		globals.seat.get_pointer(&queue, ());
@@ -439,6 +451,7 @@ impl ClientState {
 		let toplevel = globals.toplevel(&queue, &mut window, title);
 		let mut client = Self {
 			globals,
+			offered,
 			hears,
 			queue,
 			color,
@@ -552,6 +565,20 @@ impl ClientState {
 				let toplevel =
 					self.globals.toplevel(&self.queue, &mut window, "another");
 				self.another = Some((window, toplevel, color));
+			}
+			Order::Activate(token) => {
+				let surface = self
+					.another
+					.as_ref()
+					.map_or(&self.window.surface, |(window, ..)| {
+						&window.surface
+					});
+				self.globals
+					.activation
+					.get_or_insert_with(|| {
+						self.offered.bind(&self.queue, 1..=1, ()).unwrap()
+					})
+					.activate(token.into(), surface);
 			}
 			Order::CloseAnother => {
 				let (window, toplevel, _) = self.another.take().unwrap();
@@ -901,6 +928,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for ClientState {
 }
 
 delegate_noop!(ClientState: ignore WlCompositor);
+delegate_noop!(ClientState: XdgActivationV1);
 delegate_noop!(ClientState: ignore WlSubcompositor);
 delegate_noop!(ClientState: ignore WlSubsurface);
 delegate_noop!(ClientState: ignore WlShm);

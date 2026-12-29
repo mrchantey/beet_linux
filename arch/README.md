@@ -1,6 +1,6 @@
 # Beet on Arch Linux
 
-Two Pacman packages, each of a runtime a green night built and tested, for `x86_64`. Neither is in the AUR.
+Two Pacman packages, each of a runtime a green night released, for `x86_64`: built once from sources whose every test passed, and seen to start before it was uploaded. The tests ran on builds of their own, not on that file. Neither is in the AUR.
 
 | Package | What it is |
 | --- | --- |
@@ -70,7 +70,7 @@ It asks for no administrator and starts no service of the machine's. The screen,
 | the package is removed | go on until their last login ends | the same |
 | they log out | end with their last login | end |
 
-`beet-holder.service`, a unit of their own systemd, holds the terminals. The desktop starts it, and nothing enables it. A desktop lost three times, each within half a minute of starting, is given up for the login screen. What it said is in the journal, `journalctl --user --identifier=beet-desktop`.
+`beet-holder.service`, a unit of their own systemd, holds the terminals. The desktop starts it, and nothing enables it. A desktop lost three times in a row, each within half a minute of starting, is given up for the login screen. What it said is in the journal, `journalctl --user --identifier=beet-desktop`.
 
 ### Whose files
 
@@ -121,6 +121,6 @@ cargo build --release --no-default-features --features login_session
 just cli arch/desktop/test --runtime=target/release/beet-linux
 ```
 
-`arch/desktop/test` boots an Arch machine with that screen, a login screen (greetd with tuigreet), another desktop (Weston) and two people, and works it by its keyboard and pointer alone, the console only watching and installing. Beet is installed and chosen at the login screen. Firefox comes from Arch's own repositories while the list of applications is open, is opened from it and shows a local page, which takes a key, a click and a menu of its own. A terminal is typed in beside it. The second person logs in at another terminal, is refused both of the first's sockets and has a desktop of their own at once. Then the runtime is killed, the package upgraded under a desktop in use, and removed, Weston starting again after each and the machine's other files the same throughout. The pictures are kept under `out/arch/logs/session-pictures`.
+`arch/desktop/test` boots an Arch machine with that screen, a login screen (greetd with tuigreet), another desktop (Weston) and two people, and works it by its keyboard and pointer alone, the console only watching and installing. Beet is installed and chosen at the login screen. Firefox comes from Arch's own repositories while the list of applications is open, is opened from it and shows a local page, which takes a key, a click and a menu of its own. A terminal is typed in beside it. The second person logs in at another terminal, is refused both of the first's sockets and has a desktop of their own at once. Then the runtime is killed, the package upgraded under a desktop in use, the runtime killed until it is given up, its script ended by a signal, and the package removed, Weston starting again after each and the machine's other files the same throughout. The pictures are kept under `out/arch/logs/login-pictures`.
 
 The first person's desktop finds the guest's software GPU and passes it over for the CPU, as it should, and the second's asks for that GPU by name. So the guest proves both ways a desktop is drawn, and not a real GPU's driver. That is looked at on a machine with one: log out, choose `Beet`, and `journalctl --user --identifier=beet-desktop | grep 'shown by'` names what draws it.

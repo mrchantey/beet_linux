@@ -54,7 +54,7 @@ impl ElementAttributes for WaylandView {
 pub(super) fn serve_client(
 	client: In<Entity>,
 	mut clients: Query<(&mut WaylandClient, &mut ClientDisplay)>,
-	mut windows: Query<(&mut WaylandWindow, &mut PixelFrame)>,
+	mut windows: Query<(&mut WaylandWindow, &mut PixelFrame, &Subject)>,
 	mut popups: Query<&mut WaylandPopup>,
 	mut commands: Commands,
 ) -> Result {
@@ -72,29 +72,49 @@ pub(super) fn serve_client(
 		commands.entity(closed).try_despawn();
 	}
 	// 2. each window is named and painted
+	let activated = display.take_activated();
+	let activates = display.activates();
 	for index in 0..display.window_count() {
 		let [title, app_id] = display.window_names(index);
 		let named = WaylandWindow { title, app_id };
-		match *display.window_entity(index) {
+		let tokens = activated
+			.iter()
+			.filter(|(_, window)| *window == index)
+			.map(|(token, _)| token.clone())
+			.collect::<Vec<_>>();
+		let key = match *display.window_entity(index) {
 			Some(entity) => {
-				let (mut window, frame) = windows.get_mut(entity)?;
+				let (mut window, frame, subject) = windows.get_mut(entity)?;
 				window.set_if_neq(named);
 				display.paint(index, frame)?;
+				subject.key.clone()
 			}
 			None => {
 				let mut frame = PixelFrame::filled(UVec2::ZERO, [0; 4]);
 				display.paint(index, &mut frame)?;
+				let key = owner.open_window(match (&*tokens, activates) {
+					([], false) => LaunchGuess::Oldest,
+					([], true) => LaunchGuess::Only,
+					_ => LaunchGuess::Never,
+				});
 				let entity = commands
 					.spawn((
 						ChildOf(client),
 						named,
-						Subject::new(owner.window_key()),
+						Subject::new(key.clone()),
 						SubjectOwner(owner.owner().clone()),
 						frame,
 					))
 					.id();
 				*display.window_entity(index) = Some(entity);
+				key
 			}
+		};
+		for token in tokens {
+			let (owner, key) = (owner.owner().clone(), key.clone());
+			commands.queue(move |world: &mut World| {
+				WaylandClient::activate(world, &owner, &token, &key);
+			});
 		}
 	}
 	// 3. each popup is where it is

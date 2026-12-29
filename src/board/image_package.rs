@@ -304,6 +304,33 @@ mod test {
 </Package>
 <p>hello</p>"#;
 
+	/// Each package an image of this repository holds compiles from what is
+	/// laid out for it alone, the packages it depends on among that.
+	#[beet::test(timeout_ms = 60_000)]
+	async fn lays_out_each_package_here() {
+		let repository = AbsPath::workspace_root();
+		let packages =
+			ReadDir::dirs(repository.join("images/packages")).unwrap();
+		packages.is_empty().xpect_false();
+		for source in packages {
+			let dir = TempDir::new().unwrap();
+			let package = ImagePackage {
+				source: AbsPath::new(source).unwrap(),
+				root: dir.join("package"),
+				platform: Platform::LinuxArm64,
+				sysroot: dir.join("staging"),
+				repository: repository.clone(),
+			};
+			// a workspace's collection names a type of its panes
+			<(AsyncPlugin, ScenePlugin, PanesPlugin)>::world()
+				.run_async_local_then(async move |world| {
+					package.lay_out_package(&world).await
+				})
+				.await
+				.unwrap();
+		}
+	}
+
 	#[beet::test]
 	async fn lays_out_the_package_its_pages_runtime_and_nothing_beside() {
 		let dir = TempDir::new().unwrap();

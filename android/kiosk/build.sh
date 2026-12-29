@@ -26,8 +26,8 @@ for arg in "$@"; do
 	*) echo "refused: unknown argument $arg" >&2; exit 2 ;;
 	esac
 done
-containerfile=$kiosk/Containerfile
 . "$repo/images/container.sh"
+pin_container kiosk "$kiosk/container" "" CONTAINER_BASE DEBIAN_SNAPSHOT
 require_pins GRADLE_URL GRADLE_VERSION GRADLE_SHA256 \
 	ANDROID_PLATFORM_URL ANDROID_PLATFORM_VERSION ANDROID_PLATFORM_SHA256 \
 	ANDROID_BUILD_TOOLS_URL ANDROID_BUILD_TOOLS_VERSION ANDROID_BUILD_TOOLS_SHA256

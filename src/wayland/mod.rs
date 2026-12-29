@@ -59,6 +59,7 @@
 //! | `zxdg_decoration_manager_v1` | 1 | always server side, so a client draws no title bar |
 //! | `wl_seat` | 9 | a keyboard and a pointer |
 //! | `wl_data_device_manager` | 3 | what a user pastes, and copying and dragging within one client |
+//! | `xdg_activation_v1` | 1 | which launch a window is for, by the `XDG_ACTIVATION_TOKEN` that launch was given; it never takes focus |
 //! | `wl_output` | 4 | one, of the largest scale of any of the client's windows, each that of the view holding its lease, rounded to a whole one |
 //!
 //! # What is not
@@ -79,7 +80,6 @@
 //! - `wp_cursor_shape_manager_v1`: a cursor a client sets is never shown.
 //! - `zwp_pointer_constraints_v1`, `zwp_relative_pointer_manager_v1`,
 //!   `wl_touch`, tablets and gestures.
-//! - `xdg_activation_v1`: a client never takes focus.
 //! - `zwlr_layer_shell_v1`, `ext_session_lock_v1`, `zwlr_screencopy_manager_v1`
 //!   and whatever else is a desktop's own, none of which a program is given.
 //! - Xwayland, so no X11 program.

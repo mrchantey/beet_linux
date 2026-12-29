@@ -171,7 +171,7 @@ beet = { path = "../beet", default-features = false, features = [
 # the client the Wayland server's tests script, as smithay's own server crates
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 # the beet harness main is `beet::test_main!()` in `lib.rs`
 [lib]

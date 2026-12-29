@@ -88,6 +88,8 @@ pub(super) struct ProtocolState {
 	// kept so its global is
 	_decoration: XdgDecorationState,
 	output: Output,
+	/// The launches it says its windows are for.
+	pub activations: Activations,
 	pub seat: Seat<Self>,
 	/// What the client may have kept here, all its connections together.
 	pub allowance: PixelAllowance,
@@ -206,6 +208,7 @@ impl ProtocolState {
 			shm: ShmState::new::<Self>(handle, []),
 			data_device: DataDeviceState::new::<Self>(handle),
 			_decoration: XdgDecorationState::new::<Self>(handle),
+			activations: Activations::new(handle),
 			seats,
 			output,
 			seat,

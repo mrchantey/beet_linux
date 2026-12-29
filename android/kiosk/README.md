@@ -23,7 +23,7 @@ The credential is the `kiosk` user's in the `proxy` realm, the password the reco
 
 ## The build
 
-`build.sh` runs Gradle in the container `Containerfile` describes, a JDK over the pinned Debian base and snapshot, with Gradle and the Android SDK platform and build tools as files `kiosk.bsx` pins by sha256. Every other input, AGP, GeckoView and both their closures, resolves only from the repositories `settings.gradle` names, `org.mozilla` only from Mozilla's, each checked against `gradle/verification-metadata.xml`. That file changes only by `kiosk-build --write-verification-metadata`, which records what the build resolves for review.
+`build.sh` runs Gradle in the container `container/Containerfile` describes, a JDK over the pinned Debian base and snapshot, with Gradle and the Android SDK platform and build tools as files `kiosk.bsx` pins by sha256. Every other input, AGP, GeckoView and both their closures, resolves only from the repositories `settings.gradle` names, `org.mozilla` only from Mozilla's, each checked against `gradle/verification-metadata.xml`. That file changes only by `kiosk-build --write-verification-metadata`, which records what the build resolves for review.
 
 The APK is the same bytes every build, which `--twice` checks by building again from a fresh copy:
 

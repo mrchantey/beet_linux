@@ -7,20 +7,20 @@ use beet::prelude::*;
 /// snapshot is a day of archive.archlinux.org.
 ///
 /// ```bsx
-/// <ArchPackage name="beet-bin">
+/// <PacmanPackage name="beet-bin">
 /// 	<BuildContainer image="docker.io/archlinux/archlinux" digest="sha256:613150716391086bf7646b7d88e1db59ce11b4f608cb9f78c5b0ea1a77431181" snapshot="20261225T000000Z"/>
 /// 	<slot/>
-/// </ArchPackage>
+/// </PacmanPackage>
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
-pub struct ArchPackage {
+pub struct PacmanPackage {
 	/// The package's name and its folder's, ie `beet-bin`, which
 	/// `arch/package.sh` refuses to go without.
 	pub name: SmolStr,
 }
 
-impl ArchPackage {
+impl PacmanPackage {
 	/// The run of `verb` for the package `entity` is authored under, refusing
 	/// no container or several.
 	async fn run(
@@ -45,25 +45,21 @@ impl ArchPackage {
 				(package, containers).xok()
 			})
 			.await??;
-		let [container] = containers.as_slice() else {
-			bevybail!(
-				"package `{}` declares {} build containers, expected one",
-				package.name,
-				containers.len()
-			);
-		};
+		let container = BuildContainer::required(
+			&format!("package `{}`", package.name),
+			containers,
+		)?;
 		ImageRun::with_env(
-			ImageScript::ArchPackage,
+			ImageScript::PacmanPackage,
 			[verb.into(), package.name].into_iter().chain(args),
-			Self::env(container)?,
+			Self::env(&container),
 		)
 		.xok()
 	}
 
 	/// The environment `arch/package.sh` reads: the base image, and the day
 	/// its packages are archived under, ie `2026/12/25`.
-	fn env(container: &BuildContainer) -> Result<Vec<(SmolStr, SmolStr)>> {
-		container.validate()?;
+	fn env(container: &BuildContainer) -> Vec<(SmolStr, SmolStr)> {
 		let day = &container.snapshot;
 		vec![
 			("ARCH_BASE".into(), container.base().into()),
@@ -72,17 +68,16 @@ impl ArchPackage {
 				format!("{}/{}/{}", &day[..4], &day[4..6], &day[6..8]).into(),
 			),
 		]
-		.xok()
 	}
 }
 
-/// Moves the package to a night's released beet: fetches it, writes its
-/// version and checksums into the `PKGBUILD` for review, and refuses a night
-/// that released nothing.
+/// Moves the package to a night's release of its runtime: fetches that and the
+/// sources of the night, writes Beet's version, the night and each checksum
+/// into the `PKGBUILD` for review, and refuses a night that released nothing.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
-pub async fn PinArchPackage(
+pub async fn PinPacmanPackage(
 	/// The night whose release the package wraps, ie `2026-12-27`.
 	#[param]
 	night: String,
@@ -91,7 +86,7 @@ pub async fn PinArchPackage(
 	dry_run: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	ArchPackage::run(&cx.caller, "pin", [night.into()])
+	PacmanPackage::run(&cx.caller, "pin", [night.into()])
 		.await?
 		.dispatch(dry_run)
 		.await
@@ -102,13 +97,13 @@ pub async fn PinArchPackage(
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
-pub async fn BuildArchPackage(
+pub async fn BuildPacmanPackage(
 	/// Print the command and its pinned environment without running it.
 	#[param]
 	dry_run: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	ArchPackage::run(&cx.caller, "build", [])
+	PacmanPackage::run(&cx.caller, "build", [])
 		.await?
 		.dispatch(dry_run)
 		.await
@@ -120,7 +115,7 @@ pub async fn BuildArchPackage(
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
-pub async fn TestArchPackage(
+pub async fn TestPacmanPackage(
 	/// The runtime the package holds, built on this machine to stand for two
 	/// nights in place of the packages built, ie
 	/// `../beet/target/release/beet`.
@@ -131,7 +126,7 @@ pub async fn TestArchPackage(
 	dry_run: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	ArchPackage::run(&cx.caller, "test", runtime.map(SmolStr::from))
+	PacmanPackage::run(&cx.caller, "test", runtime.map(SmolStr::from))
 		.await?
 		.dispatch(dry_run)
 		.await
@@ -154,7 +149,7 @@ pub async fn TestArchScreen(
 	dry_run: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	ArchPackage::run(&cx.caller, "screen", [runtime.into()])
+	PacmanPackage::run(&cx.caller, "screen", [runtime.into()])
 		.await?
 		.dispatch(dry_run)
 		.await
@@ -174,11 +169,24 @@ mod test {
 
 	#[beet::test]
 	fn the_snapshot_is_a_day_of_the_archive() {
-		let env = ArchPackage::env(&container("20261225T000000Z")).unwrap();
-		env[1]
+		PacmanPackage::env(&container("20261225T000000Z"))[1]
 			.clone()
 			.xpect_eq(("ARCH_DAY".into(), "2026/12/25".into()));
-		ArchPackage::env(&container("2026-12-25")).xpect_err();
+	}
+
+	#[beet::test]
+	fn a_container_is_one_and_pinned() {
+		let pinned = || container("20261225T000000Z");
+		for (containers, fault) in [
+			(vec![], "0 build containers"),
+			(vec![pinned(), pinned()], "2 build containers"),
+			(vec![container("2026-12-25")], "not a timestamp"),
+		] {
+			BuildContainer::required("package `beet-bin`", containers)
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(fault);
+		}
 	}
 
 	/// Each package `main.bsx` declares is the one declaration, given a name.
@@ -238,7 +246,7 @@ mod test {
 			AsyncRunner::settle_async_tasks(world).await;
 			world.update_local();
 			world
-				.query::<&ArchPackage>()
+				.query::<&PacmanPackage>()
 				.single(world)
 				.unwrap()
 				.name

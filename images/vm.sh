@@ -9,6 +9,7 @@ usage="usage: images/vm.sh <board> <image> [vm.py options]"
 board=${1:?$usage} image=${2:?$usage}
 shift 2
 . "$repo/images/container.sh"
+pin_image_container
 require_pins BEET_BOOT
 ensure_container
 mkdir -p "$repo/out/vm"

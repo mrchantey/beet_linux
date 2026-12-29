@@ -16,6 +16,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 usage="usage: images/build.sh <board> <image> sysroot|image"
 board=${1:?$usage} image=${2:?$usage} stage=${3:?$usage}
 . "$repo/images/container.sh"
+pin_image_container
 require_pins BEET_BOARD BEET_IMAGE BEET_LAYERS BEET_DATA_DEVICE BUILDROOT_URL BUILDROOT_VERSION BUILDROOT_SHA256 \
 	BEET_KERNEL_URL BEET_KERNEL_VERSION BEET_KERNEL_SHA256
 [ "$BEET_BOARD/$BEET_IMAGE" = "$board/$image" ] ||

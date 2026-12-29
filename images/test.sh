@@ -15,6 +15,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 usage="usage: images/test.sh <board> <image>"
 board=${1:?$usage} image=${2:?$usage}
 . "$repo/images/container.sh"
+pin_image_container
 require_pins BEET_BOARD BEET_BOOT BEET_CONSOLE BEET_LAYERS BUILDROOT_VERSION BUILDROOT_SHA256 BEET_KERNEL_SHA256
 objdir=$repo/out/buildroot/$board/$image
 images=$objdir/images

@@ -33,7 +33,9 @@ fmt *args:
 
 # The native suite (the beet harness; pass `--snap` to update snapshots).
 test *args:
-	cargo test --features=desktop,gpu_screen {{args}}
+	cargo test --features=desktop {{args}}
+	# the runtime a night releases for a login session, as it is built for that
+	cargo test --no-default-features --features=login_session {{args}}
 	# what an image with a screen is built with, its page the cpu's to show
 	cargo check --features=cli,display
 

@@ -16,6 +16,7 @@ machine's tools and no file of a person's, and reaches no network.
 -->
 <Package name="desktop" version="0.1.0">
 	<Dependency path="../../../beet/packages/workspace"/>
+	<Dependency path="../../packages/desktop-pages"/>
 </Package>
 <Collection name="org.beet.ui.pane"/>
 <CallOnReady {(WindowServer, WaylandServer, SweepDescendants)}>
@@ -28,8 +29,8 @@ machine's tools and no file of a person's, and reaches no network.
 		<Environment name="programs" home="/tmp" inherit=["PATH"] envs={LC_ALL:"C.UTF-8"} {HakoniwaEngine}>
 			<Route path="program"><WaylandLauncher command="foot" page="/wayland-window" label="Program"/></Route>
 		</Environment>
-		<Route path="terminal/:key" {ScenePage{document:"Terminal.bsx"}}/>
-		<Route path="wayland-window/:key" {ScenePage{document:"WaylandWindow.bsx"}}/>
+		<Route path="terminal/:key" {ScenePage{document:"desktop-pages/Terminal.bsx"}}/>
+		<Route path="wayland-window/:key" {ScenePage{document:"desktop-pages/WaylandWindow.bsx"}}/>
 		<RoutesFolder src="routes"/>
 	</Router>
 </CallOnReady>

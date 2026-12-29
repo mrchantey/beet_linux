@@ -1,17 +1,17 @@
 //! The desktop of a login session, `arch/desktop`, on a surface of pixels in
 //! memory: what is installed is opened from its page, a scripted program in
 //! place of each application.
-use super::desktop::*;
+use super::desktop_host::*;
 use super::*;
 
 const DOCUMENTS: &[&str] = &[
 	"beet_linux/arch/desktop/main.bsx",
-	"beet_linux/arch/desktop/Terminal.bsx",
-	"beet_linux/arch/desktop/TerminalOf.bsx",
-	"beet_linux/arch/desktop/WaylandWindow.bsx",
-	"beet_linux/arch/desktop/WaylandWindowOf.bsx",
+	"beet_linux/packages/desktop-pages/main.bsx",
+	"beet_linux/packages/desktop-pages/Terminal.bsx",
+	"beet_linux/packages/desktop-pages/TerminalOf.bsx",
+	"beet_linux/packages/desktop-pages/WaylandWindow.bsx",
+	"beet_linux/packages/desktop-pages/WaylandWindowOf.bsx",
 	"beet_linux/arch/desktop/routes/applications.bsx",
-	"beet_linux/arch/desktop/routes/keys.bsx",
 	"beet_linux/arch/desktop/routes/log-out.bsx",
 	"beet/packages/workspace/main.bsx",
 	"beet/packages/workspace/Workspace.bsx",
@@ -19,22 +19,24 @@ const DOCUMENTS: &[&str] = &[
 	"beet/packages/workspace/templates/Shell.bsx",
 ];
 
-/// The desktop of a machine whose desktop entries are in a folder of a test's.
-struct Session {
+/// The desktop of a machine whose desktop entries are in a directory of a test's.
+struct LoginDesktop {
 	host: PixelHost,
 	entries: TempDir,
 }
 
-impl Session {
+impl LoginDesktop {
 	/// The desktop booted, `entries` installed, each a name and its other
 	/// lines.
 	async fn boot(entries: &[(&str, &str)]) -> Self {
-		let folder = TempDir::new().unwrap();
+		let directory = TempDir::new().unwrap();
 		for (name, lines) in entries {
-			Self::write(&folder, name, lines);
+			Self::write(&directory, name, lines);
 		}
-		let host =
-			desktop::boot(fwd_path!("beet_linux/arch/desktop"), DOCUMENTS, &[
+		let host = desktop_host::boot(
+			fwd_path!("beet_linux/arch/desktop"),
+			DOCUMENTS,
+			&[
 				(
 					r#"<FsStore path="~/.local/share/beet/desktop" "#,
 					"<Entity ".to_string(),
@@ -42,20 +44,21 @@ impl Session {
 				(r#"held="service""#, r#"held="runtime""#.into()),
 				(
 					"held=Service",
-					format!(r#"held=Runtime folders=["{}"]"#, &*folder),
+					format!(r#"held=Runtime directories=["{}"]"#, &*directory),
 				),
 				("{DirectEngine}", "{TestEngine}".into()),
-			])
-			.await;
+			],
+		)
+		.await;
 		Self {
 			host,
-			entries: folder,
+			entries: directory,
 		}
 	}
 
-	fn write(folder: &TempDir, name: &str, lines: &str) {
+	fn write(directory: &TempDir, name: &str, lines: &str) {
 		fs_ext::write(
-			folder.join(format!("{}.desktop", name.to_lowercase())),
+			directory.join(format!("{}.desktop", name.to_lowercase())),
 			format!(
 				"[Desktop Entry]\nType=Application\nName={name}\n{lines}\n"
 			),
@@ -76,7 +79,7 @@ const SCRIPTED: &str = r#"Exec=scripted "Blue one" 0,0,255,255 %U"#;
 /// terminal, and neither is on the menu itself.
 #[beet::test(timeout_ms = 60_000)]
 async fn opens_what_is_installed() {
-	let mut session = Session::boot(&[
+	let mut desktop = LoginDesktop::boot(&[
 		("Radio", SCRIPTED),
 		(
 			"Clock",
@@ -86,50 +89,59 @@ Exec=sh -c "echo ticks: \\$0; cat" %c"#,
 		("Secret", "NoDisplay=true\nExec=scripted"),
 	])
 	.await;
-	let host = &mut session.host;
+	let host = &mut desktop.host;
 	host.wait_for("Applications").await;
 	host.shows("Radio").await.xpect_false();
 	host.click_text("Applications").await;
 	host.wait_for("Radio").await;
 	host.shows("Secret").await.xpect_false();
 	let radio = open_scripted(host, "Radio").await;
-	session.arranged().await.xpect_eq("Radio");
-	let host = &mut session.host;
+	desktop.arranged().await.xpect_eq("Radio");
+	let host = &mut desktop.host;
 	host.click_text("Applications").await;
 	host.click_text("Clock").await;
 	host.wait_for("ticks: Clock").await;
 	host.wait_for_absence("Secret").await;
-	session.arranged().await.xpect_eq("Radio Clock");
+	desktop.arranged().await.xpect_eq("Radio Clock");
 	drop(radio);
-	session.host.wait_for("This has ended.").await;
+	desktop.host.wait_for("This has ended.").await;
 }
 
 /// The page follows what a package manager does, one opened running on as its
 /// entry goes.
 #[beet::test(timeout_ms = 60_000)]
 async fn follows_what_is_installed_and_removed() {
-	let mut session = Session::boot(&[("Radio", SCRIPTED)]).await;
-	let host = &mut session.host;
+	let mut desktop = LoginDesktop::boot(&[("Radio", SCRIPTED)]).await;
+	let host = &mut desktop.host;
 	host.click_text("Applications").await;
 	let _radio = open_scripted(host, "Radio").await;
 	host.click_text("Applications").await;
 	host.wait_for_count("Radio", 2).await;
-	Session::write(&session.entries, "Kettle", SCRIPTED);
+	LoginDesktop::write(&desktop.entries, "Kettle", SCRIPTED);
 	host.wait_for("Kettle").await;
-	fs_ext::remove(session.entries.join("radio.desktop")).unwrap();
+	fs_ext::remove(desktop.entries.join("radio.desktop")).unwrap();
 	// its pane's own title alone is left
 	host.wait_for_count("Radio", 1).await;
 	host.shows("This has ended.").await.xpect_false();
 	let _kettle = open_scripted(host, "Kettle").await;
-	session.arranged().await.xpect_eq("Radio Kettle");
+	desktop.arranged().await.xpect_eq("Radio Kettle");
+}
+
+/// What each key does is a page of the menu, the workspace package's own.
+#[beet::test(timeout_ms = 60_000)]
+async fn tells_what_each_key_does() {
+	let mut desktop = LoginDesktop::boot(&[]).await;
+	let host = &mut desktop.host;
+	host.click_text("Keys").await;
+	host.wait_for("Goes to the pane to the left.").await;
 }
 
 /// The way out ends the runtime once it is pressed, and not as its page is
 /// opened.
 #[beet::test(timeout_ms = 60_000)]
 async fn logs_out() {
-	let mut session = Session::boot(&[]).await;
-	let host = &mut session.host;
+	let mut desktop = LoginDesktop::boot(&[]).await;
+	let host = &mut desktop.host;
 	host.click_text("Log out").await;
 	host.wait_for("unsaved work").await;
 	// a press is steps past what an exit is there for
@@ -150,8 +162,8 @@ async fn logs_out() {
 /// goes as the dialog does.
 #[beet::test(timeout_ms = 60_000)]
 async fn shows_a_programs_next_window_while_it_is_open() {
-	let mut session = Session::boot(&[("Radio", SCRIPTED)]).await;
-	let host = &mut session.host;
+	let mut desktop = LoginDesktop::boot(&[("Radio", SCRIPTED)]).await;
+	let host = &mut desktop.host;
 	host.click_text("Applications").await;
 	let radio = open_scripted(host, "Radio").await;
 	let panes = |host: &mut PixelHost| {
@@ -181,16 +193,16 @@ async fn shows_a_programs_next_window_while_it_is_open() {
 	})
 	.await;
 	host.shows("This has ended.").await.xpect_false();
-	session.arranged().await.xpect_eq("Radio");
+	desktop.arranged().await.xpect_eq("Radio");
 }
 
 /// The window a program opens as its first closes is where that one was, called
 /// as it was.
 #[beet::test(timeout_ms = 60_000)]
 async fn shows_the_next_window_where_the_first_was() {
-	let mut session =
-		Session::boot(&[("Radio", SCRIPTED), ("Kettle", SCRIPTED)]).await;
-	let host = &mut session.host;
+	let mut desktop =
+		LoginDesktop::boot(&[("Radio", SCRIPTED), ("Kettle", SCRIPTED)]).await;
+	let host = &mut desktop.host;
 	host.click_text("Applications").await;
 	let radio = open_scripted(host, "Radio").await;
 	host.click_text("Applications").await;
@@ -198,15 +210,15 @@ async fn shows_the_next_window_where_the_first_was() {
 	host.wait_for_arrangement("Radio Kettle*").await;
 	order(host, &radio, Order::Reopen).await;
 	host.wait_for_absence("This has ended.").await;
-	session.arranged().await.xpect_eq("Radio Kettle");
+	desktop.arranged().await.xpect_eq("Radio Kettle");
 }
 
 /// A pane its user has gone on from is no longer its program's, so the next
 /// window opens beside it.
 #[beet::test(timeout_ms = 60_000)]
 async fn leaves_a_pane_gone_on_from() {
-	let mut session = Session::boot(&[("Radio", SCRIPTED)]).await;
-	let host = &mut session.host;
+	let mut desktop = LoginDesktop::boot(&[("Radio", SCRIPTED)]).await;
+	let host = &mut desktop.host;
 	host.click_text("Applications").await;
 	let radio = open_scripted(host, "Radio").await;
 	let world = host.app.world_mut();
@@ -227,7 +239,7 @@ async fn leaves_a_pane_gone_on_from() {
 		(world.query::<&Pane>().iter(world).count() == 2).then_some(())
 	})
 	.await;
-	session.arranged().await.xpect_eq("Keys Radio");
+	desktop.arranged().await.xpect_eq("Keys Radio");
 }
 
 /// A program running already is asked again for a window as a browser is, the
@@ -237,9 +249,9 @@ async fn leaves_a_pane_gone_on_from() {
 async fn shows_what_a_program_running_already_opens() {
 	const ONLY: &str = r#"Exec=scripted "Blue one" 0,0,255,255 only"#;
 	// two names for the one program
-	let mut session =
-		Session::boot(&[("Radio", ONLY), ("Wireless", ONLY)]).await;
-	let host = &mut session.host;
+	let mut desktop =
+		LoginDesktop::boot(&[("Radio", ONLY), ("Wireless", ONLY)]).await;
+	let host = &mut desktop.host;
 	host.click_text("Applications").await;
 	let radio = open_scripted(host, "Radio").await;
 	host.click_text("Applications").await;

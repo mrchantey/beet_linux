@@ -9,7 +9,8 @@
 #   arch/package.sh screen <package> <runtime>
 #                                               prove a page on the guest's own screen, by its gpu
 #
-# exit 2: a missing pin or unknown package, 3: an input failed its pin
+# exit 1: a build or a case failed, 2: a missing pin or an unknown verb, package or night, 3: the night's
+# source names no version
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$repo/out/arch
@@ -17,31 +18,25 @@ verb=${1:?usage: arch/package.sh pin|build|test|screen <package> ..}
 package=${2:?expected a package, ie beet-bin}
 shift 2
 
-for name in ARCH_BASE ARCH_DAY; do
-	[ -n "${!name:-}" ] || { echo "refused: missing pin $name, run the script through its \`just cli arch/..\` route" >&2; exit 2; }
-done
+. "$repo/images/container.sh"
+require_pins ARCH_BASE ARCH_DAY
 [ -f "$repo/arch/$package/PKGBUILD" ] || { echo "refused: unknown package $package" >&2; exit 2; }
 mkdir -p "$out"
 
-# the container's stage, tagged by the hash of its definition and pins
 stage=tools
 case $verb-$package in
 screen-*) stage=screen ;;
 test-beet-desktop-bin) stage=login ;;
 esac
-context=$repo/arch/container
-image=localhost/beet-linux-arch-$stage:$(
-	{ find "$context" -type f -print0 | sort -z | xargs -0 cat; printf '%s\n' "$ARCH_BASE" "$ARCH_DAY"; } | sha256sum | cut -c1-12
-)
-podman image exists "$image" || podman build --build-arg "ARCH_BASE=$ARCH_BASE" --build-arg "ARCH_DAY=$ARCH_DAY" \
-	--target "$stage" -t "$image" -f "$context/Containerfile" "$context"
+pin_container "arch-$stage" "$repo/arch/container" "$stage" ARCH_BASE ARCH_DAY
+ensure_container
 
 # in_container [podman options] -- <command..>: the packages read only at /arch, what is built at /out
 in_container() {
 	local options=()
 	while [ "$1" != -- ]; do options+=("$1"); shift; done
 	shift
-	podman run --rm "${options[@]}" -v "$repo/arch:/arch:ro" -v "$out:/out" "$image" "$@"
+	podman run --rm "${options[@]}" -v "$repo/arch:/arch:ro" -v "$out:/out" "$container_image" "$@"
 }
 
 # what this machine has that an emulator is faster by
@@ -108,7 +103,7 @@ test)
 
 	built=("/out/$packages/${built[0]}" "/out/$packages/${built[1]}")
 	case $package in
-	beet-desktop-bin) on_screen -- python3 -B /arch/session.py "${built[@]}" /out/logs ;;
+	beet-desktop-bin) on_screen -- python3 -B /arch/login.py "${built[@]}" /out/logs ;;
 	*) in_container "${devices[@]}" -- python3 /arch/guest.py "${built[@]}" /out/logs ;;
 	esac
 	;;

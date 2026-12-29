@@ -109,6 +109,11 @@ class Proof:
             self.failed += 1
             print("     " + detail.replace("\n", "\n     "), flush=True)
 
+    def picture(self, name: str, picture: str, *colors: str, hides: tuple = (), before: str = "sleep 3") -> str:
+        """passes where the screen holds a block of each of `colors` and none it hides, and answers where"""
+        return self.expect(name, f"{before}; picture {picture}", shows=(r"screen \d+x\d+", *(f"{color} at" for color in colors)),
+                           hides=tuple(f"{color} at" for color in hides))
+
     def page(self, name: str, shows: str, types: str = ""):
         """passes where the page opens in this terminal showing `shows` and Ctrl+C gives the prompt
         back, `types` typed into its first field"""
@@ -134,22 +139,25 @@ MACHINE = r"""machine() { sudo find /boot /etc /opt /usr /var/lib -xdev \
     \( -type d -printf '%p %m %U\n' -o -printf '%p %m %U %s %l\n' \) | sort; pacman -Q; }"""
 
 
+# what the machine held is all still there, the same: nothing of `/tmp/before` is missing now
+KEPT = "{ machine >/tmp/now; comm -23 /tmp/before /tmp/now | tee /tmp/changed; test ! -s /tmp/changed; }"
+
+
 def prove(proof: Proof):
     """install, upgrade, rollback and removal, each refusal between them"""
     package = "beet-bin"
     install = "sudo pacman --noconfirm --cachedir /mnt/depends -U"
-    # what the machine held is all still there, the same: nothing of `before` is missing now
-    kept = "{ machine >/tmp/now; comm -23 /tmp/before /tmp/now | tee /tmp/changed; test ! -s /tmp/changed; }"
-    mine = "sha256sum -c --quiet /tmp/mine"
+    # and so are the files of the person whose machine it is
+    home = "sha256sum -c --quiet /tmp/home"
 
     proof.expect("the guest is a machine in use, with no beet", "\n".join([
         "sudo mount -o ro /dev/vdb /mnt", "export LC_ALL=C", MACHINE,
         "mkdir -p ~/notes; echo 'water the beets' >~/notes/garden",
-        "sha256sum ~/notes/garden ~/.bashrc >/tmp/mine", "machine >/tmp/before",
+        "sha256sum ~/notes/garden ~/.bashrc >/tmp/home", "machine >/tmp/before",
         "wc -l </tmp/before; ! command -v beet"]))
 
     proof.expect("installs", f"{install} /mnt/older.pkg.tar.zst", hides=("another beet",))
-    proof.expect("..the machine's own files and packages are untouched", f"{kept} && {mine}")
+    proof.expect("..the machine's own files and packages are untouched", f"{KEPT} && {home}")
     proof.expect("..the runtime finds every library it links on the machine",
                  "ldd /usr/bin/beet | grep 'not found'; test $? = 1")
     proof.page("..the page opens in the terminal", "buy milk", " and oats")
@@ -159,29 +167,29 @@ def prove(proof: Proof):
         "sudo fallocate -l $(($(df --output=avail -B1 / | tail -1) - 8000000)) /var/full",
         f"{install} /mnt/newer.pkg.tar.zst; refused=$?", "sudo rm /var/full; (exit $refused)"]), 1, ("not enough free disk space",))
     proof.expect("..the installed package is whole and still the older",
-                 f"pacman -Qkk {package} && pacman -Q {package} | grep -F \"$(pacman -Qp /mnt/older.pkg.tar.zst)\" && {kept} && {mine}")
+                 f"pacman -Qkk {package} && pacman -Q {package} | grep -F \"$(pacman -Qp /mnt/older.pkg.tar.zst)\" && {KEPT} && {home}")
 
     proof.expect("another beet in a home is named and left alone", "\n".join([
         "mkdir -p ~/.cargo/bin ~/.local/state/beet-release; echo own >~/.cargo/bin/beet; touch ~/.local/state/beet-release/installed",
         f"{install} /mnt/newer.pkg.tar.zst && grep own ~/.cargo/bin/beet"]),
         shows=("another beet is installed at /home/ann/.cargo/bin/beet", "beet-release.timer"))
     proof.expect("..and the upgrade is the newer, whole", "rm -r ~/.cargo ~/.local/state/beet-release; "
-                 f"pacman -Qkk {package} && pacman -Q {package} | grep -F \"$(pacman -Qp /mnt/newer.pkg.tar.zst)\" && {kept} && {mine}")
+                 f"pacman -Qkk {package} && pacman -Q {package} | grep -F \"$(pacman -Qp /mnt/newer.pkg.tar.zst)\" && {KEPT} && {home}")
 
     proof.expect("rolls back to the package kept", f"{install} /mnt/older.pkg.tar.zst", shows=("downgrading",))
     proof.expect("..whole, and the machine's own untouched",
-                 f"pacman -Qkk {package} && pacman -Q {package} | grep -F \"$(pacman -Qp /mnt/older.pkg.tar.zst)\" && {kept} && {mine}")
+                 f"pacman -Qkk {package} && pacman -Q {package} | grep -F \"$(pacman -Qp /mnt/older.pkg.tar.zst)\" && {KEPT} && {home}")
     proof.page("..the page opens after a rollback, with what its user typed", "buy milk and oats")
 
     # Pacman verifies no unsigned package file, so it finds one cut short only as it unpacks it
     proof.expect("a package file cut short fails, and says so", f"{install} /mnt/cut-short.pkg.tar.zst", 1, ("Truncated",))
     proof.expect("..which a whole one mends, the machine's own untouched",
-                 f"{install} /mnt/older.pkg.tar.zst && pacman -Qkk {package} && {kept} && {mine}")
+                 f"{install} /mnt/older.pkg.tar.zst && pacman -Qkk {package} && {KEPT} && {home}")
     proof.page("..the page opening again", "buy milk and oats")
 
     proof.expect("removes", f"sudo pacman --noconfirm -Rs {package}")
     proof.expect("..no file of the package is left, and the machine is as it was",
-                 f"hash -r; machine | diff /tmp/before - && ! command -v beet && {mine}")
+                 f"hash -r; machine | diff /tmp/before - && ! command -v beet && {home}")
     proof.expect("..what the page kept for its user is still theirs",
                  "find ~/.local/share/beet -type f | tee /tmp/kept; test -s /tmp/kept")
 
