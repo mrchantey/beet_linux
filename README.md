@@ -45,6 +45,7 @@ It takes a Vulkan driver that shows on a screen itself, as Mesa's do for most gp
 | `display` | `<ScreenServer/>`, linking libseat, libinput, libudev and libxkbcommon |
 | `gpu_screen` | `display`, its page drawn and shown by the gpu, opening the Vulkan loader as it starts |
 | `wayland` | `--server=wayland`, linking libxkbcommon |
+| `terminal` | `display`, a workspace whose programs run in terminals, each in a sandbox |
 | `applications` | `wayland`, what a person has installed opened in a workspace, beside its shells |
 | `login_session` | [a login session's desktop](arch/desktop/main.bsx): `cli`, `applications` and `gpu_screen` |
 | `desktop` | [a desktop in a window](examples/desktop/main.bsx), `just desktop`: `cli` and `applications`, linking wgpu |

@@ -225,6 +225,8 @@ QemuDirect)
 		# what the counter draws: a band for the last of its keys pressed, or for none, which is its
 		# own memory, so one started again shows none, and one once it is resized since
 		none=404040 one=2060c0 two=20a060 three=c06020 resized=a02060
+		# the tab of the pane its user is in
+		tab=003ea8
 		is_shell=
 		[[ " $BEET_LAYERS " != *" images/fragments/shell "* ]] || is_shell=1
 		# the menu's controls in order: what each opener starts, the page of keys, then each closed pane
@@ -238,7 +240,8 @@ QemuDirect)
 		expect "a program in a terminal is typed into, left for a page and found again still running" 0 \
 			"BEET_READY $build" -- \
 			"$repo/images/vm.sh" "$board" "$image" "${open_counter[@]}" --step key:1 --step "shows:$one" --step screenshot:terminal \
-			--step key:alt-w --step "hides:$one" "${menu[@]}" --step key:ret --step screenshot:keys \
+			--step key:alt-w --step "hides:$one" --step "hides:$tab" \
+			"${menu[@]}" --step key:ret --step "shows:$tab" --step screenshot:keys --step "hides:$one" \
 			"${menu[@]}" --step key:tab --step key:ret --step "shows:$one"
 
 		# a key reaches the focused one alone, and what is resized is told so
@@ -255,7 +258,7 @@ QemuDirect)
 			--step 'type:before=$(counter); echo began-$(wc -w <<<"$before")' --step 'wait:^began-1' \
 			--step 'type:systemctl restart beet-runtime' --step "hides:$one" "${runtime_answers[@]}" --step "shows:$one" \
 			--step 'type:systemctl kill -s KILL beet-runtime' --step "hides:$one" "${runtime_answers[@]}" --step "shows:$one" \
-			--step key:2 --step "shows:$two" \
+			--step key:alt-right --step "shows:$tab" --step key:2 --step "shows:$two" \
 			--step 'type:after=$(counter); echo held-$(wc -w <<<"$after")-$([ "$after" = "$before" ] && echo same)' --step 'wait:^held-1-same'
 
 		# read of the kernel rather than asked of the program: what it has of the machine, whose it is,
