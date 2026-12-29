@@ -66,11 +66,12 @@ impl LaterWindow {
 					.or(Some(named.title.clone())),
 				opener: first.and_then(|(_, _, entry)| entry.opener.clone()),
 				// one its user has gone on from is left where it is
-				replaces: first
+				place: first
 					.filter(|(_, pane, entry)| {
 						!has_first && pane.history.current() == Some(*entry)
 					})
-					.map(|(pane, ..)| pane),
+					.map(|(pane, ..)| OpenPlace::Instead(pane))
+					.unwrap_or_default(),
 			});
 		}
 	}

@@ -184,7 +184,7 @@ async fn shows_a_programs_next_window_while_it_is_open() {
 		.world_mut()
 		.query::<&Pane>()
 		.iter(host.app.world())
-		.map(|pane| (pane.label().to_string(), pane.opener().is_some()))
+		.map(|pane| (pane.title().to_string(), pane.opener().is_some()))
 		.collect::<Vec<_>>()
 		.xpect_eq(vec![("Radio".to_string(), true); 2]);
 	order(host, &radio, Order::CloseAnother).await;
@@ -227,11 +227,7 @@ async fn leaves_a_pane_gone_on_from() {
 		.single_mut(world)
 		.unwrap()
 		.history
-		.push(PaneEntry {
-			page: "/keys".into(),
-			title: "Keys".into(),
-			opener: None,
-		});
+		.push(PaneEntry::new("/keys", "Keys"));
 	host.wait_for("Goes to the pane to the left.").await;
 	order(host, &radio, Order::Reopen).await;
 	poll(host, "a second pane", |host| {

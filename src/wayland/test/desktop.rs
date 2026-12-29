@@ -82,7 +82,7 @@ fn current(host: &mut PixelHost) -> String {
 		.world_mut()
 		.query_filtered::<&Pane, With<CurrentPane>>()
 		.single(host.app.world())
-		.map(|pane| pane.label().to_string())
+		.map(|pane| pane.title().to_string())
 		.unwrap_or_default()
 }
 
