@@ -61,9 +61,9 @@ expect "the audit refuses every forbidden variant" 0 \
 expect "the image adds what its layers declare" 0 -- \
 	"$repo/images/audit.sh" --compare "$objdir/inventory.txt" "${layers[@]}"
 
-# every fragment is refused where it is not declared
+# every fragment with something to declare is refused where it is not declared
 for fragment in "${layers[@]}"; do
-	[[ $fragment == images/fragments/* ]] || continue
+	[[ $fragment == images/fragments/* && -f $repo/$fragment/additions.txt ]] || continue
 	others=()
 	for layer in "${layers[@]}"; do [ "$layer" = "$fragment" ] || others+=("$layer"); done
 	expect "the ${fragment##*/} fragment's additions are refused undeclared" 1 'audit: undeclared ' -- \

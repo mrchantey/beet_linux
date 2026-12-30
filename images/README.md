@@ -85,7 +85,7 @@ A runtime listens on the loopback alone. A board with a network it should answer
 
 The `kiosk` fragment shows the package's own page full screen, over a board's screen fragment: `<Image name="kiosk" fragments=["screen", "kiosk"] package="images/packages/kiosk"/>`. The browser is WPE WebKit and its launcher Cog, both the pinned Buildroot's, drawing through the kernel's display driver with no compositor.
 
-`beet-kiosk.service` runs it as the `kiosk` account, each web process in WebKit's own sandbox. It waits for the runtime to answer, shows a plain error in the page's place for as long as it does not, and starts the browser again when it ends, five starts in five minutes and then no more. A page that hangs in a browser still running stays as it is.
+`beet-kiosk.service` runs it as the `kiosk` account, each web process in WebKit's own sandbox. It waits for a screen to be plugged in and for the runtime to answer, shows a plain error in the page's place for as long as it does not, and starts the browser again when it ends, five starts in five minutes and then no more. A page that hangs in a browser still running stays as it is.
 
 The unit reaches the loopback and no other host. Within it Cog's content filter, written from the page's address, holds the screen to that one page, put back in place of any other, and what the page loads to the runtime's own host.
 
@@ -93,7 +93,7 @@ A package a kiosk shows answers `/`, holds every screen it has in that page, and
 
 ## A Raspberry Pi's screen
 
-The `screen` fragment takes a seat's display, keyboard and pointer, whatever drives them. A board with hardware of its own adds that as another fragment, so an image showing nothing is without it: `vc4` is a Raspberry Pi's HDMI, ie `fragments=["screen", "vc4"]`. A USB keyboard or pointer needs nothing more, the Pi's kernel having their drivers.
+The `screen` fragment takes a seat's display, keyboard and pointer, whatever drives them. A board with hardware of its own adds that as another fragment, so an image showing nothing is without it: `vc4` is a Raspberry Pi's HDMI, ie `fragments=["screen", "vc4"]`. A USB keyboard or pointer needs nothing more, the Pi's kernel having their drivers. `vc4-gpu` beside them is its GPU, for an image whose programs draw through Mesa, ie the kiosk's browser.
 
 ## Programs with windows of their own
 

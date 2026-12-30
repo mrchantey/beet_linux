@@ -34,6 +34,8 @@ described in README.md.
 	<!-- the shared userspace and a runtime, the same package the guest runs,
 	     answering the host over the adapter by the board's overlay -->
 	<Image name="base" package="images/packages/base"/>
+	<!-- a page of its own runtime's in a browser over HDMI, the page the guest shows -->
+	<Image name="kiosk" fragments=["screen", "vc4", "vc4-gpu", "kiosk"] package="images/packages/kiosk"/>
 	<!-- the host on the adapter, a private /24 leasing the Pi's firmware .100
 	     to .199, and the address its kernel command line then gives it -->
 	<NetbootHost tftp_root="/srv/tftp/rpi3" address="10.53.14.1" board_address="10.53.14.2">

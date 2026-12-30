@@ -1,6 +1,7 @@
 #!/bin/bash
-# Shows one page of this device's runtime full screen and no other, and a plain error in its place
-# for as long as the runtime does not answer. Ends with the browser, which its unit starts again.
+# Shows one page of this device's runtime full screen and no other, once a screen is plugged in, and
+# a plain error in its place for as long as the runtime does not answer. Ends with the browser, which
+# its unit starts again.
 #
 #   kiosk <url>
 set -uo pipefail
@@ -32,6 +33,11 @@ wanted() {
 	done
 	echo "$unanswered"
 }
+
+# a browser with nothing to show on ends at once, and a screen may be plugged in at any time
+has_screen() { grep -qsx connected /sys/class/drm/*/status; }
+has_screen || echo "waiting for a screen"
+until has_screen; do sleep 1; done
 
 # a runtime that is only starting is waited for, rather than shown as an error
 /usr/libexec/beet/runtime-marker 30 >/dev/null
