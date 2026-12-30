@@ -415,12 +415,13 @@ for line in list(open(sys.argv[1]))[1:]:
 			"$repo/images/vm.sh" "$board" "$image" --step "hides:$by_key" "${open_by_key[@]}" \
 			--step "hides:$by_pointer" --step "point:$pointed" --step click:left --step "shows:$by_pointer"
 
-		# read back through the runtime's own records, whose answer ends no line
-		count="wget -qO- 'http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=com.example.screen.presses&rkey=self'; echo"
+		# asked of the runtime's own records until it answers the count $1, a press reaching them a moment
+		# after its key
+		counts='counts() { until wget -qO- "http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=com.example.screen.presses&rkey=self" | grep "count.:$1}"; do sleep 0.3; done; }'
 		expect "the count a page shows is the one its runtime answers" 0 'step wait:.count.:2' -- \
-			"$repo/images/vm.sh" "$board" "$image" "${console[@]}" --step "shows:$pointed" \
-			--step key:tab --step key:tab --step key:tab --step key:ret --step "type:$count" --step 'wait:.count.:1' \
-			--step key:ret --step "type:$count" --step 'wait:.count.:2' --step screenshot:counted
+			"$repo/images/vm.sh" "$board" "$image" "${console[@]}" --step "type:$counts" --step "shows:$pointed" \
+			--step key:tab --step key:tab --step key:tab --step key:ret --step 'type:counts 1' --step 'wait:.count.:1' \
+			--step key:ret --step 'type:counts 2' --step 'wait:.count.:2' --step screenshot:counted
 
 		# another login session's while it is on the screen, its page kept as it was
 		expect "the seat is given to another terminal and taken again" 0 "step hides:$by_key" -- \
