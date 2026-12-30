@@ -2,8 +2,8 @@
 # Wraps the beet a green night released, built from sources that passed and started before it was
 # uploaded, so nothing compiles here. `just cli arch/pin` moves it to another night, writing the values
 # below and the checksums.
-_night=
-_version=
+_night=2026-12-30
+_version=0.0.9
 pkgname=beet-bin
 # empty until a night is pinned, which makepkg refuses
 pkgver=${_night:+$_version.${_night//-/}}
@@ -23,7 +23,9 @@ source=("beet-$_night.zst::$url/releases/download/nightly-$_night/beet-$CARCH-un
 	"beet-$_night.tar.gz::$url/archive/refs/tags/nightly-$_night.tar.gz"
 	beet-todos)
 noextract=("beet-$_night.zst")
-sha256sums=()
+sha256sums=('12411c9daa26dd63304411842bd3abb6cc48ff15955e6ff2f8a61d781791f3c0'
+            '2a6ded70c6f84e343e7cffb28b89ff3ed71f1e1b0618579e5f983ec5fb5cf911'
+            'ed052c39a92b187ac69a0a76fcbd60bb209f76d828dd83e6228148de29532f5d')
 
 package() {
 	local page=$pkgdir/usr/share/$pkgname/todos licenses=$pkgdir/usr/share/licenses/$pkgname

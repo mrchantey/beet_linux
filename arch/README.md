@@ -9,7 +9,7 @@ Two Pacman packages, each of a runtime a green night released, for `x86_64`: bui
 
 Nothing compiles as one installs: its `PKGBUILD` names one night's release by its checksum, and `makepkg` refuses any other bytes. Neither needs the other.
 
-**Status**: no night has released a runtime yet, so each `PKGBUILD` names none and `makepkg` refuses it. The packages are proved with runtimes built locally, below.
+**Status**: `beet-bin` is pinned to a released night. `beet-desktop-bin` names none, so `makepkg` refuses it, and is proved with a runtime built locally, below.
 
 ## Install, upgrade, roll back, remove
 
