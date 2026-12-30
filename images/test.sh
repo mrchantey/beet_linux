@@ -77,8 +77,13 @@ runtime=none
 [ -z "${BEET_IMAGE_PACKAGE:-}" ] || runtime=$build
 case "$BEET_BOOT" in
 QemuDirect) boot_diagnostics=('diag root ro' 'diag data ext4' 'diag journal_errors 0') ;;
-# nine errors of the emulated Pi's own, its firmware answering for no power domain and no expander GPIO
-RpiNetboot) boot_diagnostics=('diag root ro' 'diag data tmpfs' 'diag forwarding 0' 'diag journal_errors 9$') ;;
+RpiNetboot)
+	# nine errors of the emulated Pi's own, its firmware answering for no power domain and no expander GPIO
+	errors=9
+	# and three where its display's driver is, whose HDMI, TV output and GPU each wait for that power domain
+	[[ " $BEET_LAYERS " != *" images/fragments/vc4 "* ]] || errors=12
+	boot_diagnostics=('diag root ro' 'diag data tmpfs' 'diag forwarding 0' "diag journal_errors $errors\$")
+	;;
 esac
 expect "a cold boot is ready, its runtime answering the image's build marker where it has one" 0 \
 	"^ *[0-9.]+s BEET_READY $build" "diag runtime $runtime" 'diag runtime_restarts 0' 'diag secrets present' 'diag recovery inactive' \
