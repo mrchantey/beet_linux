@@ -1,0 +1,62 @@
+#!/bin/bash
+# Writes what the image costs to the file $1 every five seconds, which its runtime serves at
+# `/image/measure`, so a board with no shell is measured over its network. Each line leads with the
+# seconds since boot:
+#
+#   machine <kB of memory available> <restarts of the runtime> <failed units>
+#   runtime <kB used> <kB at its peak> <seconds of cpu>
+#   program <its processes> <kB used> <kB at its peak> <seconds of cpu>, for each open in a sandbox
+#   frames <drawn this last minute> <ms to draw one: median, 95th of 100, slowest> <ms between two, median>
+#   screen <what the page is on>, as it changes
+#
+# Two frames over 100 ms apart are two pictures and not one moving, so are not timed between.
+set -uo pipefail
+report=${1:?usage: measure <file>}
+service=/sys/fs/cgroup/system.slice/beet-runtime.service
+shown=
+
+# the memory and cpu of the cgroup $1
+cost() {
+	echo "$(($(cat "$1/memory.current") / 1024)) $(($(cat "$1/memory.peak") / 1024)) $(awk '$1 == "usage_usec" { printf "%.2f", $2 / 1e6 }' "$1/cpu.stat")"
+}
+
+# the runtime's log this last minute, each line led by its seconds since boot
+recent() { journalctl -b -u beet-runtime --since -60s --no-pager -o short-monotonic | tr -d '[]'; }
+
+frames() {
+	awk '/ frame [0-9]+ shown in / {
+		time = $NF; unit = time; gsub(/[0-9.]/, "", unit)
+		print $1, time * (unit == "ms" ? 1 : unit == "s" ? 1000 : 0.001)
+	}' | awk '{ if (last && $1 - last < 0.1) print "gap", ($1 - last) * 1000; last = $1; print "draw", $2 }' |
+		sort -k1,1 -k2,2n | awk '
+			{ values[$1, ++count[$1]] = $2 }
+			function of(kind, part, index_) {
+				if (!count[kind]) return "-"
+				index_ = int(count[kind] * part + 0.999999)
+				return sprintf("%.1f", values[kind, index_ < 1 ? 1 : index_])
+			}
+			END { print count["draw"] + 0, of("draw", 0.5), of("draw", 0.95), of("draw", 1), of("gap", 0.5) }'
+}
+
+while true; do
+	now=$(cut -d' ' -f1 /proc/uptime)
+	log=$(recent)
+	# counted apart from the programs once there is one, and until then all there is
+	runtime=$service
+	[ ! -e "$service/runtime/memory.current" ] || runtime=$service/runtime
+	screen=$(sed -n 's/.*the page is on a //p' <<<"$log" | tail -1)
+	{
+		echo "$now machine $(awk '/MemAvailable/ { print $2 }' /proc/meminfo) $(systemctl show -P NRestarts beet-runtime) $(systemctl list-units --failed --plain --no-legend | wc -l)"
+		echo "$now runtime $(cost "$runtime")"
+		for scope in "$service"/beet-env-*.scope; do
+			# one may end while it is read
+			[ ! -d "$scope" ] || echo "$now program $(cat $(sed 's#.*#/proc/&/comm#' "$scope/cgroup.procs") | sort -u | grep -vx beet-sandbox | paste -sd+) $(cost "$scope")"
+		done 2>/dev/null
+		echo "$now frames $(frames <<<"$log")"
+		[ -z "$screen" ] || [ "$screen" = "$shown" ] || echo "$now screen $screen"
+	} >>"$report"
+	shown=${screen:-$shown}
+	# hours of it, whole each time it is read
+	tail -n 20000 "$report" >"$report.next" && mv "$report.next" "$report"
+	sleep 5
+done

@@ -37,5 +37,8 @@ under `fragments/`. The entry slots each board beneath it.
 	<!-- two programs of others that draw their own windows, over a screen's
 	     fragment, the runtime being the Wayland server they draw through -->
 	<ImageFragment name="wayland"/>
+	<!-- what a runtime and its programs cost, read over its own http, for a
+	     test image of a board with no shell -->
+	<ImageFragment name="measure"/>
 	<slot/>
 </Userspace>

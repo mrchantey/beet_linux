@@ -113,6 +113,14 @@ expect "recovery opens a root shell on the board's console" 0 "BEET_READY $build
 	"$repo/images/vm.sh" "$board" "$image" "${console[@]}" \
 	--step 'type:echo recovered-$(id -u)-$((40 + 2))' --step 'wait:recovered-0-42'
 
+if [[ " $BEET_LAYERS " == *" images/fragments/measure "* ]]; then
+	# read as a board's server reads it, through the runtime
+	expect "the runtime answers what the image costs" 0 'step wait:.*machine' 'step wait:.*runtime' 'step wait:.*frames' -- \
+		"$repo/images/vm.sh" "$board" "$image" "${console[@]}" \
+		--step 'type:until wget -q -O - http://127.0.0.1:8337/image/measure | tail -n 4 | grep frames; do sleep 1; done; wget -q -O - http://127.0.0.1:8337/image/measure' \
+		--step 'wait:^[0-9.]+ machine [0-9]+ 0 0$' --step 'wait:^[0-9.]+ runtime [0-9]+ [0-9]+ [0-9.]+$' --step 'wait:^[0-9.]+ frames [0-9]+( [0-9.-]+){4}$'
+fi
+
 case "$BEET_BOOT" in
 QemuDirect)
 
