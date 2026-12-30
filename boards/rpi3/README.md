@@ -1,27 +1,27 @@
 # rpi3
 
-A Raspberry Pi 3 Model B on a BCM2837, the Cortex-A53 running Beet's `linux-arm64` platform. Its BootROM checks no signatures and loads `bootcode.bin` from the SD card's first FAT partition. A card holding that file alone makes the second stage boot everything after it over Ethernet, so a build is one reboot and the card is written once. The micro USB port is power only, so unlike a USB download board the host reaches it through a USB Ethernet adapter cabled to the Pi alone.
+A Raspberry Pi 3 Model B on a BCM2837, the Cortex-A53 running Beet's `linux-arm64` platform. Its BootROM checks no signatures and loads `bootcode.bin` from the SD card's first FAT partition. A card holding that file alone makes the second stage boot everything after it over Ethernet, so a build is one reboot and the card is written once. The micro USB port is power only, so unlike a USB download board the server reaches it through a USB Ethernet adapter cabled to the Pi alone.
 
 ```mermaid
 flowchart TD
     rom[BootROM] -->|first FAT partition| bc[bootcode.bin, the card's one file]
-    bc -->|DHCP, then TFTP over the adapter| host[dnsmasq on the adapter alone]
-    host -->|start.elf, fixup.dat, config.txt| gpu[VideoCore firmware]
+    bc -->|DHCP, then TFTP over the adapter| server[dnsmasq on the adapter alone]
+    server -->|start.elf, fixup.dat, config.txt| gpu[VideoCore firmware]
     gpu -->|Image, device tree, rootfs.cpio.gz, cmdline.txt| linux[mainline kernel, userspace in RAM]
-    linux -->|its kernel log and its build marker| host
+    linux -->|its kernel log and its build marker| server
     linux --> runtime[Beet runtime]
-    runtime -->|its package's routes| host
+    runtime -->|its package's routes| server
 ```
 
 ## Files
 
 | File | What it is |
 | --- | --- |
-| `board.bsx` | the board, its pinned firmware and its `NetbootHost`: the host's address on the adapter and the TFTP root |
+| `board.bsx` | the board, its pinned firmware and its `NetbootServer`: the server's address on the adapter and the TFTP root |
 | `config.txt` | the firmware's configuration, served over TFTP: the kernel, device tree and userspace by name, the mini UART console and the watchdog |
 | `buildroot.config` | the board's Buildroot config over the shared userspace's: CPU, kernel, device tree and an initramfs |
 | `linux.config` | the mainline kernel's configuration, with no storage, radio, bridge or NAT driver |
-| `overlay/` | the board's userspace: the kernel log sent to the host, the answer to it, the runtime's address on the cable and the watchdog |
+| `overlay/` | the board's userspace: the kernel log sent to the server, the answer to it, the runtime's address on the cable and the watchdog |
 | `audit.sh` | the audit every build passes before it can be served, past the one every image passes, `images/audit.sh` |
 | `additions.txt` | what the board adds past the shared userspace, its kernel's drivers and its units |
 | `post-image.sh` | runs the audit, then puts `config.txt` beside the images |
@@ -47,7 +47,7 @@ just cli rpi3/serve --recovery        # the same boot with a root shell on the s
 
 ## Proving a build
 
-`serve` passes only once the Pi answers with the marker of the build served, the content hash `/etc/beet-build` holds, of the image and the firmware served beside it. The host asks, sending its marker to the Pi on port 7341, and `recovery` after it where it serves a [shell](#recovery):
+`serve` passes only once the Pi answers with the marker of the build served, the content hash `/etc/beet-build` holds, of the image and the firmware served beside it. The server asks, sending its marker to the Pi on port 7341, and `recovery` after it where it serves a [shell](#recovery):
 
 | Answer | Meaning |
 | --- | --- |
@@ -60,25 +60,25 @@ The board waits for its own runtime before it reports, then `serve` asks that ru
 
 So a new build is one `rpi3/build` and one `rpi3/serve`, with no hand on the board. A hang resets by the SoC's watchdog, started by the firmware before the kernel and kept by systemd, and a panic reboots after 10 s.
 
-The kernel's log reaches the mini UART from its first line, and the host by netconsole. netconsole starts once the Ethernet is up and replays everything before it, so a boot that dies before then is read on the UART alone.
+The kernel's log reaches the mini UART from its first line, and the server by netconsole. netconsole starts once the Ethernet is up and replays everything before it, so a boot that dies before then is read on the UART alone.
 
-The host opens both conversations, sending the Pi a datagram a second that its log answers, so the firewall needs no rule for either.
+The server opens both conversations, sending the Pi a datagram a second that its log answers, so the firewall needs no rule for either.
 
 ## Recovery
 
-No image opens a login or a shell. `serve --recovery` adds `systemd.debug_shell=ttyS1` to the `cmdline.txt` it serves, which opens a root shell on the mini UART, read through a serial adapter on GPIO 14 and 15, until the next `serve` without it. That file in the host's TFTP root is the only place to ask for one: the build is refused if its kernel or device tree holds a command line of its own. A boot says whether a shell is open in its report, `diag recovery active` or `inactive`.
+No image opens a login or a shell. `serve --recovery` adds `systemd.debug_shell=ttyS1` to the `cmdline.txt` it serves, which opens a root shell on the mini UART, read through a serial adapter on GPIO 14 and 15, until the next `serve` without it. That file in the server's TFTP root is the only place to ask for one: the build is refused if its kernel or device tree holds a command line of its own. A boot says whether a shell is open in its report, `diag recovery active` or `inactive`.
 
-## The host
+## The server
 
 The root setup takes the least the loop needs, and nothing after it runs as root:
 
-- **The name.** A USB interface's own name is its port path, so a systemd `.link` names the adapter `beet-rpi3` on every port, matching its hardware address, which stays in `/etc` on the host.
+- **The name.** A USB interface's own name is its port path, so a systemd `.link` names the adapter `beet-rpi3` on every port, matching its hardware address, which stays in `/etc` on the server.
 - **The address.** A NetworkManager connection gives `beet-rpi3` a private `/24` with no gateway, DNS or IPv6, kept through a lost carrier, since the Pi resets its Ethernet between boot stages. NetworkManager's shared mode is never used, since it adds NAT.
 - **DHCP and TFTP.** dnsmasq runs as its own user under a systemd sandbox, enabled to start only while the adapter is plugged in. It answers on the adapter alone, with DNS off and no router or DNS server offered, and reads the TFTP root without writing it.
 - **The firewall.** When ufw is active, DHCP and TFTP are allowed in on the adapter alone.
 - **The TFTP root.** Owned by the operator and outside their home, which the sandboxed dnsmasq cannot read. `serve` writes it as the operator, and follows dnsmasq through the journal, which `wheel` reads.
 - **The Pi's address.** Its firmware leases one by DHCP. Its kernel takes `board_address` from the command line `serve` writes, with no gateway.
-- **Forwarding.** The setup refuses to run while IPv4 forwarding is on and never turns it on, so the Pi reaches the host and nothing else. `serve` refuses while the adapter forwards, which something else on the host may have turned on since.
+- **Forwarding.** The setup refuses to run while IPv4 forwarding is on and never turns it on, so the Pi reaches the server and nothing else. `serve` refuses while the adapter forwards, which something else on the server may have turned on since.
 
 `sudo boards/rpi3/netboot-setup.sh remove` undoes everything but the TFTP root, the adapter taking its port's name when next plugged in.
 

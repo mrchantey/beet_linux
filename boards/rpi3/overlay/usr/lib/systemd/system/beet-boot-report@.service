@@ -1,6 +1,6 @@
 [Unit]
-Description=Answer the host with this boot's build
-# a host that hangs up early is no failure of the boot
+Description=Answer the server with this boot's build
+# a server that hangs up early is no failure of the boot
 CollectMode=inactive-or-failed
 
 [Service]

@@ -26,7 +26,7 @@ failed=0
 ensure_container
 # a command in the build container, read only but for the board's output
 in_container() {
-	podman run --rm --network none --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp \
+	"${container_run_as_user[@]}" --network none -e BEET_DEVICE_TREE \
 		-v "$repo:$repo:ro" -v "$objdir:$objdir" -w "$repo" "$container_image" "$@"
 }
 
@@ -436,6 +436,10 @@ RpiNetboot)
 		--step "type:$question '$build recovery'" --step "wait:answered-BEET_READY $build" \
 		--step "type:$question $build" --step "wait:answered-BEET_STALE $build" --step 'wait:reboot: Restarting system'
 
+	expect "the board's own command line turns IPv6 off" 0 'step wait:ipv6-off' -- \
+		"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
+		--step 'type:[ -e /proc/net/if_inet6 ] && state=on || state=off; echo ipv6-$state' --step 'wait:ipv6-off'
+
 	expect "the board's audit refuses every forbidden variant" 0 \
 		'ok: refuses a NAT module' 'ok: refuses a card driver' 'ok: refuses data on the card' 'ok: refuses a recovery shell built into the kernel' -- \
 		in_container "$repo/boards/$board/audit.sh" "$objdir" --self-test
@@ -482,7 +486,7 @@ if [ "$BEET_BOOT" = RpiNetboot ]; then
 	recorded=$(cat "$objdir/images.sha256")
 	# compiled again, never read back from the compiler cache
 	export CCACHE_RECACHE=1
-	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$repo/out/dl" \
+	"${container_run_as_user[@]}" -e "BR2_DL_DIR=$repo/out/dl" \
 		-v "$repo:$repo" -w "$objdir" "$container_image" make -s linux-dirclean >/dev/null
 	expect "the kernel is compiled and the image assembled again" 0 "built $board" -- \
 		"$repo/images/build.sh" "$board" "$image" image

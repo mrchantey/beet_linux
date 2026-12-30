@@ -1,5 +1,5 @@
 [Unit]
-Description=Send the kernel log to the host, from its first line
+Description=Send the kernel log to the server, from its first line
 # its target is on the kernel command line, which modprobe reads
 ConditionKernelCommandLine=netconsole.netconsole
 # as early as userspace runs, so a boot that stops later is still read

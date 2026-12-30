@@ -37,6 +37,7 @@ impl BoardManifest {
 				board.platform
 			);
 		}
+		board.validate()?;
 		for source in &sources {
 			source.validate()?;
 		}
@@ -218,8 +219,8 @@ impl BoardManifest {
 	}
 
 	/// The environment `images/build.sh`, `vm.sh` and `test.sh` read, every
-	/// pin taken from the board's declaration: the board, its boot method and
-	/// console, the image, its data source, layers, package and guest devices,
+	/// pin taken from the board's declaration: the board, its boot method,
+	/// console, command line and device tree, the image, its data source, layers, package and guest devices,
 	/// the container, and each input's url, version, sha256 and license under
 	/// its role's [`SourceRole::env_prefix`]. Refuses a board with an unpinned
 	/// input, no build container or no data source, since a build that fetches whatever is current cannot be rebuilt.
@@ -248,7 +249,12 @@ impl BoardManifest {
 			("BEET_BOARD".into(), self.board.name.clone()),
 			("BEET_BOOT".into(), format!("{:?}", self.board.boot).into()),
 			("BEET_CONSOLE".into(), self.board.console.clone()),
+			("BEET_COMMAND_LINE".into(), self.board.command_line().into()),
 			("BEET_DATA_SOURCE".into(), data_source.clone()),
+			(
+				"BEET_DEVICE_TREE".into(),
+				self.board.device_tree.clone().unwrap_or_default(),
+			),
 			("BEET_IMAGE".into(), self.image.name.clone()),
 			("BEET_LAYERS".into(), self.layers().join(" ").into()),
 			(
@@ -341,15 +347,20 @@ impl BoardManifest {
 		let images = self
 			.images_dir()
 			.map_or_else(|err| err.to_string(), |dir| dir.to_string());
-		for (name, about) in boot.outputs() {
+		for (name, about) in board.outputs() {
 			out.push_str(&format!(
 				"  {:<50}{about}\n",
 				format!("{images}/{name}")
 			));
 		}
-		out.push_str("\nchecks\n");
-		for check in boot.checks() {
-			out.push_str(&format!("  {check}\n"));
+		for (heading, checks) in [
+			("a build passes", boot.build_checks()),
+			("a boot holds", boot.boot_checks()),
+		] {
+			out.push_str(&format!("\n{heading}\n"));
+			for check in checks {
+				out.push_str(&format!("  {check}\n"));
+			}
 		}
 		out.push_str("\nrisk\n");
 		let unpinned = self
@@ -421,6 +432,8 @@ pub(super) mod test {
 			ram_mib: 1024,
 			console: "ttyAMA0".into(),
 			data_source: Some("/dev/vdb".into()),
+			device_tree: (boot == BootMethod::RpiNetboot)
+				.then(|| "bcm2837-rpi-3-b.dtb".into()),
 		}
 	}
 
@@ -489,10 +502,11 @@ pub(super) mod test {
 			.xpect_contains("Userspace")
 			.xpect_contains("images/rootfs.ext4")
 			.xnot()
-			.xpect_contains("BootCode");
+			.xpect_contains("Bootcode");
 		rpi3.xpect_contains("Userspace")
-			.xpect_contains("BootCode")
+			.xpect_contains("Bootcode")
 			.xpect_contains("images/rootfs.cpio.gz")
+			.xpect_contains("images/bcm2837-rpi-3-b.dtb")
 			.xpect_contains("bootcode.bin once to the card");
 	}
 
@@ -541,13 +555,30 @@ pub(super) mod test {
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("does not support linux-x64");
+		for (device_tree, refusal) in [
+			(None, "names no device tree"),
+			(Some("../tree.dtb".into()), "expected a `.dtb` file"),
+		] {
+			BoardManifest::new(
+				Board {
+					device_tree,
+					..board("rpi3", BootMethod::RpiNetboot)
+				},
+				userspace(),
+				vec![container()],
+				sources(BootMethod::RpiNetboot),
+			)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(refusal);
+		}
 		let mut extra = sources(BootMethod::QemuDirect);
 		extra
-			.push(source(SourceRole::BootCode, "https://example.org/firmware"));
+			.push(source(SourceRole::Bootcode, "https://example.org/firmware"));
 		virt(extra)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("takes no BootCode");
+			.xpect_contains("takes no Bootcode");
 	}
 
 	#[beet::test]
@@ -637,6 +668,9 @@ pub(super) mod test {
 		env_value(&env, "BEET_DATA_SOURCE").xpect_eq("/dev/vdb");
 		env_value(&env, "BEET_IMAGE").xpect_eq("base");
 		env_value(&env, "BEET_CONSOLE").xpect_eq("ttyAMA0");
+		env_value(&env, "BEET_COMMAND_LINE")
+			.xpect_eq("root=/dev/vda ro console=ttyAMA0");
+		env_value(&env, "BEET_DEVICE_TREE").xpect_eq("");
 		env_value(&env, "BEET_LAYERS").xpect_eq("images boards/virt");
 		env_value(&env, "DEBIAN_SNAPSHOT").xpect_eq("20261215T000000Z");
 		env_value(&env, "CONTAINER_BASE")

@@ -1,6 +1,6 @@
 use beet::prelude::*;
 
-/// A USB Ethernet adapter on the host, read from sysfs and `ip`: the link a
+/// A USB Ethernet adapter on this machine, read from sysfs and `ip`: the link a
 /// netboot board is cabled to. Its MAC address is never read.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct UsbEthernet {
@@ -51,7 +51,7 @@ impl UsbEthernet {
 		}
 	}
 
-	/// Every wired USB network interface on this host now.
+	/// Every wired USB network interface on this machine now.
 	pub async fn all() -> Result<Vec<Self>> {
 		let mut adapters = Vec::new();
 		for dir in ReadDir::dirs(Self::SYSFS)? {
@@ -107,8 +107,8 @@ impl UsbEthernet {
 			.xok()
 	}
 
-	/// Whether the host forwards IPv4 between any interfaces.
-	pub fn host_forwards() -> Result<bool> {
+	/// Whether this machine forwards IPv4 between any interfaces.
+	pub fn is_forwarding() -> Result<bool> {
 		fs_ext::read_to_string("/proc/sys/net/ipv4/ip_forward")?
 			.trim()
 			.xmap(|value| value == "1")

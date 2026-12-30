@@ -78,9 +78,9 @@ ensure_container
 # commit in the toolchain, the kernel, os-release and the configuration, and so start every build
 # over and mark it anew at each commit. Git looks for no repository as high as this one
 in_container() {
-	podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BR2_DL_DIR=$out/dl" \
+	"${container_run_as_user[@]}" -e "BR2_DL_DIR=$out/dl" \
 		-e "BR2_CCACHE_DIR=$out/ccache" -e CCACHE_RECACHE -e "GIT_CEILING_DIRECTORIES=$repo" \
-		-e BEET_BOARD -e BEET_LAYERS -e BEET_IMAGE_PACKAGE -e BEET_DATA_SOURCE -e BEET_BUILD \
+		-e BEET_BOARD -e BEET_LAYERS -e BEET_IMAGE_PACKAGE -e BEET_DATA_SOURCE -e BEET_DEVICE_TREE -e BEET_BUILD \
 		-v "$repo:$repo" -w "$src" "$container_image" "$@"
 }
 

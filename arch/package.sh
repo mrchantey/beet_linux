@@ -36,7 +36,7 @@ in_container() {
 	local options=()
 	while [ "$1" != -- ]; do options+=("$1"); shift; done
 	shift
-	podman run --rm "${options[@]}" -v "$repo/arch:/arch:ro" -v "$out:/out" "$container_image" "$@"
+	"${container_run[@]}" "${options[@]}" -v "$repo/arch:/arch:ro" -v "$out:/out" "$container_image" "$@"
 }
 
 # what this machine has that an emulator is faster by
