@@ -1,6 +1,6 @@
 use beet::prelude::*;
 
-/// The host's block devices as `lsblk --pairs` lists them. Serials and
+/// This machine's block devices as `lsblk --pairs` lists them. Serials and
 /// UUIDs are never read, so a card is named only by its path, size,
 /// transport and model.
 ///
@@ -46,7 +46,7 @@ impl BlockDevices {
 	const COLUMNS: &str =
 		"NAME,PATH,PKNAME,TYPE,SIZE,RM,TRAN,FSTYPE,MOUNTPOINT,VENDOR,MODEL";
 
-	/// The block devices on this host now.
+	/// The block devices on this machine now.
 	pub async fn read() -> Result<Self> {
 		ChildProcess::new("lsblk")
 			.with_args(["--pairs", "--bytes", "--output", Self::COLUMNS])
@@ -94,24 +94,51 @@ impl BlockDevice {
 		format!(
 			"{}, {}, {transport}, {removable}, {}",
 			self.path,
-			human_size(self.size),
+			ByteSize(self.size),
 			self.model
 		)
 	}
 
-	/// Mounts the filesystem through udisks, as the user, read only when
-	/// `read_only`.
-	pub async fn mount(&self, read_only: bool) -> Result<()> {
+	/// Runs `func` over the filesystem's root on a mount of its own, read only
+	/// where `read_only`, then unmounts it, flushing every write. Mounted
+	/// through udisks as the user, and unmounted whether or not `func` fails.
+	pub async fn with_mount<T>(
+		&self,
+		read_only: bool,
+		func: impl FnOnce(&AbsPath) -> Result<T>,
+	) -> Result<T> {
 		let options: &[&str] =
 			if read_only { &["--options", "ro"] } else { &[] };
 		self.udisks("mount", options).run_async().await?;
-		Ok(())
+		let output = self.mounted_at().await.and_then(|root| func(&root));
+		Self::unmounted(output, self.unmount().await)
+	}
+
+	/// `output`, or why it failed and whether its unmount did too.
+	fn unmounted<T>(output: Result<T>, unmount: Result<()>) -> Result<T> {
+		match (output, unmount) {
+			(output, Ok(())) => output,
+			(Ok(_), Err(unmount)) => Err(unmount),
+			(Err(error), Err(unmount)) => {
+				bevybail!("{error}\nand it is still mounted: {unmount}")
+			}
+		}
 	}
 
 	/// Unmounts the filesystem through udisks, flushing every write.
 	pub async fn unmount(&self) -> Result<()> {
 		self.udisks("unmount", &[]).run_async().await?;
 		Ok(())
+	}
+
+	/// Where the filesystem is mounted now, whatever it was when listed.
+	async fn mounted_at(&self) -> Result<AbsPath> {
+		let devices = BlockDevices::read().await?;
+		let mountpoint = devices
+			.get(&self.path)
+			.and_then(|device| device.mountpoint.as_deref())
+			.ok_or_else(|| bevyhow!("{} is not mounted", self.path))?;
+		AbsPath::new(mountpoint)?.xok()
 	}
 
 	/// `udisksctl <verb>` on this device, never prompting for authorization.
@@ -199,18 +226,6 @@ fn unescape(value: &str) -> String {
 	String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// `bytes` in binary units to one decimal, ie `14.8 GiB`.
-fn human_size(bytes: u64) -> String {
-	let mut size = bytes as f64;
-	for unit in ["B", "KiB", "MiB", "GiB"] {
-		if size < 1024.0 {
-			return format!("{size:.1} {unit}");
-		}
-		size /= 1024.0;
-	}
-	format!("{size:.1} TiB")
-}
-
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
@@ -237,6 +252,21 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("unterminated");
+	}
+
+	#[beet::test]
+	fn an_unmount_never_hides_what_failed() {
+		let failed = |text: &str| -> Result<()> { bevybail!("{text}") };
+		BlockDevice::unmounted(Ok(1), Ok(())).unwrap().xpect_eq(1);
+		BlockDevice::unmounted(Ok(1), failed("busy"))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("busy");
+		BlockDevice::unmounted(failed("no space"), failed("busy"))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no space")
+			.xpect_contains("still mounted: busy");
 	}
 
 	#[beet::test]

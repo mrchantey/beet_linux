@@ -62,25 +62,25 @@ DEVICES = {"Screen": "virtio-gpu-pci", "Keyboard": "virtio-keyboard-pci", "Point
 USB_DEVICES = {"Keyboard": "usb-kbd", "Pointer": "usb-tablet"}
 
 
-def virt(images: Path, append: str, devices: list, tmp: Path) -> list:
+def virt(args: argparse.Namespace, command_line: str, tmp: Path) -> list:
     """the `virt` machine over a throwaway root overlay and a blank data disk"""
     root = tmp / "root.qcow2"
     data = tmp / "data.qcow2"
     qemu_img = ["qemu-img", "create", "-q", "-f", "qcow2"]
-    subprocess.run([*qemu_img, "-F", "raw", "-b", str(images / "rootfs.ext4"), str(root)], check=True)
+    subprocess.run([*qemu_img, "-F", "raw", "-b", str(args.images / "rootfs.ext4"), str(root)], check=True)
     subprocess.run([*qemu_img, str(data), "256M"], check=True)
     return [
         "qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a53", "-smp", "2", "-m", "1024",
         "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot", "-nic", "none",
-        "-kernel", str(images / "Image"),
-        "-append", f"root=/dev/vda ro console=ttyAMA0 {append}",
+        "-kernel", str(args.images / "Image"),
+        "-append", command_line,
         "-drive", f"file={root},if=virtio,format=qcow2",
         "-drive", f"file={data},if=virtio,format=qcow2",
-        *(arg for device in devices for arg in ("-device", DEVICES[device])),
+        *(arg for device in args.device for arg in ("-device", DEVICES[device])),
     ]
 
 
-def raspi3b(images: Path, append: str, devices: list, _tmp: Path) -> list:
+def raspi3b(args: argparse.Namespace, command_line: str, _tmp: Path) -> list:
     """the `raspi3b` machine from RAM, its second serial port the mini UART the board's console is
 
     Arming the SoC's watchdog resets this machine at once, so systemd leaves it alone here.
@@ -88,11 +88,11 @@ def raspi3b(images: Path, append: str, devices: list, _tmp: Path) -> list:
     return [
         "qemu-system-aarch64", "-M", "raspi3b", "-display", "none", "-no-reboot", "-nic", "none",
         "-serial", "null", "-serial", "stdio", "-monitor", "none",
-        "-kernel", str(images / "Image"),
-        "-dtb", str(images / "bcm2837-rpi-3-b.dtb"),
-        "-initrd", str(images / "rootfs.cpio.gz"),
-        "-append", f"console=ttyS1,115200 systemd.watchdog_sec=0 {append}",
-        *(arg for device in devices if device in USB_DEVICES for arg in ("-device", USB_DEVICES[device])),
+        "-kernel", str(args.images / "Image"),
+        "-dtb", str(args.images / args.device_tree),
+        "-initrd", str(args.images / "rootfs.cpio.gz"),
+        "-append", f"{command_line} systemd.watchdog_sec=0",
+        *(arg for device in args.device if device in USB_DEVICES for arg in ("-device", USB_DEVICES[device])),
     ]
 
 
@@ -293,8 +293,9 @@ class Guest:
 
 def boot(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory() as tmp:
-        append = f"{'' if args.step else 'beet.smoke '}{args.append}".strip()
-        cmd = MACHINES[args.boot](args.images, append, args.device, Path(tmp))
+        smoke = "" if args.step else "beet.smoke"
+        command_line = " ".join(filter(None, [args.command_line, smoke, args.append]))
+        cmd = MACHINES[args.boot](args, command_line, Path(tmp))
         args.log_dir.mkdir(parents=True, exist_ok=True)
         guest = Guest(cmd, args.log_dir, Path(tmp) / "qmp")
         try:
@@ -343,6 +344,8 @@ def settle(guest: Guest, steps: list, timeout: int) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--boot", choices=MACHINES, required=True, help="the board's boot method")
+    parser.add_argument("--command-line", required=True, help="the board's kernel command line")
+    parser.add_argument("--device-tree", help="the board's device tree, among its images")
     parser.add_argument("--images", type=Path, required=True)
     parser.add_argument("--log-dir", type=Path, required=True)
     parser.add_argument("--append", default="", help="extra kernel command line arguments")

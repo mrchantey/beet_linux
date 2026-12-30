@@ -102,7 +102,7 @@ none of its verbs are here: their entry declares the `<TizenTv>` and slots the
 				<Route path="vm" {BootImage}/>
 				<Route path="test" {TestImage}/>
 				<Route path="inspect" {NetbootInspect}/>
-				<Route path="netboot-card" {NetbootCard}/>
+				<Route path="netboot-card" {NetbootCardWrite}/>
 				<Route path="setup" {NetbootSetup}/>
 				<Route path="serve" {NetbootServe}/>
 				<Route path="runtime" {NetbootRuntimeGet}/>

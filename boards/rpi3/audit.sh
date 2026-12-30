@@ -13,7 +13,7 @@ set -euo pipefail
 . "$(cd "$(dirname "$0")/../../images" && pwd)/refuse.sh"
 objdir=${1:?usage: audit.sh <objdir> [--self-test]}
 config=$objdir/build/linux-custom/.config
-dtb=$objdir/images/bcm2837-rpi-3-b.dtb
+dtb=$objdir/images/${BEET_DEVICE_TREE:?}
 fstab=$objdir/target/etc/fstab
 
 # CONFIG_ symbols, as extended regexes, set neither built in nor as a module
@@ -33,7 +33,7 @@ audit_config() {
 		grep -qx "CONFIG_$symbol=y" "$1" || echo "missing CONFIG_$symbol=y"
 	done
 	grep -qx 'CONFIG_NETCONSOLE=m' "$1" || echo "missing CONFIG_NETCONSOLE=m, whose loading replays the boot log"
-	# the host's cmdline.txt is the only command line, so the only way to a recovery shell
+	# the server's cmdline.txt is the only command line, so the only way to a recovery shell
 	grep -qx 'CONFIG_CMDLINE=""' "$1" || echo "a command line is built into the kernel"
 }
 

@@ -13,10 +13,10 @@ mod arch;
 #[cfg(feature = "tools")]
 mod board;
 mod display;
-#[cfg(feature = "tools")]
-mod host;
 #[cfg(all(any(feature = "display", feature = "wayland"), target_os = "linux"))]
 mod input_code;
+#[cfg(feature = "tools")]
+mod machine;
 mod plugin;
 #[cfg(feature = "tools")]
 mod raspberry_pi;
@@ -41,7 +41,7 @@ pub mod prelude {
 	pub use crate::board::*;
 	pub use crate::display::*;
 	#[cfg(feature = "tools")]
-	pub use crate::host::*;
+	pub use crate::machine::*;
 	pub use crate::plugin::*;
 	#[cfg(feature = "tools")]
 	pub use crate::raspberry_pi::*;
