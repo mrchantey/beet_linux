@@ -1,0 +1,15 @@
+# What the image's programs cost, written for its runtime to serve at `/image/measure`
+[Unit]
+Description=Measures of the runtime and the programs it holds
+After=beet-runtime.service
+
+[Service]
+ExecStart=/usr/libexec/beet/measure /run/beet-measure/report
+RuntimeDirectory=beet-measure
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target
