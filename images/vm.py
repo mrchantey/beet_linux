@@ -83,7 +83,9 @@ def virt(images: Path, append: str, devices: list, tmp: Path) -> list:
 def raspi3b(images: Path, append: str, devices: list, _tmp: Path) -> list:
     """the `raspi3b` machine from RAM, its second serial port the mini UART the board's console is
 
-    Arming the SoC's watchdog resets this machine at once, so systemd leaves it alone here.
+    Arming the SoC's watchdog resets this machine at once, so systemd leaves it alone here. It has no
+    power controller, so the kernel gives up at once on the drivers waiting for one, rather than ten
+    seconds in, before the guest is ready or after it as the host is slow or fast.
     """
     return [
         "qemu-system-aarch64", "-M", "raspi3b", "-display", "none", "-no-reboot", "-nic", "none",
@@ -91,7 +93,7 @@ def raspi3b(images: Path, append: str, devices: list, _tmp: Path) -> list:
         "-kernel", str(images / "Image"),
         "-dtb", str(images / "bcm2837-rpi-3-b.dtb"),
         "-initrd", str(images / "rootfs.cpio.gz"),
-        "-append", f"console=ttyS1,115200 systemd.watchdog_sec=0 {append}",
+        "-append", f"console=ttyS1,115200 systemd.watchdog_sec=0 deferred_probe_timeout=0 {append}",
         *(arg for device in devices if device in USB_DEVICES for arg in ("-device", USB_DEVICES[device])),
     ]
 
