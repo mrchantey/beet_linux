@@ -7,7 +7,7 @@ target
 .beet/desktop
 # a source directory's compiled form, every launch's, and what each file last synced at
 **/.beet/pds
-**/.beet/pds.lock
+**/.beet/pds.*
 **/.beet/entries
 **/.beet/sync
 .env
