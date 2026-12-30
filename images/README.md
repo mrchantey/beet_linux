@@ -57,6 +57,8 @@ A build needs `podman`, and an image with a runtime Beet's cross build: `zig`, `
 
 The first build compiles the glibc toolchain and takes the better part of an hour on 12 cores. Later builds reuse `out/`, where every image shares one compiler cache, `out/ccache`. Another `.config` starts an image over from that cache, since Buildroot neither rebuilds a package whose options changed nor removes one dropped. A browser takes hours more the first time, and up to 4 GB of memory for each file compiled at once. `CARGO_BUILD_JOBS` caps both halves of a build, Buildroot's and the runtime's, on a machine with other work to do. Every download is checked against Buildroot's hashes and cached in `out/dl`, which is gitignored with everything else under `out/`.
 
+Ctrl+C, or the end of the script by any other means, ends its container too, and the next build goes on from there: a package left half made starts over, and an image is refused by `virt/vm` and `virt/test` until a build of it finishes. `container_test.sh`, the first case of `virt/test`, proves the first half.
+
 ## The shared userspace
 
 - **Init.** systemd 256 on glibc, with a read-only root, an ext4 disk or an initramfs by the board, and `/var` a tmpfs populated from a factory. Networking daemons are off.

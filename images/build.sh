@@ -55,7 +55,12 @@ fetch() {
 # its download, falling back to Buildroot's own mirror as Buildroot does
 mirror=https://sources.buildroot.net
 fetch "$BUILDROOT_URL" BUILDROOT_SHA256 "$out/src/buildroot-$BUILDROOT_VERSION.tar.xz"
-[ -d "$src" ] || tar -C "$out/src" -xf "$out/src/buildroot-$BUILDROOT_VERSION.tar.xz"
+if [ ! -d "$src" ]; then
+	rm -rf "$src.part"
+	mkdir "$src.part"
+	tar -C "$src.part" --strip-components=1 -xf "$out/src/buildroot-$BUILDROOT_VERSION.tar.xz"
+	mv "$src.part" "$src"
+fi
 kernel=$(basename "$BEET_KERNEL_URL")
 fetch "$BEET_KERNEL_URL" BEET_KERNEL_SHA256 "$out/dl/linux/$kernel" "$mirror/linux/$kernel"
 
@@ -138,11 +143,23 @@ done
 in_container make -s O="$objdir" BR2_EXTERNAL="$repo/images" BR2_DEFCONFIG="$defconfig" defconfig
 require_survived "$defconfig" "$objdir/.config"
 
-# build the image from the compiler cache alone
-start_over() { rm -rf "$objdir/build" "$objdir/host" "$objdir/staging" "$objdir/target" "$objdir/images"; }
+# build the image from the compiler cache alone, the configuration built forgotten until the rest is
+# gone, so that a run interrupted here starts over again
+start_over() {
+	rm -f "$objdir/built.config"
+	rm -rf "$objdir/build" "$objdir/host" "$objdir/staging" "$objdir/target" "$objdir/images"
+	cp "$objdir/.config" "$objdir/built.config"
+}
 # Buildroot rebuilds no package whose options changed and removes none a config dropped
-if [ -d "$objdir/build" ] && ! cmp -s "$objdir/.config" "$objdir/built.config"; then start_over; fi
-cp "$objdir/.config" "$objdir/built.config"
+cmp -s "$objdir/.config" "$objdir/built.config" || start_over
+# a package an interrupted build left half made starts over too, since make trusts a file cut short.
+# Each is moved aside first, whole, so that one half removed is never built in
+rm -rf "$objdir/interrupted"
+mkdir "$objdir/interrupted"
+for package_dir in "$objdir"/build/*/; do
+	! compgen -G "$package_dir.stamp_*" >/dev/null || [ -f "$package_dir.stamp_installed" ] || mv "$package_dir" "$objdir/interrupted"
+done
+rm -r "$objdir/interrupted"
 
 # every download checked against its hash before anything builds
 in_container make -s O="$objdir" source
@@ -235,8 +252,8 @@ if [ -f "$objdir/overlay.txt" ] && [ -d "$objdir/target" ]; then
 fi
 mv "$objdir/overlay.next" "$objdir/overlay.txt"
 
-# written by the audit of this build alone
-rm -f "$objdir/inventory.txt"
+# each written by a build that finishes, so an interrupted one leaves no image that names itself
+rm -f "$objdir/inventory.txt" "$objdir/images/beet-build" "$objdir/images.sha256"
 in_container make O="$objdir" "${jobs[@]}"
 require_survived "$objdir/linux.config" "$objdir/build/linux-custom/.config"
 [ -s "$objdir/inventory.txt" ] || { echo "refused: $board/$image was built and never audited" >&2; exit 5; }

@@ -19,6 +19,16 @@ built() {
 	(cd "$work/package" && runuser -u builder -- env SRCDEST="$work/sources" PKGDEST="$work/packages" "$@")
 }
 
+# keep <folder> <file..>: each file copied whole or not at all, so one cut short is never taken for it
+keep() {
+	local folder=$1 file
+	shift
+	for file in "$@"; do
+		cp "$file" "$folder/.part"
+		mv "$folder/.part" "$folder/${file##*/}"
+	done
+}
+
 # the route of the package in the copied folder
 route() { case $(sed -n 's/^pkgname=//p' "$work/package/PKGBUILD") in beet-desktop-bin) echo arch/desktop ;; *) echo arch ;; esac; }
 
@@ -49,8 +59,8 @@ build)
 	cp "$sources"/*"$night"* "$work/sources" 2>/dev/null || true
 	# its dependencies are the guest's to install, and `--nodeps` never installs them here
 	built makepkg --nodeps --noconfirm --noprogressbar
-	cp -n "$work/sources/"* "$sources"
-	cp "$work/packages/"* "$packages"
+	keep "$sources" "$work/sources/"*
+	keep "$packages" "$work/packages/"*
 	;;
 stand-in)
 	{ cat "$2"; head -c "$4" /dev/urandom; } | zstd -qf -T0 -o "$3"

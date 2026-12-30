@@ -81,7 +81,12 @@ unpack "$(fetch "$ANDROID_PLATFORM_URL" ANDROID_PLATFORM_SHA256)" "$platform"
 unpack "$(fetch "$ANDROID_BUILD_TOOLS_URL" ANDROID_BUILD_TOOLS_SHA256)" "$out/build-tools-$ANDROID_BUILD_TOOLS_VERSION"
 tools_revision=$(sed -n 's/^Pkg.Revision=//p' "$out/build-tools-$ANDROID_BUILD_TOOLS_VERSION/source.properties")
 tools=$sdk/build-tools/$tools_revision
-[ -d "$tools" ] || { mkdir -p "$sdk/build-tools"; cp -r "$out/build-tools-$ANDROID_BUILD_TOOLS_VERSION" "$tools"; }
+if [ ! -d "$tools" ]; then
+	rm -rf "$out/tools.part"
+	mkdir -p "$sdk/build-tools"
+	cp -r "$out/build-tools-$ANDROID_BUILD_TOOLS_VERSION" "$out/tools.part"
+	mv "$out/tools.part" "$tools"
+fi
 
 # package_xml <dir> <path> <type details> <revision> <name>: the record sdkmanager writes beside a
 # package it installs, without which AGP takes the package for missing and tries to fetch it
@@ -148,5 +153,6 @@ if $twice; then
 		exit 4
 	fi
 fi
-cp "$out/build-1/kiosk.apk" "$out/kiosk.apk"
+cp "$out/build-1/kiosk.apk" "$out/kiosk.apk.part"
+mv "$out/kiosk.apk.part" "$out/kiosk.apk"
 echo "built out/kiosk/kiosk.apk, sha256 $(sha256sum "$out/kiosk.apk" | cut -d' ' -f1)"

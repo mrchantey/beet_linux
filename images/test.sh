@@ -50,8 +50,10 @@ expect() {
 	fi
 }
 
+expect "nothing of a container outlives the script that ran it" 0 -- "$repo/images/container_test.sh"
+
 read -ra layers <<<"$BEET_LAYERS"
-build=$(cat "$images/beet-build")
+build=$(cat "$images/beet-build") || { echo "refused: $board/$image has no finished build, run \`just cli $board/build --image=$image\`" >&2; exit 2; }
 
 expect "the audit refuses every forbidden variant" 0 \
 	'ok: refuses a root login with no password' 'ok: refuses a console login' 'ok: refuses forwarding turned on' \
