@@ -78,8 +78,13 @@ runtime=none
 [ -z "${BEET_IMAGE_PACKAGE:-}" ] || runtime=$build
 case "$BEET_BOOT" in
 QemuDirect) boot_diagnostics=('diag root ro' 'diag data ext4' 'diag journal_errors 0') ;;
-# nine errors of the emulated Pi's own, its firmware answering for no power domain and no expander GPIO
-RpiNetboot) boot_diagnostics=('diag root ro' 'diag data tmpfs' 'diag forwarding 0' 'diag journal_errors 9$') ;;
+RpiNetboot)
+	# the emulated Pi's own, its firmware answering for no expander GPIO, eight of them, nor its
+	# hardware for a power domain, one, which the display's HDMI, analog and 3D halves each fail without
+	journal_errors=9
+	[[ " $BEET_LAYERS " != *" images/fragments/vc4 "* ]] || journal_errors=12
+	boot_diagnostics=('diag root ro' 'diag data tmpfs' 'diag forwarding 0' "diag journal_errors $journal_errors\$")
+	;;
 esac
 expect "a cold boot is ready, its runtime answering the image's build marker where it has one" 0 \
 	"^ *[0-9.]+s BEET_READY $build" "diag runtime $runtime" 'diag runtime_restarts 0' 'diag secrets present' 'diag recovery inactive' \
@@ -175,6 +180,15 @@ QemuDirect)
 			"BEET_READY $build" "step shows:$before" 'step wait:loaded-data:http:' -- \
 			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE $(runtime_runs "$late")" \
 			--step "shows:$before" --step "type:$loaded" --step 'wait:loaded-data:http:'
+
+		# unplugged as the kernel is told by hand, a browser that ended counted by its unit
+		plug() { echo "type:for screen in /sys/class/drm/*/status; do echo $1 >\$screen; done"; }
+		waits='until journalctl -u beet-kiosk --no-pager | grep -q "waiting for a scree[n]"; do sleep 1; done; sleep 5; echo waited-$(systemctl show -P NRestarts beet-kiosk)'
+		expect "a kiosk started with no screen shows its page once one is plugged in" 0 \
+			"BEET_READY $build" 'step wait:.waited-0' 'step wait:.restarts-0' -- \
+			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" --step "shows:$before" \
+			--step "$(plug off)" --step 'type:systemctl restart beet-kiosk' --step "type:$waits" --step 'wait:^waited-0' \
+			--step "hides:$before" --step "$(plug detect)" --step "shows:$before" --step "type:$restarts" --step 'wait:^restarts-0'
 	# a workspace opens two programs of others, each a terminal its counter fills with a color of its own
 	elif [[ " $BEET_LAYERS " == *" images/fragments/wayland "* ]]; then
 		# each one's fill, and its counter's blocks: a key was typed, by turns, it was given another size,
@@ -425,6 +439,14 @@ for line in list(open(sys.argv[1]))[1:]:
 		"$repo/images/vm.sh" "$board" "$image" --append systemd.mask=beet-ready.service --timeout 240
 	;;
 RpiNetboot)
+	# QEMU has none of the Pi's display, which to the kiosk is a screen not plugged in
+	if [[ " $BEET_LAYERS " == *" images/fragments/kiosk "* ]]; then
+		expect "the kiosk waits for a screen, its browser not started and failed" 0 'step wait:.waits-1-0-active' -- \
+			"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \
+			--step 'type:echo waits-$(journalctl -u beet-kiosk --no-pager | grep -c "waiting for a scree[n]")-$(systemctl show -P NRestarts beet-kiosk)-$(systemctl is-active beet-kiosk)' \
+			--step 'wait:^waits-1-0-active'
+	fi
+
 	# asked from its own shell, as the machine serving it asks over the cable: a question it refuses, the
 	# boot it runs, then that build with no shell, which reboots it. A prefix tells an answer from the
 	# question echoed

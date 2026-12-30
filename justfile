@@ -5,6 +5,10 @@
 # bump the two together.
 fmt-toolchain := 'nightly-2026-07-02'
 
+# a recipe passing `"$@"` keeps each argument as it was quoted, so a line typed in a guest runs in
+# no shell here
+set positional-arguments
+
 # List recipes.
 default:
 	@just --list
@@ -13,7 +17,7 @@ default:
 #
 # This repo's beet cli: the stock runner plus `LinuxPlugin`, serving `main.bsx`.
 cli *args:
-	cargo run --features=cli -- {{args}}
+	cargo run --features=cli -- "$@"
 
 # The desktop, `examples/desktop`, in a window: terminals, pages and programs
 # with windows of their own.
