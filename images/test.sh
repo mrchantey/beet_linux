@@ -127,6 +127,14 @@ if [[ "$BEET_BOOT" = RpiNetboot && " ${BEET_GUEST_DEVICES:-} " == *" Keyboard "*
 		--step "type:$plugged" --step 'wait:^diag keyboards 1' --step 'wait:^diag pointers 1'
 fi
 
+if [[ " $BEET_LAYERS " == *" images/fragments/measure "* ]]; then
+	# read as a board's server reads it, through the runtime
+	expect "the runtime answers what the image costs" 0 'step wait:.*machine' 'step wait:.*runtime' 'step wait:.*frames' -- \
+		"$repo/images/vm.sh" "$board" "$image" "${console[@]}" \
+		--step 'type:until wget -q -O - http://127.0.0.1:8337/image/measure | tail -n 4 | grep frames; do sleep 1; done; wget -q -O - http://127.0.0.1:8337/image/measure' \
+		--step 'wait:^[0-9.]+ machine [0-9]+ 0 0$' --step 'wait:^[0-9.]+ runtime [0-9]+ [0-9]+ [0-9.]+$' --step 'wait:^[0-9.]+ frames [0-9]+( [0-9.-]+){4}$'
+fi
+
 case "$BEET_BOOT" in
 QemuDirect)
 
