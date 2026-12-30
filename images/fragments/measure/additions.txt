@@ -1,0 +1,3 @@
+# what a test image that measures itself adds, checked by images/audit.sh
+
+unit beet-measure.service

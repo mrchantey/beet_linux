@@ -113,6 +113,10 @@ To offer another program or another version of one:
 
 The image then has a build marker of its own, `/etc/beet-build`, which its runtime answers.
 
+## Measuring an image
+
+The `measure` fragment is for a test image of a board with no shell, ie `rpi3/wayland-measure`. A unit writes what the runtime and each program in a sandbox use of memory and cpu, how long frames take to draw and what the page is on, a set of lines every five seconds. The package's own `/image/measure` answers them, so `just cli rpi3/runtime/image/measure` reads a board over its cable, and `images/fragments/measure/overlay/usr/libexec/beet/measure` says what each line holds. It opens no shell and takes no question, and no shipped image names it.
+
 ## The audit
 
 `audit.sh` runs over the finished root as each filesystem is made, so an image that fails is never written. It refuses a login of any kind, anything turning forwarding on, a missing build marker, a declared package or its runtime absent, and a runtime needing a library the image lacks.
