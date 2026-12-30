@@ -80,9 +80,18 @@ runtime=none
 [ -z "${BEET_IMAGE_PACKAGE:-}" ] || runtime=$build
 case "$BEET_BOOT" in
 QemuDirect) boot_diagnostics=('diag root ro' 'diag data ext4' 'diag journal_errors 0') ;;
-# nine errors of the emulated Pi's own, its firmware answering for no power domain and no expander GPIO
-RpiNetboot) boot_diagnostics=('diag root ro' 'diag data tmpfs' 'diag forwarding 0' 'diag journal_errors 9$') ;;
+RpiNetboot)
+	# nine errors of the emulated Pi's own, its firmware answering for no power domain and no expander GPIO
+	errors=9
+	# and three where its display's driver is, whose HDMI, TV output and GPU each wait for that power domain
+	[[ " $BEET_LAYERS " != *" images/fragments/vc4 "* ]] || errors=12
+	boot_diagnostics=('diag root ro' 'diag data tmpfs' 'diag forwarding 0' "diag journal_errors $errors\$")
+	;;
 esac
+# the screen, keyboard and pointer a guest has
+if [[ "$BEET_BOOT" = QemuDirect && " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
+	boot_diagnostics+=('diag screen Virtual-1 connected [0-9]+x[0-9]+' 'diag keyboards 1' 'diag pointers 1')
+fi
 expect "a cold boot is ready, its runtime answering the image's build marker where it has one" 0 \
 	"^ *[0-9.]+s BEET_READY $build" "diag runtime $runtime" 'diag runtime_restarts 0' 'diag secrets present' 'diag recovery inactive' \
 	'diag failed 0' 'BEET_JOURNAL_END' "${boot_diagnostics[@]}" -- \
@@ -109,6 +118,14 @@ console=(--append "systemd.debug_shell=$BEET_CONSOLE")
 expect "recovery opens a root shell on the board's console" 0 "BEET_READY $build" 'diag recovery active' 'step wait:recovered-0-42' -- \
 	"$repo/images/vm.sh" "$board" "$image" "${console[@]}" \
 	--step 'type:echo recovered-$(id -u)-$((40 + 2))' --step 'wait:recovered-0-42'
+
+if [[ "$BEET_BOOT" = RpiNetboot && " ${BEET_GUEST_DEVICES:-} " == *" Keyboard "* ]]; then
+	# asked until it has them, since the emulated Pi's USB hub drops off and returns every few seconds
+	plugged='for input in keyboards pointers; do until beet-diag | grep "^diag $input 1$"; do sleep 0.3; done; done'
+	expect "the report counts the keyboard and pointer plugged in" 0 'step wait:.*pointers' -- \
+		"$repo/images/vm.sh" "$board" "$image" "${console[@]}" \
+		--step "type:$plugged" --step 'wait:^diag keyboards 1' --step 'wait:^diag pointers 1'
+fi
 
 case "$BEET_BOOT" in
 QemuDirect)
@@ -391,6 +408,13 @@ for line in list(open(sys.argv[1]))[1:]:
 			"BEET_READY $build" "step shows:$by_key" "step shows:$by_pointer" -- \
 			"$repo/images/vm.sh" "$board" "$image" --step "hides:$by_key" "${open_by_key[@]}" \
 			--step "hides:$by_pointer" --step "point:$pointed" --step click:left --step "shows:$by_pointer"
+
+		# read back through the runtime's own records, whose answer ends no line
+		count="wget -qO- 'http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=com.example.screen.presses&rkey=self'; echo"
+		expect "the count a page shows is the one its runtime answers" 0 'step wait:.count.:2' -- \
+			"$repo/images/vm.sh" "$board" "$image" "${console[@]}" --step "shows:$pointed" \
+			--step key:tab --step key:tab --step key:tab --step key:ret --step "type:$count" --step 'wait:.count.:1' \
+			--step key:ret --step "type:$count" --step 'wait:.count.:2' --step screenshot:counted
 
 		# another login session's while it is on the screen, its page kept as it was
 		expect "the seat is given to another terminal and taken again" 0 "step hides:$by_key" -- \

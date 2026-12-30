@@ -13,6 +13,7 @@ mod arch;
 #[cfg(feature = "tools")]
 mod board;
 mod display;
+mod image_build;
 #[cfg(all(any(feature = "display", feature = "wayland"), target_os = "linux"))]
 mod input_code;
 #[cfg(feature = "tools")]
@@ -40,6 +41,7 @@ pub mod prelude {
 	#[cfg(feature = "tools")]
 	pub use crate::board::*;
 	pub use crate::display::*;
+	pub use crate::image_build::*;
 	#[cfg(feature = "tools")]
 	pub use crate::machine::*;
 	pub use crate::plugin::*;
