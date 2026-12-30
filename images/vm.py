@@ -92,7 +92,9 @@ def virt(args: argparse.Namespace, command_line: str, tmp: Path) -> list:
 def raspi3b(args: argparse.Namespace, command_line: str, _tmp: Path) -> list:
     """the `raspi3b` machine from RAM, its second serial port the mini UART the board's console is
 
-    Arming the SoC's watchdog resets this machine at once, so systemd leaves it alone here.
+    Arming the SoC's watchdog resets this machine at once, so systemd leaves it alone here. Its USB hub
+    drops off and returns every few seconds, so the kernel says only its warnings and worse on the
+    console, or a line of the report has the hub's in it. `--append loglevel=7` has them all.
     """
     return [
         "qemu-system-aarch64", "-M", "raspi3b", "-display", "none", "-no-reboot", "-nic", "none",
@@ -100,7 +102,7 @@ def raspi3b(args: argparse.Namespace, command_line: str, _tmp: Path) -> list:
         "-kernel", str(args.images / "Image"),
         "-dtb", str(args.images / args.device_tree),
         "-initrd", str(args.images / "rootfs.cpio.gz"),
-        "-append", f"{command_line} systemd.watchdog_sec=0",
+        "-append", f"loglevel=5 systemd.watchdog_sec=0 {command_line}",
         *(arg for device in args.device if device in USB_DEVICES for arg in ("-device", USB_DEVICES[device])),
     ]
 
