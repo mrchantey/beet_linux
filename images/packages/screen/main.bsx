@@ -2,14 +2,22 @@
 The screen image's package: a page on the machine's own screen, worked by its
 keyboard and pointer, beside the build marker every image answers with. Each
 group opens a block of its own color, so a test reads which was opened, and the
-second is marked with one, which a test points at.
+second is marked with one, which a test points at. The page names the image's
+build and counts presses in a record of the package's, so what the screen shows
+is read back over http at `/xrpc`.
 -->
 <Package name="beet-screen" version="0.1.0">
-	<Runtime name="beet" platform="linux-arm64" features=["cli", "display"]/>
+	<Runtime name="beet" platform="linux-arm64" features=["cli", "display", "beet/quickjs"]/>
 </Package>
+<!-- the presses since this runtime started, moved by the page and never set -->
+<Collection name="com.example.screen.presses" owner="package" key="literal:self" read="anyone">
+	<CounterField name="count" increment="anyone"/>
+</Collection>
+<InMemoryTableStore {PackageTableStore}/>
 <CallOnReady {(HttpServer, ScreenServer{default_boot:true})}>
 	<Router {RequestLogger}>
 		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
+		<ServeRecords/>
 		<Route path="/" {PrefabPage}>
 			<template>
 				<h1>This screen is Beet's</h1>
@@ -30,6 +38,11 @@ second is marked with one, which a test points at.
 						<rect x="0" y="0" width="400" height="100" fill="#C06020"/>
 					</svg>
 				</details>
+				<section {Record{id:"com.example.screen.presses"}}>
+					<p>Presses {$record:count}</p>
+					<button bx:event:click="target.with_field('count', count => count + 1)">Count</button>
+				</section>
+				<p>Build <ImageBuild/></p>
 			</template>
 		</Route>
 	</Router>

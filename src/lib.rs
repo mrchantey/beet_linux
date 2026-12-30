@@ -15,6 +15,7 @@ mod board;
 mod display;
 #[cfg(feature = "tools")]
 mod host;
+mod image_build;
 #[cfg(all(any(feature = "display", feature = "wayland"), target_os = "linux"))]
 mod input_code;
 mod plugin;
@@ -42,6 +43,7 @@ pub mod prelude {
 	pub use crate::display::*;
 	#[cfg(feature = "tools")]
 	pub use crate::host::*;
+	pub use crate::image_build::*;
 	pub use crate::plugin::*;
 	#[cfg(feature = "tools")]
 	pub use crate::raspberry_pi::*;

@@ -4,7 +4,8 @@ use crate::prelude::*;
 use beet::prelude::*;
 
 /// This crate's types, registered so an entry resolves them by tag: a page on
-/// a machine's screen ([`DisplayPlugin`]), with the `wayland` feature Wayland
+/// a machine's screen ([`DisplayPlugin`]), the build of the image it is in
+/// ([`ImageBuild`]), with the `wayland` feature Wayland
 /// clients in a page, with `applications` those its person has installed, and
 /// with `tools` what builds an image and drives a board.
 #[derive(Default)]
@@ -12,7 +13,7 @@ pub struct LinuxPlugin;
 
 impl Plugin for LinuxPlugin {
 	fn build(&self, app: &mut App) {
-		app.add_plugins(DisplayPlugin);
+		app.add_plugins(DisplayPlugin).install_types::<ImageBuild>();
 		#[cfg(all(feature = "wayland", target_os = "linux"))]
 		app.install_types::<WaylandPlugin>();
 		#[cfg(all(feature = "applications", target_os = "linux"))]

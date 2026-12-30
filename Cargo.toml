@@ -166,6 +166,8 @@ beet = { path = "../beet", default-features = false, features = [
 	"pixel",
 	# `Raster`, a panel kept as a picture
 	"tui",
+	# the scripts an image's page answers a press by
+	"quickjs",
 ] }
 
 # the client the Wayland server's tests script, as smithay's own server crates

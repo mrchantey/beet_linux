@@ -774,13 +774,17 @@ dependencies = [
 name = "beet_action"
 version = "0.0.9"
 dependencies = [
+ "async-channel",
  "beet_core",
  "bevy",
  "bitflags 2.13.2",
  "extend",
+ "js-sys",
  "rquickjs",
  "serde",
  "thiserror 2.0.21",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -1032,7 +1036,6 @@ dependencies = [
  "async-channel",
  "async-io",
  "async-lock",
- "async-process",
  "async-tungstenite",
  "base64 0.22.1",
  "beet_action",
