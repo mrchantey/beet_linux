@@ -97,3 +97,29 @@ impl ScreenServer {
 			.xok()
 	}
 }
+
+#[cfg(all(test, feature = "display", target_os = "linux"))]
+mod test {
+	use beet::exports::bevy::input::keyboard::Key;
+	use beet::prelude::*;
+
+	/// The screen image's page counts a press in the package's record, by the
+	/// pointer and by the keyboard.
+	#[beet::test(timeout_ms = 120_000)]
+	async fn an_images_page_counts() {
+		let store = ExampleStore::disk("images/packages/screen");
+		let mut host = PixelHost::boot(
+			BlobStore::new(store),
+			"main.bsx",
+			UVec2::new(1920, 1080),
+		)
+		.await;
+		host.wait_for("Presses 0").await;
+		host.click_text("Count").await;
+		host.wait_for("Presses 1").await;
+		// the click left it focused
+		host.press(Key::Enter).await;
+		host.wait_for("Presses 2").await;
+		host.close().await;
+	}
+}
