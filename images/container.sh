@@ -2,12 +2,15 @@
 # and names and builds the container pinned by them. Every pin comes from a declaration through its
 # `just cli` route, never from a file here.
 
-# a container run, removed once it ends and held to its caller by two settings podman leaves off:
-# - its output stays this script's alone, where podman copies every line to the system journal and a
-#   guest's console pushes out what the machine logged before it
-# - its processes stay in the caller's cgroup, where podman gives them one of their own, outside the
-#   caller's memory limit and still running once the caller's cgroup is stopped
-container_run=(podman run --rm --log-driver=none --cgroups=disabled)
+# a container run, removed once it ends, its output this script's alone: podman otherwise copies every
+# line to the system journal, and a guest's console pushes out what the machine logged before it
+container_run=(podman run --rm --log-driver=none)
+# its processes stay in the caller's cgroup, where podman gives them one of their own, outside the
+# caller's memory limit and still running once the caller's cgroup is stopped. runc cannot
+case $(podman info --format '{{.Host.OCIRuntime.Name}}') in
+crun | crun-vm | krun) container_run+=(--cgroups=disabled) ;;
+*) echo "note: podman runs containers without crun here, so they may escape this script's memory limit" >&2 ;;
+esac
 # the same as the user, so what it writes is theirs
 container_run_as_user=("${container_run[@]}" --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp)
 
