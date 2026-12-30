@@ -9,8 +9,8 @@ use beet::prelude::*;
 /// its firmware asks for and its kernel's log: the boot's progress with no
 /// serial console. A board already running another build is rebooted into
 /// this one, and a timeout with no answer is refused. An image with a package
-/// passes only once its runtime answers this host with the build too. Refused
-/// while the host forwards what arrives on the board's adapter.
+/// passes only once its runtime answers this machine with the build too. Refused
+/// while the server forwards what arrives on the board's adapter.
 ///
 /// The TFTP root takes exactly the [`NetbootSet`]: every other file is
 /// removed, and a folder is refused rather than removed. The board's serial,
@@ -33,17 +33,17 @@ pub async fn NetbootServe(
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
 	let manifest = BoardManifest::of(&cx.caller, image.as_deref()).await?;
-	let host = NetbootHost::of(&cx.caller).await?;
+	let server = NetbootServer::of(&cx.caller).await?;
 	let board = manifest.board();
 	let build = BuildMarker::of(&manifest)?;
-	let link = NetbootLink::new(&host)?.with_recovery(recovery);
-	host.refuse_forwarding().await?;
+	let link = NetbootLink::new(&server)?.with_recovery(recovery);
+	server.refuse_forwarding().await?;
 	let staged = NetbootSet::plan(&manifest, &link)?
-		.stage(std::path::Path::new(host.tftp_root.as_str()))
+		.stage(std::path::Path::new(server.tftp_root.as_str()))
 		.await?;
 	cross_log!("{staged}");
-	let unit = NetbootHost::unit(board);
-	let state = NetbootHost::unit_state(board).await?;
+	let unit = NetbootServer::unit(board);
+	let state = NetbootServer::unit_state(board).await?;
 	if state != "active" {
 		bevybail!(
 			"{unit} is {state}: plug in the adapter, and run the command `{}/setup` prints if it is not installed",
@@ -51,7 +51,7 @@ pub async fn NetbootServe(
 		);
 	}
 	info!("waiting for build {build}, power the board on if it is off");
-	let trace = NetbootTrace::new(host.tftp_root.clone());
+	let trace = NetbootTrace::new(server.tftp_root.clone());
 	let proof = async {
 		let mut report = link.prove(&build).await?;
 		if manifest.image().package.is_some() {
@@ -107,7 +107,7 @@ pub enum NetbootOrigin {
 impl NetbootSet {
 	/// The firmware roles served, in the order the board asks for them.
 	const FIRMWARE: [SourceRole; 3] = [
-		SourceRole::BootCode,
+		SourceRole::Bootcode,
 		SourceRole::GpuFirmware,
 		SourceRole::GpuFixup,
 	];
@@ -131,10 +131,10 @@ impl NetbootSet {
 			origin: NetbootOrigin::Text(link.command_line(board)),
 		});
 		let images = manifest.images_dir()?;
-		for (name, _) in board.boot.outputs() {
+		for (name, _) in board.outputs() {
 			files.push(NetbootFile {
-				name: (*name).into(),
-				origin: NetbootOrigin::Build(images.try_join(name)?),
+				origin: NetbootOrigin::Build(images.try_join(&name)?),
+				name,
 			});
 		}
 		Self { files }.xok()
@@ -261,7 +261,7 @@ impl NetbootTrace {
 			.and_then(|word| word.split_once('('))
 		{
 			let mut words = line.split_whitespace().skip(1);
-			let address = words.next().filter(|word| !is_mac(word));
+			let address = words.next().filter(|word| !mac_ext::is_mac(word));
 			return [Some(verb.to_lowercase().as_str()), address]
 				.into_iter()
 				.flatten()
@@ -289,90 +289,60 @@ fn redact_serial(path: &str) -> String {
 	}
 }
 
-/// Whether `word` is a MAC address, ie `b8:27:eb:00:00:00`.
-fn is_mac(word: &str) -> bool {
-	let parts = word.split(':').collect::<Vec<_>>();
-	parts.len() == 6
-		&& parts.iter().all(|part| {
-			part.len() == 2 && part.chars().all(|ch| ch.is_ascii_hexdigit())
-		})
-}
-
 #[cfg(test)]
 mod test {
+	use super::super::test_fixture;
 	use crate::prelude::*;
 	use beet::prelude::*;
 
-	const SHA: &str =
-		"e8b59fe10a4daa3cd2b127479f40b9856cfe3677154e8f24ae2aa70e3bb7c8eb";
-
-	fn firmware(role: SourceRole, name: &str) -> ImageSource {
-		ImageSource {
-			role,
-			url: format!("https://example.org/firmware/12eeaa1/boot/{name}")
-				.into(),
-			rev: "12eeaa1".into(),
-			sha256: Some(SHA.into()),
-			license: "LicenseRef-test".into(),
-		}
-	}
-
-	fn manifest() -> BoardManifest {
-		BoardManifest::new(
-			Board {
-				name: "rpi3".into(),
-				platform: Platform::LinuxArm64,
-				boot: BootMethod::RpiNetboot,
-				ram_mib: 1024,
-				console: "ttyS1".into(),
-				data_source: None,
-			},
-			Userspace {
-				libc: "glibc".into(),
-				init: "systemd".into(),
-			},
-			vec![],
-			vec![
-				ImageSource {
-					url: "https://example.org/buildroot-2025.02.20.tar.xz"
-						.into(),
-					rev: "2025.02.20".into(),
-					..firmware(SourceRole::Userspace, "")
-				},
-				firmware(SourceRole::Kernel, "linux.tar.xz"),
-				firmware(SourceRole::BootCode, "bootcode.bin"),
-				firmware(SourceRole::GpuFirmware, "start.elf"),
-				firmware(SourceRole::GpuFixup, "fixup.dat"),
-			],
-		)
-		.unwrap()
+	/// What `config.txt` tells the firmware to load by name.
+	fn configured(config: &str) -> Vec<&str> {
+		config
+			.lines()
+			.filter_map(|line| {
+				line.strip_prefix("kernel=")
+					.or_else(|| line.strip_prefix("device_tree="))
+					.or_else(|| {
+						line.strip_prefix("initramfs ")?.split(' ').next()
+					})
+			})
+			.collect()
 	}
 
 	#[beet::test]
-	fn serves_the_builds_file_list() {
-		let manifest = manifest();
-		let link = NetbootLink::new(&NetbootHost {
-			tftp_root: "/srv/tftp/rpi3".into(),
-			address: "10.53.14.1".into(),
-			board_address: "10.53.14.2".into(),
-		})
-		.unwrap();
-		NetbootSet::plan(&manifest, &link)
-			.unwrap()
-			.names()
-			.xpect_eq(
-				["bootcode.bin", "start.elf", "fixup.dat", "cmdline.txt"]
-					.into_iter()
-					.chain(
-						manifest
-							.board()
-							.boot
-							.outputs()
-							.iter()
-							.map(|(name, _)| *name),
-					)
-					.collect::<Vec<_>>(),
-			);
+	fn serves_what_the_firmware_asks_for() {
+		let link = NetbootLink::new(&test_fixture::server()).unwrap();
+		let set = NetbootSet::plan(&test_fixture::manifest(), &link).unwrap();
+		let config = test_fixture::read("boards/rpi3/config.txt");
+		let configured = configured(&config);
+		configured.len().xpect_eq(3);
+		// what the firmware asks for by its own names, then by its config's
+		let mut asked = [
+			"bootcode.bin",
+			"start.elf",
+			"fixup.dat",
+			"config.txt",
+			"cmdline.txt",
+		]
+		.into_iter()
+		.chain(configured)
+		.collect::<Vec<_>>();
+		asked.sort();
+		let mut served = set.names();
+		served.sort();
+		served.xpect_eq(asked);
+	}
+
+	#[beet::test]
+	fn builds_and_serves_one_device_tree() {
+		let device_tree = test_fixture::board().device_tree.unwrap();
+		test_fixture::read("boards/rpi3/board.bsx")
+			.xpect_contains(&format!("device_tree=\"{device_tree}\""));
+		test_fixture::read("boards/rpi3/config.txt")
+			.xpect_contains(&format!("\ndevice_tree={device_tree}\n"));
+		let stem = device_tree.trim_end_matches(".dtb");
+		test_fixture::read("boards/rpi3/buildroot.config")
+			.xpect_contains(&format!("INTREE_DTS_NAME=\"broadcom/{stem}\"\n"));
 	}
 
 	#[beet::test]

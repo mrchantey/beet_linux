@@ -4,15 +4,15 @@ use beet::prelude::*;
 use std::net::Ipv4Addr;
 use std::net::SocketAddr;
 
-/// The Ethernet between this host and a board running its own kernel: the
+/// The Ethernet between this machine and a board running its own kernel: the
 /// command line that addresses it, the kernel log it sends, the build it
 /// answers with and the runtime serving its package.
 ///
-/// This host opens both conversations, so its firewall needs no rule for
+/// This machine opens both conversations, so its firewall needs no rule for
 /// either: a board's packets are only ever replies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NetbootLink {
-	host_address: Ipv4Addr,
+	server_address: Ipv4Addr,
 	board_address: Ipv4Addr,
 	/// Whether the board is served a boot with a root shell on its console.
 	recovery: bool,
@@ -23,11 +23,11 @@ impl NetbootLink {
 	const INTERFACE: &str = "eth0";
 	/// The port the board sends its kernel log from.
 	const LOG_SOURCE_PORT: u16 = 6665;
-	/// The port this host reads the board's kernel log on.
+	/// The port this machine reads the board's kernel log on.
 	const LOG_TARGET_PORT: u16 = 6666;
 	/// The port `beet-boot-report.socket` answers on.
 	const REPORT_PORT: u16 = 7341;
-	/// The most this host takes of a runtime's answer.
+	/// The most this machine takes of a runtime's answer.
 	const RUNTIME_BOUNDS: AnswerBounds = AnswerBounds {
 		max_bytes: 16 * 1024 * 1024,
 		timeout: Duration::from_secs(30),
@@ -41,11 +41,11 @@ impl NetbootLink {
 	/// while it shuts down.
 	const UNANSWERED: usize = 60;
 
-	/// The link `host` declares.
-	pub fn new(host: &NetbootHost) -> Result<Self> {
+	/// The link `server` declares.
+	pub fn new(server: &NetbootServer) -> Result<Self> {
 		Self {
-			host_address: host.ipv4()?,
-			board_address: host.board_ipv4()?,
+			server_address: server.ipv4()?,
+			board_address: server.board_ipv4()?,
 			recovery: false,
 		}
 		.xok()
@@ -58,25 +58,23 @@ impl NetbootLink {
 	}
 
 	/// The kernel command line `board` is served: its console, its address
-	/// with no gateway, so it reaches this host alone, and where its log
+	/// with no gateway, so it reaches this machine alone, and where its log
 	/// goes. A [recovery](Self::with_recovery) boot's root shell is asked for
 	/// here and nowhere else.
 	pub fn command_line(&self, board: &Board) -> String {
 		let Self {
-			host_address,
+			server_address,
 			board_address,
 			..
 		} = self;
 		let interface = Self::INTERFACE;
 		[
-			format!("console={},115200", board.console),
+			board.command_line(),
 			format!(
-				"ip={board_address}:{host_address}::255.255.255.0:beet:{interface}:off"
+				"ip={board_address}:{server_address}::255.255.255.0:beet:{interface}:off"
 			),
-			"net.ifnames=0".into(),
-			"ipv6.disable=1".into(),
 			format!(
-				"netconsole.netconsole={}@{board_address}/{interface},{}@{host_address}/",
+				"netconsole.netconsole={}@{board_address}/{interface},{}@{server_address}/",
 				Self::LOG_SOURCE_PORT,
 				Self::LOG_TARGET_PORT
 			),
@@ -97,7 +95,10 @@ impl NetbootLink {
 	/// which is what lets it through a firewall that drops the uninvited.
 	pub async fn follow_log(&self) -> Result<()> {
 		let socket = AsyncIoUdpEndpoint
-			.bind(SocketAddr::from((self.host_address, Self::LOG_TARGET_PORT)))
+			.bind(SocketAddr::from((
+				self.server_address,
+				Self::LOG_TARGET_PORT,
+			)))
 			.await?;
 		let board =
 			SocketAddr::from((self.board_address, Self::LOG_SOURCE_PORT));
@@ -258,7 +259,7 @@ impl NetbootLink {
 		)
 	}
 
-	/// Refuses a board whose runtime does not answer this host with `build`,
+	/// Refuses a board whose runtime does not answer this machine with `build`,
 	/// answering a line saying it did.
 	pub async fn prove_runtime(&self, build: &BuildMarker) -> Result<String> {
 		build.check_runtime(&self.get_runtime(BuildMarker::ROUTE).await?)?;
@@ -272,7 +273,7 @@ impl NetbootLink {
 
 /// Answers what the board's runtime does at a path of its package, over the
 /// Ethernet to it, ie `rpi3/runtime/image/build` for the build it runs. It needs
-/// no login, as nothing but this host is on that network.
+/// no login, as nothing but this machine is on that network.
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
@@ -282,7 +283,7 @@ pub async fn NetbootRuntimeGet(
 	path: String,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	NetbootLink::new(&NetbootHost::of(&cx.caller).await?)?
+	NetbootLink::new(&NetbootServer::of(&cx.caller).await?)?
 		.get_runtime(&path)
 		.await
 }
@@ -304,9 +305,7 @@ impl BuildMarker {
 	/// A marker, twelve lowercase hex digits.
 	pub fn parse(text: &str) -> Result<Self> {
 		let text = text.trim();
-		if text.len() != 12
-			|| !text.chars().all(|ch| matches!(ch, '0'..='9' | 'a'..='f'))
-		{
+		if !is_hex(text, 12) {
 			bevybail!("`{text}` is not a build marker");
 		}
 		Self(text.into()).xok()
@@ -385,19 +384,12 @@ impl BootAnswer {
 /// `text` with every MAC address and board serial number redacted, wherever
 /// they sit in a word, ie `smsc95xx.macaddr=B8:27:EB:00:00:00`.
 pub(super) fn redact(text: &str) -> String {
-	const MAC: usize = 17;
-	let is_mac = |bytes: &[u8]| {
-		bytes.iter().enumerate().all(|(i, byte)| match i % 3 {
-			2 => *byte == b':',
-			_ => byte.is_ascii_hexdigit(),
-		})
-	};
 	let mut out = String::with_capacity(text.len());
 	let mut rest = text;
 	while let Some(ch) = rest.chars().next() {
-		if rest.len() >= MAC && is_mac(&rest.as_bytes()[..MAC]) {
+		if rest.get(..mac_ext::LEN).is_some_and(mac_ext::is_mac) {
 			out.push_str("<mac>");
-			rest = &rest[MAC..];
+			rest = &rest[mac_ext::LEN..];
 		} else if let Some(value) = rest.strip_prefix("serial=") {
 			out.push_str("serial=<serial>");
 			rest = value.trim_start_matches(|ch: char| {
@@ -413,26 +405,15 @@ pub(super) fn redact(text: &str) -> String {
 
 #[cfg(test)]
 mod test {
+	use super::super::test_fixture;
 	use super::*;
 
 	fn build() -> BuildMarker { BuildMarker::parse("0123456789ab\n").unwrap() }
 
 	#[beet::test]
 	fn addresses_the_board_with_no_gateway() {
-		let link = NetbootLink::new(&NetbootHost {
-			tftp_root: "/srv/tftp/rpi3".into(),
-			address: "10.53.14.1".into(),
-			board_address: "10.53.14.2".into(),
-		})
-		.unwrap();
-		let board = Board {
-			name: "rpi3".into(),
-			platform: Platform::LinuxArm64,
-			boot: BootMethod::RpiNetboot,
-			ram_mib: 1024,
-			console: "ttyS1".into(),
-			data_source: None,
-		};
+		let link = NetbootLink::new(&test_fixture::server()).unwrap();
+		let board = test_fixture::board();
 		// one build with a shell and without are two boots
 		link.difference("ba9876543210", &build())
 			.xpect_contains("ba9876543210, not 0123456789ab");
@@ -441,7 +422,7 @@ mod test {
 		link.with_recovery(true)
 			.difference("0123456789ab", &build())
 			.xpect_contains("without the recovery shell served");
-		let line = "console=ttyS1,115200 ip=10.53.14.2:10.53.14.1::255.255.255.0:beet:eth0:off net.ifnames=0 ipv6.disable=1 netconsole.netconsole=6665@10.53.14.2/eth0,6666@10.53.14.1/";
+		let line = "console=ttyS1,115200 net.ifnames=0 ipv6.disable=1 ip=10.53.14.2:10.53.14.1::255.255.255.0:beet:eth0:off netconsole.netconsole=6665@10.53.14.2/eth0,6666@10.53.14.1/";
 		link.command_line(&board).xpect_eq(format!("{line}\n"));
 		link.question(&build()).xpect_eq("0123456789ab\n");
 		// a shell only where asked for, on the board's own console

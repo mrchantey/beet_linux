@@ -2,41 +2,41 @@ use crate::prelude::*;
 use beet::prelude::*;
 use std::net::Ipv4Addr;
 
-/// The host side of a board's network boot: the address the host takes on
+/// The server side of a board's network boot: the address the server takes on
 /// the USB Ethernet adapter and the TFTP root it serves, both set up once by
 /// the board's reviewed `netboot-setup.sh`, printed by [`NetbootSetup`].
 ///
 /// Authored around the board's verbs, which resolve it by ancestry:
 ///
 /// ```bsx
-/// <NetbootHost tftp_root="/srv/tftp/rpi3" address="10.53.14.1" board_address="10.53.14.2">
+/// <NetbootServer tftp_root="/srv/tftp/rpi3" address="10.53.14.1" board_address="10.53.14.2">
 /// 	<slot/>
-/// </NetbootHost>
+/// </NetbootServer>
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
-pub struct NetbootHost {
+pub struct NetbootServer {
 	/// The folder dnsmasq serves over TFTP, owned by the user and outside
 	/// their home, which the sandboxed dnsmasq cannot read.
 	pub tftp_root: SmolStr,
-	/// The host's private IPv4 address on the adapter, on a `/24` whose
+	/// The server's private IPv4 address on the adapter, on a `/24` whose
 	/// `.100` to `.199` the board's firmware leases from.
 	pub address: SmolStr,
 	/// The address the board's own kernel takes on that `/24`, given on its
-	/// command line, so this host knows where to reach it.
+	/// command line, so this machine knows where to reach it.
 	pub board_address: SmolStr,
 }
 
-impl NetbootHost {
-	/// The nearest [`NetbootHost`] above `entity`, validated.
+impl NetbootServer {
+	/// The nearest [`NetbootServer`] above `entity`, validated.
 	pub async fn of(entity: &AsyncEntity) -> Result<Self> {
-		let host = entity
-			.with_state::<AncestorQuery<&Self>, _>(|entity, hosts| {
-				hosts.get(entity).cloned()
+		let server = entity
+			.with_state::<AncestorQuery<&Self>, _>(|entity, servers| {
+				servers.get(entity).cloned()
 			})
 			.await??;
-		host.validate()?;
-		host.xok()
+		server.validate()?;
+		server.xok()
 	}
 
 	/// The systemd unit running dnsmasq for `board`, installed by its
@@ -69,8 +69,8 @@ impl NetbootHost {
 	/// the two if they are one or off a shared `/24`, or a TFTP root that is
 	/// relative or under `/home`.
 	pub fn validate(&self) -> Result<()> {
-		let (host, board) = (self.ipv4()?, self.board_ipv4()?);
-		for address in [host, board] {
+		let (server, board) = (self.ipv4()?, self.board_ipv4()?);
+		for address in [server, board] {
 			if !address.is_private() || !(1..100).contains(&address.octets()[3])
 			{
 				bevybail!(
@@ -78,9 +78,9 @@ impl NetbootHost {
 				);
 			}
 		}
-		if host == board || host.octets()[..3] != board.octets()[..3] {
+		if server == board || server.octets()[..3] != board.octets()[..3] {
 			bevybail!(
-				"the board's address `{board}` is not another host on the /24 of `{host}`"
+				"the board's address `{board}` is not another host on the /24 of `{server}`"
 			);
 		}
 		if !self.tftp_root.starts_with('/')
@@ -126,7 +126,7 @@ impl NetbootHost {
 		(Ipv4Addr::new(a, b, c, 100), Ipv4Addr::new(a, b, c, 199)).xok()
 	}
 
-	/// This host's address on the adapter.
+	/// This machine's address on the adapter.
 	pub fn ipv4(&self) -> Result<Ipv4Addr> { Self::parse_ipv4(&self.address) }
 
 	/// The board's address once its own kernel runs.
@@ -186,7 +186,7 @@ impl NetbootHost {
   - IPv4 forwarding checked off, never changed
 
 run:
-{dnsmasq}  sudo {script} install {adapter} {address} {root}
+{dnsmasq}  sudo {script} install {adapter} {address} {first} {last} {root}
 
 undo:
   sudo {script} remove
@@ -211,38 +211,39 @@ pub async fn NetbootSetup(
 ) -> Result<String> {
 	let manifest = BoardManifest::of(&cx.caller, None).await?;
 	let adapter = UsbEthernet::find(interface.as_deref()).await?;
-	NetbootHost::of(&cx.caller)
+	NetbootServer::of(&cx.caller)
 		.await?
 		.render_setup(manifest.board(), &adapter)
 }
 
 #[cfg(test)]
 mod test {
+	use super::super::test_fixture;
 	use crate::prelude::*;
 	use beet::prelude::*;
 
-	fn host(address: &str, tftp_root: &str) -> NetbootHost {
-		NetbootHost {
+	fn server(address: &str, tftp_root: &str) -> NetbootServer {
+		NetbootServer {
 			tftp_root: tftp_root.into(),
 			address: address.into(),
-			board_address: "10.53.14.2".into(),
+			..test_fixture::server()
 		}
 	}
 
 	#[beet::test]
 	fn refuses_a_public_or_leased_address() {
-		host("10.53.14.1", "/srv/tftp/rpi3").validate().unwrap();
-		host("8.8.8.1", "/srv/tftp/rpi3")
+		server("10.53.14.1", "/srv/tftp/rpi3").validate().unwrap();
+		server("8.8.8.1", "/srv/tftp/rpi3")
 			.validate()
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("private");
-		host("10.53.14.150", "/srv/tftp/rpi3")
+		server("10.53.14.150", "/srv/tftp/rpi3")
 			.validate()
 			.unwrap_err()
 			.to_string()
 			.xpect_contains(".99");
-		host("10.53.14.1", "/home/me/tftp")
+		server("10.53.14.1", "/home/me/tftp")
 			.validate()
 			.unwrap_err()
 			.to_string()
@@ -252,9 +253,9 @@ mod test {
 	#[beet::test]
 	fn refuses_a_board_off_the_hosts_link() {
 		for board_address in ["10.53.14.1", "10.53.15.2"] {
-			NetbootHost {
+			NetbootServer {
 				board_address: board_address.into(),
-				..host("10.53.14.1", "/srv/tftp/rpi3")
+				..server("10.53.14.1", "/srv/tftp/rpi3")
 			}
 			.validate()
 			.unwrap_err()
@@ -271,36 +272,46 @@ mod test {
 			addresses: vec![address.into()],
 			..default()
 		};
-		let host = host("10.53.14.1", "/srv/tftp/rpi3");
+		let server = server("10.53.14.1", "/srv/tftp/rpi3");
 		// another adapter's forwarding is no way off the board's link
-		host.check_forwarding(&[
-			adapter("10.53.14.1/24", false),
-			adapter("10.53.14.10/24", true),
-		])
-		.unwrap();
-		host.check_forwarding(&[adapter("10.53.14.1/24", true)])
+		server
+			.check_forwarding(&[
+				adapter("10.53.14.1/24", false),
+				adapter("10.53.14.10/24", true),
+			])
+			.unwrap();
+		server
+			.check_forwarding(&[adapter("10.53.14.1/24", true)])
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("beet-rpi3");
 	}
 
 	#[beet::test]
-	fn the_setup_script_installs_what_the_routes_read() {
-		let board = Board {
-			name: "rpi3".into(),
-			platform: Platform::LinuxArm64,
-			boot: BootMethod::RpiNetboot,
-			ram_mib: 1024,
-			console: "ttyS1".into(),
-			data_source: None,
+	fn the_setup_is_told_the_range_leased() {
+		let adapter = UsbEthernet {
+			interface: "enp0s20f0u1u2".into(),
+			..default()
 		};
-		let script = NetbootHost::setup_script(&board).unwrap();
+		test_fixture::server()
+			.render_setup(&test_fixture::board(), &adapter)
+			.unwrap()
+			.xpect_contains("DHCP 10.53.14.100 to 10.53.14.199")
+			.xpect_contains(
+				"install enp0s20f0u1u2 10.53.14.1 10.53.14.100 10.53.14.199 /srv/tftp/rpi3",
+			);
+	}
+
+	#[beet::test]
+	fn the_setup_script_installs_what_the_routes_read() {
+		let board = test_fixture::board();
+		let script = NetbootServer::setup_script(&board).unwrap();
 		fs_ext::read_to_string(AbsPath::workspace_root().join(script.as_str()))
 			.unwrap()
-			.xpect_contains(&NetbootHost::unit(&board))
+			.xpect_contains(&NetbootServer::unit(&board))
 			.xpect_contains(&format!(
 				"name={}\n",
-				NetbootHost::interface(&board).unwrap()
+				NetbootServer::interface(&board).unwrap()
 			))
 			.xpect_contains("systemd-escape --path --suffix=device");
 		// a device unit's name escapes the interface's dashes, so the unit
@@ -308,7 +319,7 @@ mod test {
 		let unit = script
 			.parent()
 			.unwrap()
-			.try_join(&NetbootHost::unit(&board))
+			.try_join(&NetbootServer::unit(&board))
 			.unwrap();
 		fs_ext::read_to_string(AbsPath::workspace_root().join(unit.as_str()))
 			.unwrap()

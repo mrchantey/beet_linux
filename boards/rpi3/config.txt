@@ -16,5 +16,5 @@ uart_2ndstage=1
 avoid_warnings=2
 
 # the SoC's watchdog runs from before the kernel, so one that hangs before it
-# takes the watchdog over is reset, and asks the host again
+# takes the watchdog over is reset, and asks the server again
 kernel_watchdog_timeout=60

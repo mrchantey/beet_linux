@@ -2,7 +2,7 @@
 # The rpi3 netboot's one-time root setup, printed with the adapter it found by
 # `just cli rpi3/setup`. Run by the operator with sudo, never by an agent.
 #
-#   netboot-setup.sh install <interface> <address> <tftp root>
+#   netboot-setup.sh install <interface> <address> <first> <last> <tftp root>
 #   netboot-setup.sh remove
 #
 # install, each step idempotent:
@@ -10,14 +10,15 @@
 #      unless <interface> is a wired USB adapter
 #   2. the TFTP root, owned by the invoking user, who fills it with rpi3/serve
 #   3. the adapter named beet-rpi3 wherever it is plugged in, by a systemd
-#      .link matching its hardware address, which stays on this host in /etc
+#      .link matching its hardware address, which stays on this machine in /etc
 #   4. a NetworkManager connection giving beet-rpi3 <address>/24 alone: no
 #      gateway, DNS or IPv6, never NetworkManager's shared mode, which NATs,
 #      and kept through a lost carrier, so the Pi resetting its Ethernet
 #      between boot stages never takes the address down
 #   5. ufw allowing DHCP and TFTP in on beet-rpi3 alone, when ufw is active
 #   6. dnsmasq as beet-rpi3-netboot.service, from the template beside this
-#      script, bound to beet-rpi3 and running only while it is plugged in
+#      script, bound to beet-rpi3 and running only while it is plugged in,
+#      leasing <first> to <last>
 #
 # remove undoes 3 to 6, leaving the TFTP root and its files.
 set -euo pipefail
@@ -35,7 +36,7 @@ refuse() {
 }
 
 usage() {
-	refuse "usage: netboot-setup.sh install <interface> <address> <tftp root> | remove"
+	refuse "usage: netboot-setup.sh install <interface> <address> <first> <last> <tftp root> | remove"
 }
 
 [[ $EUID -eq 0 ]] || refuse "run with sudo"
@@ -45,7 +46,7 @@ user=${SUDO_USER:-}
 
 verb=${1:-}
 case "$verb" in
-install) [[ $# -eq 4 ]] || usage ;;
+install) [[ $# -eq 6 ]] || usage ;;
 remove) [[ $# -eq 1 ]] || usage ;;
 *) usage ;;
 esac
@@ -79,20 +80,22 @@ if [[ $verb == remove ]]; then
 	exit 0
 fi
 
-interface=$2
-root=$4
+interface=$2 address=$3 first=$4 last=$5 root=$6
 [[ $interface =~ ^[A-Za-z0-9_.-]{1,15}$ ]] || refuse "malformed interface \`$interface\`"
 [[ $root =~ ^/[A-Za-z0-9_./-]+$ && $root != *..* && $root != /home* && $root != / ]] \
 	|| refuse "the TFTP root \`$root\` is not an absolute folder outside /home"
 
-address=$3
 [[ $address =~ ^(10\.[0-9]+|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.([1-9]|[1-9][0-9])$ ]] \
 	|| refuse "\`$address\` is not a private IPv4 host from .1 to .99"
 subnet=${address%.*}
+for leased in "$first" "$last"; do
+	[[ $leased == "$subnet".* && ${leased##*.} =~ ^(1[0-9][0-9]|2[0-4][0-9]|25[0-4])$ ]] \
+		|| refuse "\`$leased\` is not leased from .100 up on the /24 of \`$address\`"
+done
 
-# 1. the host never routes for the board
+# 1. the server never routes for the board
 [[ $(cat /proc/sys/net/ipv4/ip_forward) == 0 ]] \
-	|| refuse "IPv4 forwarding is on, so this host would route for the board; turn it off first"
+	|| refuse "IPv4 forwarding is on, so this machine would route for the board; turn it off first"
 sysfs=/sys/class/net/$interface
 [[ -e $sysfs ]] || refuse "no interface \`$interface\`, plug in the adapter"
 [[ $(cat "$sysfs/type") == 1 && ! -e $sysfs/wireless && $(readlink -f "$sysfs/device") == */usb* ]] \
@@ -146,8 +149,12 @@ if [[ $interface != "$name" ]]; then
 		|| refuse "\`$interface\` kept its name: unplug the adapter, plug it back in and run install again with \`$name\`"
 	nmcli device set "$name" managed yes
 fi
-nmcli connection up "$connection" >/dev/null 2>&1 \
-	|| echo "$connection comes up once NetworkManager settles the renamed $name"
+# NetworkManager takes a moment to settle a renamed adapter
+for ((i = 0; i < 15; i++)); do
+	if error=$(nmcli connection up "$connection" 2>&1); then break; fi
+	sleep 1
+done
+((i < 15)) || refuse "$name did not take $address, so nothing serves the board yet: $error"
 
 # 5. the firewall, on the adapter alone, replacing rules for its earlier names
 remove_firewall
@@ -162,8 +169,8 @@ systemctl disable "$unit" >/dev/null 2>&1 || true
 device=$(systemd-escape --path --suffix=device "/sys/subsystem/net/devices/$name")
 sed -e "s|@DEVICE@|${device//\\/\\\\}|g" \
 	-e "s|@INTERFACE@|$name|g" \
-	-e "s|@RANGE_FIRST@|$subnet.100|g" \
-	-e "s|@RANGE_LAST@|$subnet.199|g" \
+	-e "s|@RANGE_FIRST@|$first|g" \
+	-e "s|@RANGE_LAST@|$last|g" \
 	-e "s|@TFTP_ROOT@|$root|g" \
 	"$here/$unit" >"/etc/systemd/system/$unit"
 chmod 0644 "/etc/systemd/system/$unit"

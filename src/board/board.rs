@@ -32,6 +32,62 @@ pub struct Board {
 	/// without one cannot be built.
 	#[reflect(default)]
 	pub data_source: Option<SmolStr>,
+	/// The kernel's device tree, a file its build produces, ie
+	/// `bcm2837-rpi-3-b.dtb`. A netboot board names one, a guest's is QEMU's.
+	#[reflect(default)]
+	pub device_tree: Option<SmolStr>,
+}
+
+impl Board {
+	/// The kernel command line wherever the image boots, on the board or in
+	/// QEMU: its console, its root and what it turns off.
+	pub fn command_line(&self) -> String {
+		let console = &self.console;
+		match self.boot {
+			BootMethod::QemuDirect => {
+				format!("root=/dev/vda ro console={console}")
+			}
+			BootMethod::RpiNetboot => {
+				format!("console={console},115200 net.ifnames=0 ipv6.disable=1")
+			}
+		}
+	}
+
+	/// The files a build produces under `out/buildroot/<board>/<image>/images`,
+	/// each with what it is.
+	pub fn outputs(&self) -> Vec<(SmolStr, &'static str)> {
+		let mut outputs = self
+			.boot
+			.outputs()
+			.iter()
+			.map(|(name, about)| (SmolStr::from(*name), *about))
+			.collect::<Vec<_>>();
+		if let Some(device_tree) = &self.device_tree {
+			outputs.push((device_tree.clone(), "the kernel's device tree"));
+		}
+		outputs
+	}
+
+	/// Refuses a netboot board with no device tree, or one that is no file's
+	/// name.
+	pub fn validate(&self) -> Result<()> {
+		match (&self.device_tree, self.boot) {
+			(None, BootMethod::RpiNetboot) => bevybail!(
+				"board `{}` boots by {:?} and names no device tree",
+				self.name,
+				self.boot
+			),
+			(Some(name), _)
+				if !name.ends_with(".dtb") || name.contains('/') =>
+			{
+				bevybail!(
+					"board `{}` names the device tree `{name}`, expected a `.dtb` file",
+					self.name
+				)
+			}
+			_ => Ok(()),
+		}
+	}
 }
 
 /// The userspace every board beneath shares, its [`ImageSource`] children
@@ -128,7 +184,7 @@ pub enum BootMethod {
 	/// QEMU `virt`'s direct kernel boot over a disposable overlay.
 	QemuDirect,
 	/// The Raspberry Pi BootROM's SD boot of `bootcode.bin` alone, which
-	/// loads the VideoCore firmware and everything after it from the host
+	/// loads the VideoCore firmware and everything after it from the server
 	/// over DHCP and TFTP, every stage into RAM, so the card is written once.
 	RpiNetboot,
 }
@@ -142,7 +198,7 @@ pub enum SourceRole {
 	Kernel,
 	/// The Raspberry Pi's second stage, `bootcode.bin`, which the BootROM
 	/// loads from the card.
-	BootCode,
+	Bootcode,
 	/// The VideoCore firmware, ie `start.elf`, which reads `config.txt` and
 	/// loads the kernel.
 	GpuFirmware,
@@ -164,7 +220,7 @@ impl SourceRole {
 		match self {
 			Self::Userspace => "BUILDROOT",
 			Self::Kernel => "BEET_KERNEL",
-			Self::BootCode => "BEET_BOOTCODE",
+			Self::Bootcode => "BEET_BOOTCODE",
 			Self::GpuFirmware => "BEET_GPU_FIRMWARE",
 			Self::GpuFixup => "BEET_GPU_FIXUP",
 			Self::Gradle => "GRADLE",
@@ -180,7 +236,7 @@ impl SourceRole {
 /// take only pinned files.
 ///
 /// ```bsx
-/// <ImageSource role="BootCode"
+/// <ImageSource role="Bootcode"
 /// 	url="https://raw.githubusercontent.com/raspberrypi/firmware/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot/bootcode.bin"
 /// 	rev="12eeaa12865869b07db760f4bbb7507ec6f1976c"
 /// 	sha256="e8b59fe10a4daa3cd2b127479f40b9856cfe3677154e8f24ae2aa70e3bb7c8eb"
@@ -218,16 +274,15 @@ impl BootMethod {
 			Self::RpiNetboot => &[
 				SourceRole::Userspace,
 				SourceRole::Kernel,
-				SourceRole::BootCode,
+				SourceRole::Bootcode,
 				SourceRole::GpuFirmware,
 				SourceRole::GpuFixup,
 			],
 		}
 	}
 
-	/// The files a build produces under `out/buildroot/<board>/<image>/images`, each
-	/// with what it is.
-	pub fn outputs(&self) -> &'static [(&'static str, &'static str)] {
+	/// The files every board of this boot method builds, each with what it is.
+	fn outputs(&self) -> &'static [(&'static str, &'static str)] {
 		match self {
 			Self::QemuDirect => &[
 				("Image", "the kernel QEMU loads directly"),
@@ -240,27 +295,35 @@ impl BootMethod {
 					"the firmware's configuration, naming the rest",
 				),
 				("Image", "the kernel"),
-				("bcm2837-rpi-3-b.dtb", "the kernel's device tree"),
 				("rootfs.cpio.gz", "the root filesystem, unpacked into RAM"),
 			],
 		}
 	}
 
-	/// The audits a build must pass before anything reaches the board.
-	pub fn checks(&self) -> &'static [&'static str] {
+	/// What a build passes before anything of it boots.
+	pub fn build_checks(&self) -> &'static [&'static str] {
 		match self {
 			Self::QemuDirect => &[
 				"every input hash verified before the build",
 				"the image offers no login and adds no package, driver, unit, account, setuid file or library its layers do not declare",
-				"the guest has no network device",
 			],
 			Self::RpiNetboot => &[
-				"every input hash verified before it is written or served",
+				"every input hash verified before the build",
 				"the image offers no login and adds no package, driver, unit, account, setuid file or library its layers do not declare",
-				"the card takes bootcode.bin alone, refused on a fixed disk, several partitions or any other file",
-				"DHCP and TFTP on the adapter alone, with no router, DNS or forwarding",
 				"the kernel holds no storage, radio, bridge or NAT driver, and nothing turns forwarding on",
-				"a boot is proven by the build marker it answers the host with",
+			],
+		}
+	}
+
+	/// What holds at each boot, which no build can show.
+	pub fn boot_checks(&self) -> &'static [&'static str] {
+		match self {
+			Self::QemuDirect => &["the guest has no network device"],
+			Self::RpiNetboot => &[
+				"the card takes bootcode.bin alone, refused on a fixed disk, several partitions or any other file",
+				"the firmware's hashes verified before it is written or served",
+				"DHCP and TFTP on the adapter alone, with no router, DNS or forwarding",
+				"the boot is proven by the build marker it answers the server with",
 			],
 		}
 	}
@@ -356,7 +419,7 @@ impl ImageSource {
 		Ok(())
 	}
 
-	/// The file on this host, fetched once into `out/sources/<sha256>/` and
+	/// The file on this machine, fetched once into `out/sources/<sha256>/` and
 	/// verified against its pin on every call, refusing an unpinned source.
 	pub async fn fetch(&self) -> Result<AbsPath> {
 		self.validate()?;
@@ -389,7 +452,7 @@ impl ImageSource {
 }
 
 /// Whether `text` is `len` lowercase hex digits.
-fn is_hex(text: &str, len: usize) -> bool {
+pub(crate) fn is_hex(text: &str, len: usize) -> bool {
 	text.len() == len
 		&& text.chars().all(|ch| matches!(ch, '0'..='9' | 'a'..='f'))
 }

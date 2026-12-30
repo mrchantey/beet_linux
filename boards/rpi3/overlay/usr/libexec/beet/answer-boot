@@ -1,6 +1,6 @@
 #!/bin/bash
-# Answers the host that serves this board's boot, over the socket on stdin and
-# stdout. The host sends the build it serves, then `recovery` where its command
+# Answers the server that serves this board's boot, over the socket on stdin and
+# stdout. The server sends the build it serves, then `recovery` where its command
 # line opens a shell: the same boot gets this one's report, ending in its
 # marker, and any other gets `BEET_STALE <build>` and a reboot, which fetches
 # the boot served.

@@ -1,6 +1,6 @@
 [Unit]
-# the kernel holds no other network, so every address is the link to the host
-Description=Answer the host with this boot's build
+# the kernel holds no other network, so every address is the link to the server
+Description=Answer the server with this boot's build
 
 [Socket]
 ListenStream=7341

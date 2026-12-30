@@ -109,7 +109,7 @@ package_xml "$tools" "build-tools;$tools_revision" \
 
 ensure_container
 in_container() {
-	podman run --rm -i --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp \
+	"${container_run_as_user[@]}" -i \
 		-e ANDROID_HOME="$sdk" -e GRADLE_USER_HOME="$out/gradle-home" \
 		-v "$out:$out" -v "$kiosk:/src:ro" "$container_image" "$@"
 }

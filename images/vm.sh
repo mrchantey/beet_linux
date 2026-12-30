@@ -10,11 +10,12 @@ board=${1:?$usage} image=${2:?$usage}
 shift 2
 . "$repo/images/container.sh"
 pin_image_container
-require_pins BEET_BOOT
+require_pins BEET_BOOT BEET_COMMAND_LINE
 ensure_container
 mkdir -p "$repo/out/vm"
-devices=()
-for device in ${BEET_GUEST_DEVICES:-}; do devices+=(--device "$device"); done
-exec podman run --rm --userns=keep-id --user "$(id -u):$(id -g)" -e HOME=/tmp --network none \
+board_args=()
+[ -z "${BEET_DEVICE_TREE:-}" ] || board_args+=(--device-tree "$BEET_DEVICE_TREE")
+for device in ${BEET_GUEST_DEVICES:-}; do board_args+=(--device "$device"); done
+exec "${container_run_as_user[@]}" --network none \
 	-v "$repo:$repo:ro" -v "$repo/out/vm:$repo/out/vm" "$container_image" \
-	python3 -I "$repo/images/vm.py" --boot "$BEET_BOOT" --images "$repo/out/buildroot/$board/$image/images" --log-dir "$repo/out/vm" "${devices[@]}" "$@"
+	python3 -I "$repo/images/vm.py" --boot "$BEET_BOOT" --command-line "$BEET_COMMAND_LINE" --images "$repo/out/buildroot/$board/$image/images" --log-dir "$repo/out/vm" "${board_args[@]}" "$@"

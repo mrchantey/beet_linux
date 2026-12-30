@@ -13,7 +13,7 @@ use beet::prelude::*;
 #[action(exchange)]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component)]
-pub async fn NetbootCard(
+pub async fn NetbootCardWrite(
 	/// Write and read back. Without it the route only names the card, its
 	/// files and the one write.
 	#[param]
@@ -26,10 +26,10 @@ pub async fn NetbootCard(
 ) -> Result<String> {
 	let bootcode = BoardManifest::of(&cx.caller, None)
 		.await?
-		.source(SourceRole::BootCode)
+		.source(SourceRole::Bootcode)
 		.cloned()
-		.ok_or_else(|| bevyhow!("the board pins no BootCode source"))?;
-	let card = NetbootCardTarget::read(device.as_deref()).await?;
+		.ok_or_else(|| bevyhow!("the board pins no Bootcode source"))?;
+	let card = NetbootCard::read(device.as_deref()).await?;
 	let write = card.plan_write(&bootcode)?;
 	if !execute {
 		return format!(
@@ -45,7 +45,7 @@ pub async fn NetbootCard(
 /// The one SD card a netboot card is written to, its one FAT partition and
 /// the files on it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct NetbootCardTarget {
+pub struct NetbootCard {
 	disk: BlockDevice,
 	partition: BlockDevice,
 	files: Vec<CardFile>,
@@ -69,25 +69,28 @@ pub enum CardWrite {
 	Current,
 }
 
-impl NetbootCardTarget {
+impl NetbootCard {
 	/// The file the card holds.
 	const BOOTCODE: &str = "bootcode.bin";
+	/// The most names of a refused card's files listed.
+	const LISTED: usize = 20;
 
-	/// The card on this host now, its files read from a read only mount if
+	/// The card on this machine now, its files read from a read only mount if
 	/// it is not mounted already.
 	pub async fn read(device: Option<&str>) -> Result<Self> {
-		let devices = BlockDevices::read().await?;
-		let (disk, partition) = Self::select(&devices, device)?;
+		Self::read_from(&BlockDevices::read().await?, device).await
+	}
+
+	async fn read_from(
+		devices: &BlockDevices,
+		device: Option<&str>,
+	) -> Result<Self> {
+		let (disk, partition) = Self::select(devices, device)?;
 		let files = match &partition.mountpoint {
-			Some(mountpoint) => Self::files(mountpoint)?,
-			None => {
-				partition.mount(true).await?;
-				let files = Self::mountpoint(&partition)
-					.await
-					.and_then(|mountpoint| Self::files(&mountpoint));
-				partition.unmount().await?;
-				files?
+			Some(mountpoint) => {
+				Self::files(&AbsPath::new(mountpoint.as_str())?)?
 			}
+			None => partition.with_mount(true, Self::files).await?,
 		};
 		Self {
 			disk,
@@ -97,6 +100,111 @@ impl NetbootCardTarget {
 		.xok()
 	}
 
+	/// The card on this machine now as [`describe`](Self::describe) writes it.
+	/// Where it is refused, why, then every disk it was looked for among, each
+	/// with its partitions and what is at the root of each.
+	pub async fn inspect(device: Option<&str>) -> Result<String> {
+		let devices = BlockDevices::read().await?;
+		let refusal = match Self::read_from(&devices, device).await {
+			Ok(card) => return card.describe().xok(),
+			Err(refusal) => refusal,
+		};
+		let unlocated =
+			|err: BevyError| BevyhowError::unlocated(&err.to_string());
+		let mut out = format!("card       {}\n", unlocated(refusal));
+		for disk in Self::candidates(&devices, device) {
+			out.push_str(&format!("disk       {}\n", disk.describe()));
+			for partition in devices.partitions(disk) {
+				let files =
+					Self::root_entries(disk, partition).await.unwrap_or_else(
+						|err| format!("unread, {}", unlocated(err)),
+					);
+				out.push_str(&Self::describe_partition(partition, &files));
+			}
+		}
+		out.xok()
+	}
+
+	/// The disks a card is looked for among: the one named, else every
+	/// removable one.
+	fn candidates<'a>(
+		devices: &'a BlockDevices,
+		device: Option<&str>,
+	) -> Vec<&'a BlockDevice> {
+		devices
+			.devices
+			.iter()
+			.filter(|disk| disk.kind == "disk")
+			.filter(|disk| match device {
+				Some(path) => disk.path == path,
+				None => Self::is_card(disk),
+			})
+			.collect()
+	}
+
+	/// Whether `disk` is one a card could be.
+	fn is_card(disk: &BlockDevice) -> bool {
+		disk.removable && ["usb", "mmc"].contains(&disk.transport.as_str())
+	}
+
+	/// Whether `disk` holds a card, an empty reader being a disk of no size.
+	fn is_loaded(disk: &BlockDevice) -> bool { disk.size > 0 }
+
+	/// The files and folders at the root of `partition`, the first
+	/// [`LISTED`](Self::LISTED) by name. Only a card's FAT is mounted to read
+	/// it: a journaled filesystem is written to by even a read only mount.
+	async fn root_entries(
+		disk: &BlockDevice,
+		partition: &BlockDevice,
+	) -> Result<String> {
+		let list = |root: &AbsPath| -> Result<String> {
+			let mut names = ReadDir::all(root)?
+				.iter()
+				.filter_map(|path| path.file_name())
+				.map(|name| name.to_string_lossy().into_owned())
+				.collect::<Vec<_>>();
+			names.sort();
+			Self::list_names(&names).xok()
+		};
+		match &partition.mountpoint {
+			Some(mountpoint) => list(&AbsPath::new(mountpoint.as_str())?),
+			None if Self::is_card(disk) && partition.fstype == "vfat" => {
+				partition.with_mount(true, list).await
+			}
+			None => "unread, not a card's FAT partition".to_string().xok(),
+		}
+	}
+
+	/// `names` in one line, past [`LISTED`](Self::LISTED) of them only counted.
+	fn list_names(names: &[String]) -> String {
+		match names.len() {
+			0 => "none".into(),
+			count if count > Self::LISTED => format!(
+				"{} and {} more",
+				names[..Self::LISTED].join(", "),
+				count - Self::LISTED
+			),
+			_ => names.join(", "),
+		}
+	}
+
+	/// `partition` and its `files`, a line each.
+	fn describe_partition(partition: &BlockDevice, files: &str) -> String {
+		let mounted = match &partition.mountpoint {
+			Some(mountpoint) => format!("mounted at {mountpoint}"),
+			None => "not mounted".into(),
+		};
+		let fstype = match partition.fstype.as_str() {
+			"" => "no filesystem",
+			fstype => fstype,
+		};
+		format!(
+			"partition  {}, {fstype}, {}, {mounted}\nfiles      {files}\n",
+			partition.path,
+			ByteSize(partition.size)
+		)
+	}
+
 	/// The card among `devices`, or the disk named by `device`, with its
 	/// one FAT partition, refusing a fixed disk, no card or several, and a
 	/// card without exactly one FAT partition.
@@ -104,9 +212,6 @@ impl NetbootCardTarget {
 		devices: &BlockDevices,
 		device: Option<&str>,
 	) -> Result<(BlockDevice, BlockDevice)> {
-		let is_card = |disk: &BlockDevice| {
-			disk.removable && ["usb", "mmc"].contains(&disk.transport.as_str())
-		};
 		let disk = match device {
 			Some(path) => {
 				let Some(disk) =
@@ -114,34 +219,35 @@ impl NetbootCardTarget {
 				else {
 					bevybail!("refused: {path} is not a disk");
 				};
-				if !is_card(disk) {
+				if !Self::is_card(disk) {
 					bevybail!(
 						"refused: {} is not a removable usb or mmc disk",
 						disk.describe()
 					);
 				}
+				if !Self::is_loaded(disk) {
+					bevybail!("no card: {} holds none", disk.describe());
+				}
 				disk
 			}
-			None => {
-				let cards = devices
-					.devices
-					.iter()
-					.filter(|disk| disk.kind == "disk" && is_card(disk))
-					.collect::<Vec<_>>();
-				match cards.as_slice() {
-					[disk] => *disk,
-					[] => bevybail!(
-						"no card: no removable usb or mmc disk is plugged in"
-					),
-					cards => bevybail!(
-						"several removable disks, name one with --device:\n{}",
-						cards
-							.iter()
-							.map(|disk| format!("  {}\n", disk.describe()))
-							.collect::<String>()
-					),
-				}
-			}
+			None => match Self::candidates(devices, None)
+				.into_iter()
+				.filter(|disk| Self::is_loaded(disk))
+				.collect::<Vec<_>>()
+				.as_slice()
+			{
+				[disk] => *disk,
+				[] => bevybail!(
+					"no card: no removable usb or mmc disk, or none with a card in it"
+				),
+				cards => bevybail!(
+					"several removable disks, name one with --device:\n{}",
+					cards
+						.iter()
+						.map(|disk| format!("  {}\n", disk.describe()))
+						.collect::<String>()
+				),
+			},
 		};
 		let partition = match devices.partitions(disk).as_slice() {
 			[partition] => *partition,
@@ -185,10 +291,6 @@ impl NetbootCardTarget {
 
 	/// The card, its partition and its files, one line each.
 	pub fn describe(&self) -> String {
-		let mounted = match &self.partition.mountpoint {
-			Some(mountpoint) => format!("mounted at {mountpoint}"),
-			None => "not mounted".into(),
-		};
 		let files = match self.files.is_empty() {
 			true => "none".to_string(),
 			false => self
@@ -202,10 +304,9 @@ impl NetbootCardTarget {
 				.join(", "),
 		};
 		format!(
-			"card       {}\npartition  {}, {}, {mounted}\nfiles      {files}\n",
+			"card       {}\n{}",
 			self.disk.describe(),
-			self.partition.path,
-			self.partition.fstype,
+			Self::describe_partition(&self.partition, &files)
 		)
 	}
 
@@ -227,37 +328,24 @@ impl NetbootCardTarget {
 		if self.partition.mountpoint.is_some() {
 			self.partition.unmount().await?;
 		}
-		// 1. write on a fresh mount, then unmount to flush
-		self.partition.mount(false).await?;
-		let written =
-			Self::mountpoint(&self.partition)
-				.await
-				.and_then(|mountpoint| {
-					fs_ext::write(
-						AbsPath::new(mountpoint.as_str())?.join(Self::BOOTCODE),
-						&bytes,
-					)?
-					.xok()
-				});
-		self.partition.unmount().await?;
-		written?;
+		// 1. write on a fresh mount, whose unmount flushes it
+		self.partition
+			.with_mount(false, |root| {
+				fs_ext::write(root.join(Self::BOOTCODE), &bytes)?.xok()
+			})
+			.await?;
 		log.push_str(&format!(
 			"wrote      bootcode.bin, {} bytes\n",
 			bytes.len()
 		));
 		// 2. read back from the card itself, not the page cache
-		self.partition.mount(true).await?;
-		let read_back =
-			Self::mountpoint(&self.partition)
-				.await
-				.and_then(|mountpoint| {
-					fs_ext::read(
-						AbsPath::new(mountpoint.as_str())?.join(Self::BOOTCODE),
-					)?
-					.xok()
-				});
-		self.partition.unmount().await?;
-		bootcode.verify(&read_back?)?;
+		let read_back = self
+			.partition
+			.with_mount(true, |root| {
+				fs_ext::read(root.join(Self::BOOTCODE))?.xok()
+			})
+			.await?;
+		bootcode.verify(&read_back)?;
 		log.push_str(&format!(
 			"read back  sha256 {}, the pin\nthe card is unmounted and ready for the board\n",
 			bootcode.sha256.as_deref().unwrap_or_default()
@@ -265,18 +353,9 @@ impl NetbootCardTarget {
 		log.xok()
 	}
 
-	/// Where `partition` is mounted now.
-	async fn mountpoint(partition: &BlockDevice) -> Result<SmolStr> {
-		BlockDevices::read()
-			.await?
-			.get(&partition.path)
-			.and_then(|device| device.mountpoint.clone())
-			.ok_or_else(|| bevyhow!("{} is not mounted", partition.path))
-	}
-
-	/// Every file and folder under `mountpoint`, hashing a `bootcode.bin`.
-	fn files(mountpoint: &str) -> Result<Vec<CardFile>> {
-		let root = std::path::Path::new(mountpoint);
+	/// Every file and folder under `root`, hashing a `bootcode.bin`.
+	fn files(root: &AbsPath) -> Result<Vec<CardFile>> {
+		let root: &std::path::Path = root.as_ref();
 		let mut files = Vec::new();
 		for path in ReadDir::all_recursive(root)? {
 			let relative = path
@@ -319,11 +398,10 @@ impl CardWrite {
 
 #[cfg(test)]
 mod test {
+	use super::super::test_fixture;
+	use super::super::test_fixture::SHA256;
 	use crate::prelude::*;
 	use beet::prelude::*;
-
-	const PIN: &str =
-		"e8b59fe10a4daa3cd2b127479f40b9856cfe3677154e8f24ae2aa70e3bb7c8eb";
 
 	const DEVICES: &str = concat!(
 		"NAME=\"sda\" PATH=\"/dev/sda\" PKNAME=\"\" TYPE=\"disk\" SIZE=\"500107862016\" RM=\"0\" TRAN=\"sata\" FSTYPE=\"\" MOUNTPOINT=\"\" VENDOR=\"ATA\" MODEL=\"Disk\"\n",
@@ -336,21 +414,14 @@ mod test {
 	const SECOND_PARTITION: &str = "NAME=\"sdd2\" PATH=\"/dev/sdd2\" PKNAME=\"sdd\" TYPE=\"part\" SIZE=\"1048576\" RM=\"1\" TRAN=\"\" FSTYPE=\"ext4\" MOUNTPOINT=\"\" VENDOR=\"\" MODEL=\"\"\n";
 
 	fn bootcode() -> ImageSource {
-		ImageSource {
-			role: SourceRole::BootCode,
-			url: "https://example.org/12eeaa1/boot/bootcode.bin".into(),
-			rev: "12eeaa1".into(),
-			sha256: Some(PIN.into()),
-			license: "LicenseRef-test".into(),
-		}
+		test_fixture::source(SourceRole::Bootcode, "bootcode.bin")
 	}
 
 	/// The card in [`DEVICES`] holding `files`.
-	fn card(files: &[(&str, Option<&str>)]) -> NetbootCardTarget {
+	fn card(files: &[(&str, Option<&str>)]) -> NetbootCard {
 		let devices = BlockDevices::parse(DEVICES).unwrap();
-		let (disk, partition) =
-			NetbootCardTarget::select(&devices, None).unwrap();
-		NetbootCardTarget {
+		let (disk, partition) = NetbootCard::select(&devices, None).unwrap();
+		NetbootCard {
 			disk,
 			partition,
 			files: files
@@ -366,17 +437,17 @@ mod test {
 	#[beet::test]
 	fn refuses_a_fixed_disk() {
 		let devices = BlockDevices::parse(DEVICES).unwrap();
-		NetbootCardTarget::select(&devices, Some("/dev/sda"))
+		NetbootCard::select(&devices, Some("/dev/sda"))
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("refused")
 			.xpect_contains("not a removable");
-		NetbootCardTarget::select(&devices, Some("/dev/sdd1"))
+		NetbootCard::select(&devices, Some("/dev/sdd1"))
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("not a disk");
 		// only the card is a candidate when none is named
-		NetbootCardTarget::select(&devices, None)
+		NetbootCard::select(&devices, None)
 			.unwrap()
 			.0
 			.path
@@ -388,10 +459,54 @@ mod test {
 		let devices =
 			BlockDevices::parse(&format!("{DEVICES}{SECOND_PARTITION}"))
 				.unwrap();
-		NetbootCardTarget::select(&devices, None)
+		NetbootCard::select(&devices, None)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("has 2 partitions");
+	}
+
+	#[beet::test]
+	fn an_empty_reader_is_no_card() {
+		const EMPTY: &str = "NAME=\"sde\" PATH=\"/dev/sde\" PKNAME=\"\" TYPE=\"disk\" SIZE=\"0\" RM=\"1\" TRAN=\"usb\" FSTYPE=\"\" MOUNTPOINT=\"\" VENDOR=\"Mass\" MODEL=\"Storage_Device\"\n";
+		let empty = BlockDevices::parse(EMPTY).unwrap();
+		for device in [None, Some("/dev/sde")] {
+			NetbootCard::select(&empty, device)
+				.unwrap_err()
+				.to_string()
+				.xpect_starts_with("no card: ");
+			// still among what inspect describes
+			NetbootCard::candidates(&empty, device).len().xpect_eq(1);
+		}
+		// nor does one stand beside a card as a second
+		let beside = BlockDevices::parse(&format!("{DEVICES}{EMPTY}")).unwrap();
+		let (disk, _) = NetbootCard::select(&beside, None).unwrap();
+		disk.path.as_str().xpect_eq("/dev/sdd");
+	}
+
+	#[beet::test]
+	fn describes_what_it_refuses() {
+		let devices =
+			BlockDevices::parse(&format!("{DEVICES}{SECOND_PARTITION}"))
+				.unwrap();
+		let paths = |device| {
+			NetbootCard::candidates(&devices, device)
+				.iter()
+				.map(|disk| disk.path.as_str())
+				.collect::<Vec<_>>()
+		};
+		// never a fixed disk but one named
+		paths(None).xpect_eq(vec!["/dev/sdd"]);
+		paths(Some("/dev/sda")).xpect_eq(vec!["/dev/sda"]);
+		NetbootCard::describe_partition(
+			devices.get("/dev/sdd2").unwrap(),
+			"none",
+		)
+		.xpect_eq(
+			"partition  /dev/sdd2, ext4, 1.0 MiB, not mounted\nfiles      none\n",
+		);
+		let names = (0..22).map(|i| i.to_string()).collect::<Vec<_>>();
+		NetbootCard::list_names(&names).xpect_contains("18, 19 and 2 more");
+		NetbootCard::list_names(&names[..2]).xpect_eq("0, 1");
 	}
 
 	#[beet::test]
@@ -411,7 +526,7 @@ mod test {
 			.plan_write(&bootcode())
 			.unwrap()
 			.xpect_eq(CardWrite::Bootcode);
-		card(&[("bootcode.bin", Some(PIN))])
+		card(&[("bootcode.bin", Some(SHA256))])
 			.plan_write(&bootcode())
 			.unwrap()
 			.xpect_eq(CardWrite::Current);
@@ -433,6 +548,8 @@ mod test {
 				"card       /dev/sdd, 14.8 GiB, usb, removable, Mass Storage_Device",
 			)
 			.xpect_contains("files      none")
-			.xpect_contains(&format!("write      bootcode.bin, sha256 {PIN}"));
+			.xpect_contains(&format!(
+				"write      bootcode.bin, sha256 {SHA256}"
+			));
 	}
 }
