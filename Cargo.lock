@@ -751,7 +751,7 @@ checksum = "d86b93f97252c47b41663388e6d155714a9d0c398b99f1005cbc5f978b29f445"
 
 [[package]]
 name = "beet"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_av",
@@ -772,15 +772,15 @@ dependencies = [
 
 [[package]]
 name = "beet_action"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "beet_core",
+ "beet_fork_rquickjs-core",
  "bevy",
  "bitflags 2.13.2",
  "extend",
  "js-sys",
- "rquickjs",
  "serde",
  "thiserror 2.0.21",
  "wasm-bindgen",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "beet_async"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "bevy",
  "keyed_concurrent_queue",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "beet_av"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_core",
  "concurrent-queue",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "beet_browser"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_core",
@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "beet_core"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "age",
  "async-channel",
@@ -841,6 +841,7 @@ dependencies = [
  "async-lock",
  "async-process",
  "async-task",
+ "atomic-waker",
  "base64 0.22.1",
  "beet_async",
  "beet_core_macros",
@@ -897,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "beet_core_macros"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_core_shared",
  "heck",
@@ -910,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "beet_core_shared"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -921,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "beet_extra"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_core",
@@ -969,6 +970,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "beet_fork_rquickjs-core"
+version = "0.14.0-beet.1"
+dependencies = [
+ "hashbrown 0.17.2",
+ "relative-path",
+ "rquickjs-sys",
+]
+
+[[package]]
 name = "beet_fork_vte"
 version = "0.15.0-beet.1"
 dependencies = [
@@ -981,7 +991,7 @@ dependencies = [
 
 [[package]]
 name = "beet_infra"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-process",
  "base64 0.22.1",
@@ -995,11 +1005,13 @@ dependencies = [
  "blocking",
  "brotli",
  "bytes",
+ "flate2",
  "heck",
  "libc",
  "serde",
  "sha2 0.11.3",
  "ssh-key",
+ "tar",
  "thiserror 2.0.21",
 ]
 
@@ -1031,7 +1043,7 @@ dependencies = [
 
 [[package]]
 name = "beet_net"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "async-io",
@@ -1078,10 +1090,11 @@ dependencies = [
 
 [[package]]
 name = "beet_router"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-lock",
  "beet_action",
+ "beet_av",
  "beet_core",
  "beet_net",
  "beet_scene",
@@ -1098,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "beet_scene"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "beet_core",
@@ -1113,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "beet_spatial"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_core",
@@ -1123,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "beet_thread"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "async-lock",
@@ -1148,7 +1161,7 @@ dependencies = [
 
 [[package]]
 name = "beet_ui"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -1185,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "beet_vector"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_av",
@@ -3977,6 +3990,16 @@ name = "fiat-crypto"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
+
+[[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
 
 [[package]]
 name = "find-crate"
@@ -7572,26 +7595,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rquickjs"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0a22bf72f515cc4189dd7c63d016f6de92a11eee98ddf7dd64794198f6eb34e"
-dependencies = [
- "rquickjs-core",
-]
-
-[[package]]
-name = "rquickjs-core"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6657979a24d543e5fc66f32cef2f47ca82ce8eb55cec5f7d59a12b7b570bbf24"
-dependencies = [
- "hashbrown 0.17.2",
- "relative-path",
- "rquickjs-sys",
-]
-
-[[package]]
 name = "rquickjs-sys"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8626,6 +8629,16 @@ name = "tap"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
+]
 
 [[package]]
 name = "tempfile"
