@@ -21,8 +21,8 @@ which anything on the device reads back at `/xrpc`.
 		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
 		<Route path="package" {ServePackage}/>
 		<ServeRuntimes/>
-		<ServeScriptSandbox/>
 		<ServeRecords/>
+		<Route path="scripts" {AssetsFolder{src:"scripts"}}/>
 		<Route path="/" {ScenePage{document:"press.bsx"}}/>
 	</Router>
 </HttpServer>
