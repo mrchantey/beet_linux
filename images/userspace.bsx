@@ -40,5 +40,7 @@ under `fragments/`. The entry slots each board beneath it.
 	<!-- what a runtime and its programs cost, read over its own http, for a
 	     test image of a board with no shell -->
 	<ImageFragment name="measure"/>
+	<!-- what a GPU does, asked of it once and read over http, for a test image -->
+	<ImageFragment name="gpu-probe"/>
 	<slot/>
 </Userspace>

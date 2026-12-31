@@ -1,0 +1,13 @@
+# What the board's GPU does, written for the image's runtime to serve at `/image/gpu`
+[Unit]
+Description=Asks the GPU what it does
+After=beet-runtime.service
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/beet/gpu-probe-all /run/beet-gpu-probe/report
+RuntimeDirectory=beet-gpu-probe
+RuntimeDirectoryPreserve=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,1 +1,2 @@
 # Beet packages are sourced here as they are added under package/.
+source "$BR2_EXTERNAL_BEET_LINUX_PATH/package/gpu-probe/Config.in"

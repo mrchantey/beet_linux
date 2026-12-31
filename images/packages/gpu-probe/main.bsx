@@ -1,0 +1,16 @@
+<!--
+The GPU probe's package: a runtime that answers for its image over http, and one
+that can be told to show a screen by the GPU (`--server=screen
+--screen-driver=gpu`), which the probe starts beside it.
+-->
+<Package name="beet-gpu-probe" version="0.1.0">
+	<Runtime name="beet" platform="linux-arm64" features=["cli", "gpu_screen"]/>
+</Package>
+<CallOnReady {(HttpServer, ScreenServer)}>
+	<Router {RequestLogger}>
+		<Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
+		<Route path="/" {PrefabPage}>
+			<template><h1>Shown by the GPU</h1></template>
+		</Route>
+	</Router>
+</CallOnReady>

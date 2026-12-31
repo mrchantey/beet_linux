@@ -1,0 +1,10 @@
+# what a test image that asks its GPU what it does adds, checked by images/audit.sh
+
+package gpu-probe
+package libdrm
+package libpthread-stubs
+package libzlib
+package mesa3d
+package vulkan-headers
+package vulkan-loader
+unit beet-gpu-probe.service

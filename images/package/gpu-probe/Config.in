@@ -1,0 +1,6 @@
+config BR2_PACKAGE_GPU_PROBE
+	bool "gpu-probe"
+	depends on BR2_PACKAGE_HAS_LIBEGL && BR2_PACKAGE_HAS_LIBGLES && BR2_PACKAGE_HAS_LIBGBM
+	depends on BR2_PACKAGE_VULKAN_LOADER
+	help
+	  Asks a GPU what it does: its kernel driver, Vulkan, then OpenGL ES.
