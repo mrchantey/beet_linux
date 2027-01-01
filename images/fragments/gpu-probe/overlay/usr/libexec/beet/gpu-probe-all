@@ -4,7 +4,16 @@
 set -uo pipefail
 report=${1:?usage: gpu-probe-all <file>}
 exec >"$report" 2>&1
-part() { local name=$1; shift; echo "== $name"; timeout -k 5 40 "$@"; echo "== $name exit $?"; }
+# runs a command for at most $1 seconds, by bash alone as the image's BusyBox has no `timeout`
+limit() {
+	local seconds=$1 asked watch status; shift
+	"$@" & asked=$!
+	{ sleep "$seconds"; echo "stopped after $seconds s"; kill -TERM $asked; sleep 5; kill -KILL $asked; } 2>/dev/null & watch=$!
+	wait $asked; status=$?
+	kill $watch 2>/dev/null; wait $watch 2>/dev/null
+	return $status
+}
+part() { local name=$1; shift; echo "== $name"; limit "${seconds:-40}" "$@"; echo "== $name exit $?"; }
 part kernel sh -c 'uname -r; ls -l /dev/dri; grep -E "MemTotal|MemAvailable|Cma" /proc/meminfo'
 part devices gpu-probe devices
 part vulkan gpu-probe vulkan
@@ -12,6 +21,6 @@ for version in 3.1 3.0 2.0; do part "gles $version" gpu-probe gles "$version"; d
 part limits gpu-probe limits
 part draw gpu-probe draw
 cd /usr/share/beet/package
-part runtime env HOME=/run/beet-gpu-probe XDG_CACHE_HOME=/run/beet-gpu-probe timeout -s INT 25 /usr/bin/beet --package=fs:. --server=screen --screen-driver=gpu
+seconds=25 part runtime env HOME=/run/beet-gpu-probe XDG_CACHE_HOME=/run/beet-gpu-probe /usr/bin/beet --package=fs:. --server=screen --screen-driver=gpu
 part log sh -c 'grep Cma /proc/meminfo; journalctl -b -k --no-pager -o short-monotonic | grep -iE "vc4|v3d|drm|cma"'
 echo "== done"

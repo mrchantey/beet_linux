@@ -72,6 +72,7 @@ static int vulkan(void) {
 	result = vkCreateInstance(&create, NULL, &instance);
 	printf("vkCreateInstance: result %d\n", result);
 	if (result) return 1;
+	count = 0;
 	result = vkEnumeratePhysicalDevices(instance, &count, NULL);
 	printf("vkEnumeratePhysicalDevices: result %d, %u found\n", result, count);
 	if (result || !count) return 1;

@@ -101,7 +101,7 @@ def raspi3b(args: argparse.Namespace, command_line: str, _tmp: Path) -> list:
         "-serial", "null", "-serial", "stdio", "-monitor", "none",
         "-kernel", str(args.images / "Image"),
         "-dtb", str(args.images / args.device_tree),
-        "-initrd", str(args.images / "rootfs.cpio.gz"),
+        "-initrd", str(args.images / "rootfs.cpio.zst"),
         "-append", f"loglevel=5 systemd.watchdog_sec=0 {command_line}",
         *(arg for device in args.device if device in USB_DEVICES for arg in ("-device", USB_DEVICES[device])),
     ]
