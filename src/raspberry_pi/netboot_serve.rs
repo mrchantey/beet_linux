@@ -39,7 +39,10 @@ pub async fn NetbootServe(
 	let link = NetbootLink::new(&server)?.with_recovery(recovery);
 	server.refuse_forwarding().await?;
 	let staged = NetbootSet::plan(&manifest, &link)?
-		.stage(std::path::Path::new(server.tftp_root.as_str()))
+		.stage(
+			std::path::Path::new(server.tftp_root.as_str()),
+			server.largest_file,
+		)
 		.await?;
 	cross_log!("{staged}");
 	let unit = NetbootServer::unit(board);
@@ -146,8 +149,14 @@ impl NetbootSet {
 	}
 
 	/// Copies the set into `root`, removing every other file and refusing a
-	/// folder, then lists what it holds with each sha256.
-	pub async fn stage(&self, root: &std::path::Path) -> Result<String> {
+	/// folder, then lists what it holds with each sha256. A file over
+	/// `largest_file` bytes is refused with `root` as it was, see
+	/// [`NetbootServer::largest_file`].
+	pub async fn stage(
+		&self,
+		root: &std::path::Path,
+		largest_file: Option<u64>,
+	) -> Result<String> {
 		// 1. resolve every file before touching the root
 		let mut resolved = Vec::new();
 		for file in &self.files {
@@ -167,6 +176,15 @@ impl NetbootSet {
 				}
 				NetbootOrigin::Text(text) => text.clone().into_bytes(),
 			};
+			if let Some(largest) = largest_file
+				&& bytes.len() as u64 > largest
+			{
+				bevybail!(
+					"refused: {} is {} bytes, over the {largest} the board's firmware is known to load",
+					file.name,
+					bytes.len()
+				);
+			}
 			resolved.push((file.name.clone(), bytes));
 		}
 		if !fs_ext::is_dir(root) {
@@ -331,6 +349,31 @@ mod test {
 		let mut served = set.names();
 		served.sort();
 		served.xpect_eq(asked);
+	}
+
+	#[beet::test]
+	async fn refuses_a_file_over_the_firmwares_largest() {
+		let root = TempDir::new().unwrap();
+		let served = root.path().join("served");
+		fs_ext::write(&served, "the last build").unwrap();
+		let set = NetbootSet {
+			files: vec![NetbootFile {
+				name: "cmdline.txt".into(),
+				origin: NetbootOrigin::Text("quiet".into()),
+			}],
+		};
+		set.stage(root.as_ref(), Some(4))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("cmdline.txt is 5 bytes");
+		fs_ext::read_to_string(&served)
+			.unwrap()
+			.xpect_eq("the last build");
+		set.stage(root.as_ref(), Some(5)).await.unwrap();
+		fs_ext::read_to_string(root.path().join("cmdline.txt"))
+			.unwrap()
+			.xpect_eq("quiet");
 	}
 
 	#[beet::test]

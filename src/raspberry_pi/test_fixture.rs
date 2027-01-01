@@ -22,6 +22,7 @@ pub fn server() -> NetbootServer {
 		tftp_root: "/srv/tftp/rpi3".into(),
 		address: "10.53.14.1".into(),
 		board_address: "10.53.14.2".into(),
+		largest_file: Some(54_062_772),
 	}
 }
 

@@ -90,7 +90,7 @@ RpiNetboot)
 esac
 # the screen, keyboard and pointer a guest has
 if [[ "$BEET_BOOT" = QemuDirect && " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]]; then
-	boot_diagnostics+=('diag screen Virtual-1 connected [0-9]+x[0-9]+' 'diag keyboards 1' 'diag pointers 1')
+	boot_diagnostics+=('diag connector Virtual-1 connected [0-9]+x[0-9]+' 'diag keyboards 1' 'diag pointers 1')
 fi
 expect "a cold boot is ready, its runtime answering the image's build marker where it has one" 0 \
 	"^ *[0-9.]+s BEET_READY $build" "diag runtime $runtime" 'diag runtime_restarts 0' 'diag secrets present' 'diag recovery inactive' \
@@ -122,7 +122,7 @@ expect "recovery opens a root shell on the board's console" 0 "BEET_READY $build
 if [[ "$BEET_BOOT" = RpiNetboot && " ${BEET_GUEST_DEVICES:-} " == *" Keyboard "* ]]; then
 	# asked until it has them, since the emulated Pi's USB hub drops off and returns every few seconds
 	plugged='for input in keyboards pointers; do until beet-diag | grep "^diag $input 1$"; do sleep 0.3; done; done'
-	expect "the report counts the keyboard and pointer plugged in" 0 'step wait:.*pointers' -- \
+	expect "beet-diag counts the keyboard and pointer plugged in" 0 'step wait:.*pointers' -- \
 		"$repo/images/vm.sh" "$board" "$image" "${console[@]}" \
 		--step "type:$plugged" --step 'wait:^diag keyboards 1' --step 'wait:^diag pointers 1'
 fi
@@ -147,6 +147,9 @@ QemuDirect)
 	logs() {
 		echo "until journalctl -b -u ${2:-beet-runtime} --no-pager -o cat | grep -m1 '$1'; do sleep 1; done"
 	}
+	# the guest's `counted <collection> <count>`, asking the runtime's own records until they answer that
+	# count, a press reaching them a moment after its key
+	counted='counted() { until wget -qO- "http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=$1&rkey=self" | grep "count.:$2}"; do sleep 0.3; done; }'
 	# until the runtime, started again, answers the image's build marker
 	runtime_answers=(--step 'type:/usr/libexec/beet/runtime-marker 120' --step "wait:^$build")
 
@@ -158,8 +161,6 @@ QemuDirect)
 	if [[ " $BEET_LAYERS " == *" images/fragments/kiosk "* ]]; then
 		# the kiosk package's page before its press and after, and the plain error
 		before=101820 after=206040 unanswered=601818
-		# read back through the runtime's own records, whose answer ends no line
-		count="wget -qO- 'http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=com.example.kiosk.presses&rkey=self'; echo"
 		# the page's process filtered and in a namespace of its own, by the browser
 		isolated='w=$(pidof -s WPEWebProcess); grep Seccomp: /proc/$w/status; [ $(readlink /proc/$w/ns/pid) = $(readlink /proc/1/ns/pid) ] || echo apart-$((40 + 2))'
 		# a page asked for as the browser's own user, on the bus only it has: opens <url>
@@ -181,7 +182,7 @@ QemuDirect)
 			'step wait:ended-5' -- \
 			"$repo/images/vm.sh" "$board" "$image" "${console[@]}" \
 			--step "shows:$before" --step screenshot:kiosk --step key:ret --step "shows:$after" \
-			--step "type:$count" --step 'wait:.count.:1' --step key:ret --step "shows:$before" \
+			--step "type:$counted" --step 'type:counted com.example.kiosk.presses 1' --step 'wait:.count.:1' --step key:ret --step "shows:$before" \
 			--step "type:$isolated" --step 'wait:Seccomp:.2' --step 'wait:apart-42' \
 			--step "$(opens http://192.0.2.1/)" --step "hides:$before" --step "shows:$before" \
 			--step "$(opens http://127.0.0.1:8337/image/build)" --step "hides:$before" --step "shows:$before" \
@@ -417,13 +418,10 @@ for line in list(open(sys.argv[1]))[1:]:
 			"$repo/images/vm.sh" "$board" "$image" --step "hides:$by_key" "${open_by_key[@]}" \
 			--step "hides:$by_pointer" --step "point:$pointed" --step click:left --step "shows:$by_pointer"
 
-		# asked of the runtime's own records until it answers the count $1, a press reaching them a moment
-		# after its key
-		counts='counts() { until wget -qO- "http://127.0.0.1:8337/xrpc/org.beet.records.getRecord?collection=com.example.screen.presses&rkey=self" | grep "count.:$1}"; do sleep 0.3; done; }'
-		expect "the count a page shows is the one its runtime answers" 0 'step wait:.count.:2' -- \
-			"$repo/images/vm.sh" "$board" "$image" "${console[@]}" --step "type:$counts" --step "shows:$pointed" \
-			--step key:tab --step key:tab --step key:tab --step key:ret --step 'type:counts 1' --step 'wait:.count.:1' \
-			--step key:ret --step 'type:counts 2' --step 'wait:.count.:2' --step screenshot:counted
+		expect "each press of a page's button is in the count its runtime answers" 0 'step wait:.count.:2' -- \
+			"$repo/images/vm.sh" "$board" "$image" "${console[@]}" --step "type:$counted" --step "shows:$pointed" \
+			--step key:tab --step key:tab --step key:tab --step key:ret --step 'type:counted com.example.screen.presses 1' --step 'wait:.count.:1' \
+			--step key:ret --step 'type:counted com.example.screen.presses 2' --step 'wait:.count.:2' --step screenshot:counted
 
 		# another login session's while it is on the screen, its page kept as it was
 		expect "the seat is given to another terminal and taken again" 0 "step hides:$by_key" -- \

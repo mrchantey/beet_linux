@@ -25,10 +25,12 @@ impl ImageBuild {
 	/// The board and marker `text` names, as `images/post-build.sh` writes
 	/// them.
 	fn parse(text: &str) -> Result<String> {
+		let fields = env_ext::parse_dotenv(text);
 		let field = |name: &str| {
-			text.lines()
-				.find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
-				.filter(|value| !value.is_empty())
+			fields
+				.iter()
+				.find(|(key, value)| key == name && !value.is_empty())
+				.map(|(_, value)| value)
 				.ok_or_else(|| bevyhow!("the image's build names no {name}"))
 		};
 		format!("{} {}", field("BEET_BOARD")?, field("BEET_BUILD")?).xok()

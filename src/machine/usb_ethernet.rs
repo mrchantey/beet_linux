@@ -60,13 +60,13 @@ impl UsbEthernet {
 					.map(|text| text.trim().to_string())
 					.unwrap_or_default()
 			};
-			let uevent = read("device/uevent");
-			let field = |key: &str| {
+			let uevent = env_ext::parse_dotenv(&read("device/uevent"));
+			let field = |name: &str| {
 				uevent
-					.lines()
-					.find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+					.iter()
+					.find(|(key, _)| key == name)
+					.map(|(_, value)| value.to_string())
 					.unwrap_or_default()
-					.to_string()
 			};
 			// `type` 1 is Ethernet, and a wireless interface has a
 			// `wireless` folder

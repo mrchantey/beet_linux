@@ -9,7 +9,7 @@ use std::net::Ipv4Addr;
 /// Authored around the board's verbs, which resolve it by ancestry:
 ///
 /// ```bsx
-/// <NetbootServer tftp_root="/srv/tftp/rpi3" address="10.53.14.1" board_address="10.53.14.2">
+/// <NetbootServer tftp_root="/srv/tftp/rpi3" address="10.53.14.1" board_address="10.53.14.2" largest_file=54062772>
 /// 	<slot/>
 /// </NetbootServer>
 /// ```
@@ -25,6 +25,11 @@ pub struct NetbootServer {
 	/// The address the board's own kernel takes on that `/24`, given on its
 	/// command line, so this machine knows where to reach it.
 	pub board_address: SmolStr,
+	/// The bytes of the largest file the board's firmware is known to load,
+	/// any larger refused before the TFTP root is touched. A firmware that
+	/// stops within a file runs no watchdog, so only a hand on the board's
+	/// power brings it back. None where no limit is known.
+	pub largest_file: Option<u64>,
 }
 
 impl NetbootServer {

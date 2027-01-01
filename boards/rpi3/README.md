@@ -58,7 +58,7 @@ just cli rpi3/serve --recovery        # the same boot with a root shell on the s
 
 The board waits for its own runtime before it reports, then `serve` asks that runtime for the marker itself, over the adapter at `http://<board_address>:8337/image/build`, and passes only on the build served. `rpi3/runtime/<path>` reads any other route of its package the same way.
 
-So a new build is one `rpi3/build` and one `rpi3/serve`, with no hand on the board. A hang resets by the SoC's watchdog, started by the firmware before the kernel and kept by systemd, and a panic reboots after 10 s.
+So a new build is one `rpi3/build` and one `rpi3/serve`, with no hand on the board. A hang resets by the SoC's watchdog, started by the firmware before the kernel and kept by systemd, and a panic reboots after 10 s. Only the firmware itself has no watchdog, so a load it stops within waits for a hand on the power: `serve` refuses a file over `largest_file`, the largest this board is known to load.
 
 The kernel's log reaches the mini UART from its first line, and the server by netconsole. netconsole starts once the Ethernet is up and replays everything before it, so a boot that dies before then is read on the UART alone.
 

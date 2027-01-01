@@ -12,10 +12,10 @@ echo "diag forwarding $(cat /proc/sys/net/ipv4/ip_forward)"
 echo "diag recovery $(systemctl is-active debug-shell.service)"
 echo "diag memory $(awk '/MemAvailable/ {print $2 " kB available"}' /proc/meminfo)"
 echo "diag journal_errors $(journalctl -b -p err -q --no-pager | wc -l)"
-# each of the machine's outputs, whether a screen is plugged into it and the first mode that asks
+# each of the machine's connectors, whether a screen is plugged into it and the first mode that asks
 # for, then how many keyboards and pointers there are, never which
-for output in /sys/class/drm/card*-*; do
-	[ ! -e "$output/status" ] || echo "diag screen ${output##*/card?-} $(cat "$output/status") $(head -n 1 "$output/modes")"
+for connector in /sys/class/drm/card*-*; do
+	[ ! -e "$connector/status" ] || echo "diag connector ${connector##*/card?-} $(cat "$connector/status") $(head -n 1 "$connector/modes")"
 done
 inputs=$(for input in /sys/class/input/input*; do udevadm info -q property "$input" 2>/dev/null; done)
 echo "diag keyboards $(grep -cx ID_INPUT_KEYBOARD=1 <<<"$inputs")"

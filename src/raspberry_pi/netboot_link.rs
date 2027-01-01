@@ -327,12 +327,12 @@ impl BuildMarker {
 	/// Refuses a runtime's `answer` at [`ROUTE`](Self::ROUTE), its image's
 	/// `/etc/beet-build`, unless it names this build.
 	fn check_runtime(&self, answer: &str) -> Result<()> {
-		match answer
-			.lines()
-			.find_map(|line| line.strip_prefix("BEET_BUILD="))
+		match env_ext::parse_dotenv(answer)
+			.into_iter()
+			.find(|(key, _)| key == "BEET_BUILD")
 		{
-			Some(build) if build == self.0 => Ok(()),
-			Some(build) => {
+			Some((_, build)) if build == self.0 => Ok(()),
+			Some((_, build)) => {
 				bevybail!(
 					"the board's runtime answers build {build}, not {self}"
 				)
