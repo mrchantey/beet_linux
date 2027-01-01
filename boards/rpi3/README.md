@@ -7,7 +7,7 @@ flowchart TD
     rom[BootROM] -->|first FAT partition| bc[bootcode.bin, the card's one file]
     bc -->|DHCP, then TFTP over the adapter| server[dnsmasq on the adapter alone]
     server -->|start.elf, fixup.dat, config.txt| gpu[VideoCore firmware]
-    gpu -->|Image, device tree, rootfs.cpio.gz, cmdline.txt| linux[mainline kernel, userspace in RAM]
+    gpu -->|Image, device tree, rootfs.cpio.zst, cmdline.txt| linux[mainline kernel, userspace in RAM]
     linux -->|its kernel log and its build marker| server
     linux --> runtime[Beet runtime]
     runtime -->|its package's routes| server

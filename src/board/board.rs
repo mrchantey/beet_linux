@@ -295,7 +295,7 @@ impl BootMethod {
 					"the firmware's configuration, naming the rest",
 				),
 				("Image", "the kernel"),
-				("rootfs.cpio.gz", "the root filesystem, unpacked into RAM"),
+				("rootfs.cpio.zst", "the root filesystem, unpacked into RAM"),
 			],
 		}
 	}

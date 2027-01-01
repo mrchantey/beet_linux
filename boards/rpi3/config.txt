@@ -4,7 +4,7 @@
 arm_64bit=1
 kernel=Image
 device_tree=bcm2837-rpi-3-b.dtb
-initramfs rootfs.cpio.gz followkernel
+initramfs rootfs.cpio.zst followkernel
 
 # the mini UART on GPIO 14 and 15 for the console, and the firmware's own boot
 # log on it from the second stage

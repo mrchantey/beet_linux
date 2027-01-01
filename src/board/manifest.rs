@@ -505,7 +505,7 @@ pub(super) mod test {
 			.xpect_contains("Bootcode");
 		rpi3.xpect_contains("Userspace")
 			.xpect_contains("Bootcode")
-			.xpect_contains("images/rootfs.cpio.gz")
+			.xpect_contains("images/rootfs.cpio.zst")
 			.xpect_contains("images/bcm2837-rpi-3-b.dtb")
 			.xpect_contains("bootcode.bin once to the card");
 	}
