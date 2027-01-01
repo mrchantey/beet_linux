@@ -66,7 +66,7 @@ Ctrl+C, or the end of the script by any other means, ends its container too, and
 - **Data.** The board's `data_source` is mounted at `/data`: a partition formatted by `systemd-makefs` when blank, or `tmpfs` to hold it in RAM.
 - **Accounts.** `beet` is the non-root service account. Root has no login, and the getty generator is masked and a preset disables `getty@.service`, so no console offers one. Recovery is `systemd.debug_shell=<console>` on the kernel command line, which only whoever boots the image controls: a root shell on the console the board declares, ie `ttyAMA0` on `virt` and `ttyS1` on `rpi3`. Bare, it opens on `/dev/tty9`, which nobody reads over serial.
 - **Secrets.** `beet-secrets.service` generates the installation identity in `/data/secrets` on first boot. Nothing shared is baked into the image.
-- **Diagnostics.** `beet-diag` prints the build, root and data mounts, secret presence, network interfaces, forwarding, whether a recovery shell is open, memory, whether a screen is plugged into each connector and its first mode, how many keyboards and pointers there are, and failed units, never a secret or unique identifier. `/usr/libexec/beet/report` waits up to two minutes for startup to finish and two more for the runtime to answer, then prints the diagnostics, a journal excerpt and the readiness line, `BEET_READY <build>` or `BEET_FAILED <build> ..`, which `beet-ready.service` puts on the console. It powers off when `beet.smoke` is on the kernel command line.
+- **Diagnostics.** `beet-diag` prints the build, root and data mounts, secret presence, network interfaces, forwarding, whether a recovery shell is open, memory, whether a screen is plugged into each connector and its first mode, how many keyboards and pointers there are, and failed units, never a secret or unique identifier. `/usr/libexec/beet/report` waits up to two minutes for startup to finish and two more for the runtime to answer, then prints the diagnostics, how often the kernel failed to unpack its root filesystem, a journal excerpt and the readiness line, `BEET_READY <build>` or `BEET_FAILED <build> ..`, which `beet-ready.service` puts on the console. It powers off when `beet.smoke` is on the kernel command line.
 - **Build marker.** `/etc/beet-build` holds the board and a content hash of everything the image is made from: the configuration, every file of its layers, its runtime and its package. `build.sh` computes it once, passes it to the post-build script as `BEET_BUILD` and writes it to `images/beet-build`.
 
 ## The runtime
@@ -79,7 +79,7 @@ A package answers its image's build marker on one route, over the folder the ima
 <Route path="image" {(FsStore{path:"/usr/share/beet/image"}, ServeBlobs)}/>
 ```
 
-`BEET_READY` waits for `/image/build` to answer the image's own build marker, never for the unit to start, so a runtime that starts and then serves nothing is a failed boot.
+`BEET_READY` waits for `/image/build` to answer the image's own build marker, never for the unit to start, so a runtime that starts and then serves nothing is a failed boot. So is a root filesystem whose archive was damaged on its way into RAM: the kernel logs it and boots what it unpacked, and the report refuses it.
 
 A runtime listens on the loopback alone. A board with a network it should answer on says so in its `overlay/`, setting `BEET_HOST` in a drop-in of `beet-runtime.service`, ie `rpi3` for its cable to the host, so every image of that board answers there and its package is the one a guest is tested with.
 

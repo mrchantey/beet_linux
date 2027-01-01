@@ -94,7 +94,7 @@ if [[ "$BEET_BOOT" = QemuDirect && " ${BEET_GUEST_DEVICES:-} " == *" Screen "* ]
 fi
 expect "a cold boot is ready, its runtime answering the image's build marker where it has one" 0 \
 	"^ *[0-9.]+s BEET_READY $build" "diag runtime $runtime" 'diag runtime_restarts 0' 'diag secrets present' 'diag recovery inactive' \
-	'diag failed 0' 'BEET_JOURNAL_END' "${boot_diagnostics[@]}" -- \
+	'diag failed 0' 'diag unpacking_failures 0' 'BEET_JOURNAL_END' "${boot_diagnostics[@]}" -- \
 	"$repo/images/vm.sh" "$board" "$image"
 
 # the kernel argument running a command in place of the image's runtime: runtime_runs <command>
@@ -468,6 +468,12 @@ RpiNetboot)
 		--step "type:$question nonsense" --step 'wait:answered-BEET_REFUSED' \
 		--step "type:$question '$build recovery'" --step "wait:answered-BEET_READY $build" \
 		--step "type:$question $build" --step "wait:answered-BEET_STALE $build" --step 'wait:reboot: Restarting system'
+
+	# the kernel says so and boots what it unpacked. What else that upsets is the remount of a root left
+	# busy, kept out of it, so the report alone refuses a boot that is whole by every other sign
+	expect "a boot from a damaged root filesystem is no ready image" 3 \
+		'diag unpacking_failures 1' "BEET_FAILED $build state=running runtime=$runtime unpacking_failures=1" -- \
+		"$repo/images/vm.sh" "$board" "$image" --damaged-userspace --append systemd.mask=systemd-remount-fs.service
 
 	expect "the board's own command line turns IPv6 off" 0 'step wait:ipv6-off' -- \
 		"$repo/images/vm.sh" "$board" "$image" --append "systemd.debug_shell=$BEET_CONSOLE" \

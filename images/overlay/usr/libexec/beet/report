@@ -2,7 +2,8 @@
 # Waits for startup to finish and for the image's runtime to answer, then prints diagnostics, a
 # journal excerpt and `BEET_READY <build>` or `BEET_FAILED <build> ..`. An image with a package is
 # ready only once its runtime answers a route with this image's marker, whatever its unit's state.
-# A startup still going after two minutes is a failed boot, naming the jobs it waits on.
+# A startup still going after two minutes is a failed boot, naming the jobs it waits on, and so is
+# one from a root filesystem the kernel could not unpack whole, which it says and then boots from.
 set -uo pipefail
 . /etc/beet-build
 deadline=$((SECONDS + 120))
@@ -16,6 +17,8 @@ state=$(systemctl is-system-running)
 beet-diag
 echo "diag runtime $runtime"
 echo "diag runtime_restarts $(systemctl show -P NRestarts beet-runtime.service)"
+unpacking_failures=$(journalctl -b -k -q --no-pager -o cat | grep -c '^Initramfs unpacking failed')
+echo "diag unpacking_failures $unpacking_failures"
 failed=$(systemctl list-units --failed --plain --no-legend | awk '{print $1}')
 jobs=$(systemctl list-jobs --plain --no-legend | awk '{print $2}')
 echo BEET_JOURNAL_BEGIN
@@ -25,7 +28,7 @@ done
 [ "$runtime" != silent ] || journalctl -b -u beet-runtime -n 40 --no-pager -o short-monotonic
 journalctl -b -p warning -n 30 --no-pager -o short-monotonic
 echo BEET_JOURNAL_END
-case "$state $runtime" in
-"running none" | "running $BEET_BUILD") echo "BEET_READY $BEET_BUILD" ;;
-*) echo "BEET_FAILED $BEET_BUILD state=$state runtime=$runtime units=$(echo $failed) jobs=$(echo $jobs)" ;;
+case "$state $runtime $unpacking_failures" in
+"running none 0" | "running $BEET_BUILD 0") echo "BEET_READY $BEET_BUILD" ;;
+*) echo "BEET_FAILED $BEET_BUILD state=$state runtime=$runtime unpacking_failures=$unpacking_failures units=$(echo $failed) jobs=$(echo $jobs)" ;;
 esac

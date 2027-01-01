@@ -89,19 +89,26 @@ def virt(args: argparse.Namespace, command_line: str, tmp: Path) -> list:
     ]
 
 
-def raspi3b(args: argparse.Namespace, command_line: str, _tmp: Path) -> list:
+def raspi3b(args: argparse.Namespace, command_line: str, tmp: Path) -> list:
     """the `raspi3b` machine from RAM, its second serial port the mini UART the board's console is
 
     Arming the SoC's watchdog resets this machine at once, so systemd leaves it alone here. Its USB hub
     drops off and returns every few seconds, so the kernel says only its warnings and worse on the
     console, or a line of the report has the hub's in it. `--append loglevel=7` has them all.
     """
+    userspace = args.images / "rootfs.cpio.zst"
+    if args.damaged_userspace:
+        # a zstd frame ends in the checksum of what it holds
+        damaged = bytearray(userspace.read_bytes())
+        damaged[-1] ^= 1
+        userspace = tmp / userspace.name
+        userspace.write_bytes(damaged)
     return [
         "qemu-system-aarch64", "-M", "raspi3b", "-display", "none", "-no-reboot", "-nic", "none",
         "-serial", "null", "-serial", "stdio", "-monitor", "none",
         "-kernel", str(args.images / "Image"),
         "-dtb", str(args.images / args.device_tree),
-        "-initrd", str(args.images / "rootfs.cpio.zst"),
+        "-initrd", str(userspace),
         "-append", f"loglevel=5 systemd.watchdog_sec=0 {command_line}",
         *(arg for device in args.device if device in USB_DEVICES for arg in ("-device", USB_DEVICES[device])),
     ]
@@ -418,10 +425,14 @@ def main() -> int:
     parser.add_argument("--images", type=Path, required=True)
     parser.add_argument("--log-dir", type=Path, required=True)
     parser.add_argument("--append", default="", help="extra kernel command line arguments")
+    parser.add_argument("--damaged-userspace", action="store_true", help="one bit of an `RpiNetboot` userspace's checksum changed, in a copy")
     parser.add_argument("--timeout", type=int, default=600, help="seconds before giving up on a readiness line")
     parser.add_argument("--device", choices=DEVICES, action="append", default=[], help="a device to give the guest")
     parser.add_argument("--step", action="append", default=[], help="what to do once ready, in order, see above")
-    return boot(parser.parse_args())
+    args = parser.parse_args()
+    if args.damaged_userspace and args.boot != "RpiNetboot":
+        parser.error("--damaged-userspace is a board's that boots from RAM")
+    return boot(args)
 
 
 if __name__ == "__main__":

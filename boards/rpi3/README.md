@@ -52,7 +52,7 @@ just cli rpi3/serve --recovery        # the same boot with a root shell on the s
 | Answer | Meaning |
 | --- | --- |
 | a report ending `BEET_READY <build>` | the build served, started clean |
-| a report ending `BEET_FAILED <build> ..` | the build served, with its failed units and their journal, or the jobs a startup over two minutes waits on |
+| a report ending `BEET_FAILED <build> ..` | the build served, with its failed units and their journal, the jobs a startup over two minutes waits on, or `unpacking_failures=1` where its root filesystem reached the board damaged |
 | `BEET_STALE <build>` | another build, or a shell where none is served or the reverse, which reboots to fetch the boot served |
 | `BEET_REFUSED ..` | a question that is no build marker |
 
