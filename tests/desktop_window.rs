@@ -13,10 +13,8 @@ beet::test_main!();
 
 use beet::prelude::*;
 
-/// Where the run keeps its records and its pictures.
+/// Where each test leaves its pictures, and a folder of its own.
 const RUN: &str = "target/desktop";
-/// Where what holds its shells listens, a home's own `.local/state` otherwise.
-const HOLDER: &str = "target/desktop/beet/holder.sock";
 /// The display, in device pixels, past the window on every side.
 const DISPLAY: UVec2 = UVec2::new(1600, 1000);
 /// The window, in device pixels.
@@ -34,10 +32,8 @@ const UNSHOWN: usize = 3;
 #[beet::test(timeout_ms = 180_000)]
 #[ignore = "needs a display, a gpu adapter and foot: `just test-desktop-window`"]
 async fn a_desktop_lives_in_a_window() {
-	fs_ext::remove(RUN).ok();
-	fs_ext::create_dir_all(RUN).unwrap();
-
-	let mut desktop = Desktop::launch(1.).await;
+	let run = Desktop::new_run("lives");
+	let mut desktop = Desktop::launch(&run, 1.).await;
 	desktop.open(NOTES).await;
 	desktop.open(TERMINAL).await;
 	let job = desktop.file("job");
@@ -104,7 +100,7 @@ async fn a_desktop_lives_in_a_window() {
 	drop(desktop);
 
 	// at twice the scale, where a press still lands on what is under it
-	let mut desktop = Desktop::launch(2.).await;
+	let mut desktop = Desktop::launch(&run, 2.).await;
 	Desktop::picture("5-found-again").await;
 	// the middle pane is the shell's, as it was, and opens another there
 	desktop.click(UVec2::new(568, 238)).await;
@@ -128,7 +124,7 @@ async fn a_desktop_lives_in_a_window() {
 	Desktop::until_gone(&pressed).await;
 
 	// but its shell runs on, typed into by the next launch where it was
-	let mut desktop = Desktop::launch(1.).await;
+	let mut desktop = Desktop::launch(&run, 1.).await;
 	Desktop::picture("7-shell-found-running").await;
 	desktop.click(UVec2::new(568, 400)).await;
 	desktop.until_still().await;
@@ -137,12 +133,93 @@ async fn a_desktop_lives_in_a_window() {
 		.await;
 	desktop.wait_for_file("later").await.xpect_eq("yes");
 	// the last shell's end leaves nothing holding it
-	fs_ext::exists(HOLDER).unwrap().xpect_true();
+	let holder = desktop.file("beet/holder.sock");
+	fs_ext::exists(&holder).unwrap().xpect_true();
 	desktop.key("shift+alt+w").await;
 	poll("what held it is gone", async || {
-		(!fs_ext::exists(HOLDER).unwrap()).then_some(())
+		(!fs_ext::exists(&holder).unwrap()).then_some(())
 	})
 	.await;
+}
+
+/// Panes split, resized and made tabs are found so by the launch after a kill,
+/// each of its shells told the size it had there.
+#[beet::test(timeout_ms = 180_000)]
+#[ignore = "needs a display, a gpu adapter and foot: `just test-desktop-window`"]
+async fn panes_are_found_as_they_were_arranged() {
+	/// In the upper and the lower of the two shells stacked beside the page,
+	/// and in either where they are tabs.
+	const UPPER: UVec2 = UVec2::new(900, 150);
+	const LOWER: UVec2 = UVec2::new(900, 600);
+
+	let run = Desktop::new_run("arranged");
+	let mut desktop = Desktop::launch(&run, 1.).await;
+	desktop.open(NOTES).await;
+	desktop.open(TERMINAL).await;
+	desktop.type_line("name=upper").await;
+	desktop.until_still().await;
+	desktop.open(TERMINAL).await;
+	desktop.type_line("name=lower").await;
+	desktop.until_still().await;
+	let thirds = desktop.shell_size().await;
+
+	// split, then the edge beside the stack and the one within it moved
+	for chord in [
+		"ctrl+alt+Left",
+		"shift+alt+Left",
+		"shift+alt+Left",
+		"shift+alt+Up",
+	] {
+		desktop.key(chord).await;
+		desktop.until_still().await;
+	}
+	let lower = desktop.shell_size().await;
+	desktop.click(UPPER).await;
+	desktop.until_still().await;
+	let upper = desktop.shell_size().await;
+	Desktop::picture("8-split").await;
+	lower.name.as_str().xpect_eq("lower");
+	upper.name.as_str().xpect_eq("upper");
+	(lower.cols > thirds.cols).xpect_true();
+	lower.cols.xpect_eq(upper.cols);
+	(lower.rows > upper.rows && lower.rows < thirds.rows).xpect_true();
+	drop(desktop);
+
+	let mut desktop = Desktop::launch(&run, 1.).await;
+	Desktop::picture("9-split-found").await;
+	desktop.click(UPPER).await;
+	desktop.until_still().await;
+	desktop.shell_size().await.xpect_eq(upper.clone());
+	desktop.click(LOWER).await;
+	desktop.until_still().await;
+	desktop.shell_size().await.xpect_eq(lower);
+
+	// as tabs the one shown has the whole of the column
+	desktop.key("alt+t").await;
+	desktop.until_still().await;
+	let tab = desktop.shell_size().await;
+	Desktop::picture("10-tabs").await;
+	tab.name.as_str().xpect_eq("lower");
+	tab.cols.xpect_eq(upper.cols);
+	tab.rows.xpect_eq(thirds.rows);
+	drop(desktop);
+
+	let mut desktop = Desktop::launch(&run, 1.).await;
+	Desktop::picture("11-tabs-found").await;
+	desktop.click(UPPER).await;
+	desktop.until_still().await;
+	desktop.shell_size().await.xpect_eq(tab.clone());
+	desktop.key("shift+alt+w").await;
+	desktop.until_still().await;
+	// the other is the tab behind it
+	desktop.key("alt+Next").await;
+	desktop.until_still().await;
+	desktop.shell_size().await.xpect_eq(ShellSize {
+		name: "upper".into(),
+		..tab
+	});
+	desktop.key("shift+alt+w").await;
+	desktop.until_still().await;
 }
 
 /// What a shell runs to run `command` once the pointer is pressed over it.
@@ -150,9 +227,20 @@ fn wait_for_press(command: &str) -> String {
 	format!(r"printf '\e[?1000h'; read -rsn6; {command}")
 }
 
-/// The desktop running in its window, ended as this is dropped.
+/// The size a shell of the desktop was told, by the `$name` it was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShellSize {
+	name: String,
+	rows: u32,
+	cols: u32,
+}
+
+/// The desktop running in its window, killed as this is dropped.
 struct Desktop {
 	_process: ChildHandle,
+	/// The folder of its test, where it keeps its records and what holds its
+	/// shells listens, a home's own `.local/state` otherwise.
+	run: AbsPath,
 	/// The window, by the id its display gives it.
 	window: String,
 	/// The display as last seen.
@@ -160,8 +248,17 @@ struct Desktop {
 }
 
 impl Desktop {
-	/// Launches it at `scale` device pixels to a css px, resting at its page.
-	async fn launch(scale: f32) -> Self {
+	/// An empty folder for the test called `name`.
+	fn new_run(name: &str) -> AbsPath {
+		let run = AbsPath::new(format!("{RUN}/{name}")).unwrap();
+		fs_ext::remove(&run).ok();
+		fs_ext::create_dir_all(&run).unwrap();
+		run
+	}
+
+	/// Launches it on what `run` holds, at `scale` device pixels to a css px,
+	/// resting at its page.
+	async fn launch(run: &AbsPath, scale: f32) -> Self {
 		let process = ChildProcess::new(env!("CARGO_BIN_EXE_beet-linux"))
 			.with_args([
 				concat!(
@@ -174,17 +271,15 @@ impl Desktop {
 			.with_env("WINIT_X11_SCALE_FACTOR", scale.to_string())
 			.with_env("SHELL", "/bin/bash")
 			// where it keeps its records
-			.with_env(
-				fs_ext::WORKSPACE_ROOT,
-				AbsPath::new(RUN).unwrap().to_string(),
-			)
+			.with_env(fs_ext::WORKSPACE_ROOT, run.to_string())
 			// and what holds its shells
-			.with_env("XDG_STATE_HOME", AbsPath::new(RUN).unwrap().to_string())
+			.with_env("XDG_STATE_HOME", run.to_string())
 			.without_env("WAYLAND_DISPLAY")
 			.spawn()
 			.unwrap();
 		let mut desktop = Self {
 			_process: process,
+			run: run.clone(),
 			window: String::new(),
 			seen: Self::display().await,
 		};
@@ -311,8 +406,23 @@ impl Desktop {
 	}
 
 	/// The file of this run called `name`, as any shell reads it.
-	fn file(&self, name: &str) -> String {
-		AbsPath::new(format!("{RUN}/{name}")).unwrap().to_string()
+	fn file(&self, name: &str) -> String { format!("{}/{name}", self.run) }
+
+	/// What the shell typed into says its size is.
+	async fn shell_size(&mut self) -> ShellSize {
+		let file = self.file("size");
+		fs_ext::remove(&file).ok();
+		self.type_line(&format!("echo $name $(stty size) > {file}"))
+			.await;
+		let said = self.wait_for_file("size").await;
+		self.until_still().await;
+		let [name, rows, cols] =
+			said.split(' ').collect::<Vec<_>>().try_into().unwrap();
+		ShellSize {
+			name: name.to_string(),
+			rows: rows.parse().unwrap(),
+			cols: cols.parse().unwrap(),
+		}
 	}
 
 	/// The words a shell of the desktop wrote to `name`, once it has.

@@ -57,5 +57,5 @@ test-wayland-clients *args:
 # costs in `target/desktop-costs.txt`.
 test-desktop-window *args:
 	env -u WAYLAND_DISPLAY xvfb-run -a -s '-screen 0 1600x1000x24' \
-		cargo test --profile=dev --features=desktop --test desktop_window -- --include-ignored {{args}}
+		cargo test --profile=dev --features=desktop --test desktop_window -- --include-ignored --test-threads=1 {{args}}
 	cargo test --profile=dev --features=desktop --lib -- gpu_frames --include-ignored {{args}}
