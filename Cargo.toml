@@ -19,6 +19,8 @@ cli = [
 	"beet/markdown",
 	"beet/style",
 	"beet/template",
+	# the collections an entry declares kept, ie a workspace's panes
+	"beet/records",
 ]
 # Beet as a Wayland server (`src/wayland`), its clients' windows shown by the
 # views of a page. Off by default so the host tools link no server library, and
